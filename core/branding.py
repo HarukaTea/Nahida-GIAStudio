@@ -1,9 +1,11 @@
 """Public studio identity and settings shared by the server and clients."""
 import os
+from pathlib import Path
 
 TOOL = 'NahidaGIAStudio'
 DISPLAY_NAME = TOOL
-VERSION = '0.4.0'
+_version_file = Path(__file__).resolve().parents[1] / 'web' / 'version.txt'
+VERSION = _version_file.read_text(encoding='utf-8-sig').strip() if _version_file.is_file() else 'dev'
 
 
 def environment(suffix, default=None):

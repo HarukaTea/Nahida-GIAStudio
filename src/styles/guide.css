@@ -7,7 +7,6 @@
 :root {
   color-scheme: dark;
   --studio-font: "Dream Han Sans SC", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
-  --studio-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   --studio-title: #1d1d21;
   --studio-tabs: #1f1f25;
   --studio-panel: #26262c;
@@ -38,6 +37,7 @@ body, h1, h2, h3, p { margin: 0; }
 ::selection { background: var(--studio-selected); color: var(--studio-text); }
 :focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
 input, select, textarea, button { font: inherit; color: inherit; }
+option, code, pre { font-family: inherit; }
 input, select, textarea {
   min-width: 0; border: 1px solid var(--studio-line); border-radius: 3px;
   background: var(--studio-input); color: var(--studio-text);
@@ -107,7 +107,7 @@ button:enabled:hover { border-color: var(--studio-muted); }
 #manual-content h2 { margin-top: 20px; }
 #manual-content p { margin: 8px 0; }
 #manual-content img { max-width: 100%; }
-#manual-content code, #manual-content pre { font-family: var(--studio-mono); background: var(--studio-title); }
+#manual-content code, #manual-content pre { background: var(--studio-title); }
 #manual-content code { padding-inline: 3px; }
 #manual-content pre, #manual-content blockquote { margin: 10px 0; padding: 8px 12px; border: 1px solid var(--studio-line); }
 #manual-content pre { white-space: pre-wrap; border-radius: 3px; }

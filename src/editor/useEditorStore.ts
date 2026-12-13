@@ -62,6 +62,7 @@ export const selectedNodes = computed(() => {
 })
 export const ui = shallowReactive({
   activeId: '',
+  studioVersion: '',
   special: null as SpecialSelection,
   tool: 'translate' as ToolMode,
   ribbon: 'home',
@@ -683,6 +684,7 @@ const beforeUnload = (e: BeforeUnloadEvent) => {
 export async function boot() {
   try {
     const data = await api<BootPayload>('/api/boot')
+    ui.studioVersion = data.version
     catalog.value = data.catalog
     catalogStatus.value = data.catalogStatus
     ui.hasCharacterPreview = data.hasCharacterPreview
@@ -695,7 +697,7 @@ export async function boot() {
     if (!data.catalogStatus.libraryAvailable)
       notify(window.chrome?.webview
         ? '当前可使用内置基元。下次启动时可选择「下载并安装」获取模型资源包。'
-        : '未找到素材库。请在 MCP 接入中核对工作区和素材库路径。', true)
+        : '未找到素材库，请检查素材库目录 ' + data.catalogStatus.assetRoot, true)
     let eventSeq = 0,
       polling = false
     async function sync() {

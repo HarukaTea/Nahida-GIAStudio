@@ -73,7 +73,8 @@ async function task() {
             :class="{ active: s.id === stage, done: completed.includes(s.id) }"
             @click="choose(s.id)"
           >
-            {{ completed.includes(s.id) ? '✓ ' : '' }}{{ String(i + 1).padStart(2, '0') }} {{ s.title }}
+            <span v-if="completed.includes(s.id)" class="check-icon" role="img" aria-label="已完成"></span>
+            {{ String(i + 1).padStart(2, '0') }} {{ s.title }}
           </button>
         </li>
       </ol>

@@ -42,9 +42,6 @@ function navigate(e: KeyboardEvent, key: string) {
 </script>
 <template>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="NahidaGIAStudio 首页"
-      ><img src="/favicon.png" alt="" /><span>NahidaGIAStudio</span></a
-    >
     <button class="file-button" popovertarget="file-menu" aria-haspopup="menu">
       文件 (File)<span data-icon="chevronDown"><StudioIcon name="chevronDown" /></span>
     </button>

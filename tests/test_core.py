@@ -53,10 +53,10 @@ class SceneTests(unittest.TestCase):
             (libraries['legacy']/'inventory.json').unlink();missing=Catalog()
             self.assertFalse(missing.available);self.assertEqual(len(missing.assets),11)
             self.assertTrue(all(asset['primitive'] for asset in missing.assets))
-    def test_branded_export_labels(self):
+    def test_export_uses_scene_name(self):
         from core.naming import export_label
-        for brand in ('NahidaGIAStudio','NahidaGIA Studio','NahidaGIA'):
-            self.assertEqual(export_label(brand+' V2 庭院'),'静态V2·庭院')
+        for name in ('未命名场景','NahidaGIAStudio V2 庭院','静态庭院 · 动态灯光 v1.2'):
+            self.assertEqual(export_label(name),name)
 
     def test_rotation_contract_and_reject_shear(self):
         self.assertAlmostEqual(mv(rotation([0,90,0]),[1,0,0])[2],-1)

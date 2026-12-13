@@ -549,8 +549,8 @@ const root=path.resolve(__dirname,'..'),out=path.join(root,'.runtime','qa');fs.m
  await page.locator('#ungroup').click();if(Number(await page.locator('#node-count').innerText())!==countBefore)throw Error('Ungrouping failed');
  await page.locator('#save-state').filter({hasText:'已保存本机'}).waitFor();
  assert.equal(await page.locator('#design-panel,#settings-dialog,.right-docks,[data-split="design"]').count(),0);
- const bounds=await Promise.all(['#toolbox-panel','.center-column','#scene-panel'].map(s=>page.locator(s).boundingBox()));
- assert(bounds[0].x+bounds[0].width<=bounds[1].x && bounds[1].x+bounds[1].width<=bounds[2].x);
+ const [toolbox,viewport,inspector]=await Promise.all(['#toolbox-panel','#viewport-wrap','#scene-panel'].map(s=>page.locator(s).boundingBox()));
+ assert(viewport.y+viewport.height<=toolbox.y && toolbox.x===viewport.x && toolbox.width===viewport.width && toolbox.x+toolbox.width<=inspector.x);
  await page.locator('#tab-view').click();
  for(const pane of ['explorer','properties','toolbox']){
    await page.locator('[data-close="'+pane+'"]').click();
@@ -558,7 +558,7 @@ const root=path.resolve(__dirname,'..'),out=path.join(root,'.runtime','qa');fs.m
    await page.locator('#ribbon-view [data-dock="'+pane+'"]').click();
    assert(await page.locator('#'+pane+'-panel').isVisible());
  }
- for(const [pane,key] of [['toolbox','ArrowRight'],['scene','ArrowLeft'],['explorer','ArrowDown']]){
+ for(const [pane,key] of [['toolbox','ArrowUp'],['scene','ArrowLeft'],['explorer','ArrowDown']]){
    const target=page.locator('#'+pane+'-panel'), before=await target.boundingBox();
    await page.locator('[data-split="'+pane+'"]').press(key);
    const after=await target.boundingBox();
@@ -581,17 +581,18 @@ const root=path.resolve(__dirname,'..'),out=path.join(root,'.runtime','qa');fs.m
  await page.setViewportSize({width:1540,height:980});
  await page.locator('#reset-layout').click();
  await page.locator('#mcp-status').click();
- await page.locator('#mcp-dialog [data-mcp-facts]').filter({hasText:'15 工具'}).waitFor();
- for(const client of ['claude','json','vscode','codex']){
-   await page.locator('[data-mcp-client="'+client+'"]').click();
-   assert((await page.locator('[data-mcp-snippet]').innerText()).includes('mcp_server.py'));
+ await page.locator('#mcp-dialog [data-mcp-snippet]').filter({hasText:'mcp_server.py'}).waitFor();
+ assert.equal(await page.locator('#mcp-dialog :is(.mcp-table,[data-copy-prompt],[data-guide])').count(),0);
+ for(const format of ['claudeCodeCli','mcpServersJson','vscodeMcpJson','codexToml','codexCli']){
+   await page.locator('#mcp-dialog [data-mcp-format]').selectOption(format);
+   assert((await page.locator('#mcp-dialog [data-mcp-snippet]').innerText()).includes('mcp_server.py'));
  }
  await page.locator('#mcp-run-selftest').click();
- await page.locator('[data-mcp-results]').filter({hasText:'✓ scene_validate'}).waitFor();
+ await page.locator('[data-mcp-results]').filter({hasText:'自检通过'}).waitFor();
  await page.locator('#mcp-dialog .close').click();
  await page.locator('#tab-mcp').click();
  await page.locator('#mcp-quick-test').click();
- await page.locator('#mcp-dialog[open] [data-mcp-results]').filter({hasText:'✓ scene_validate'}).waitFor();
+ await page.locator('#mcp-dialog[open] [data-mcp-results]').filter({hasText:'自检通过'}).waitFor();
  await page.locator('#mcp-dialog .close').click();
  await page.locator('#tab-home').click();
 
@@ -642,7 +643,15 @@ const root=path.resolve(__dirname,'..'),out=path.join(root,'.runtime','qa');fs.m
  assert.deepEqual((await (await context.request.get(base+'/api/project')).json()).project,savedProject);
  // Export the actual composed GLB for independent Blender verification.
  const glbDownload=page.waitForEvent('download',{timeout:120000});await page.locator('#export-glb').click();const glb=await glbDownload;await glb.saveAs(path.join(out,'browser-scene.glb'));
- const exportResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/export'&&r.request().method()==='POST');await page.locator('#export').click();const exportResult=await exportResponse;if(!exportResult.ok())throw Error('Static GIA export failed: '+exportResult.status());const {report}=await exportResult.json();if(report.exportMode!=='static_entities'||report.staticEntities!==savedProject.nodes.length||report.dynamicEntities!==0||report.decorationComponents!==0||report.groups.length||report.checks.parents!==0||report.checks.entities!==savedProject.nodes.length)throw Error('Default export still contains a dynamic parent or decorations');await page.locator('.download-button').waitFor({timeout:60000});if(!await page.locator('.export-counts').innerText().then(t=>t.includes('独立静态单位')&&t.includes('动态父实体')))throw Error('Static export summary was not shown');const zipDownload=page.waitForEvent('download');await page.locator('.download-button').click();await (await zipDownload).saveAs(path.join(out,'browser-scene.zip'));await page.screenshot({path:path.join(out,'03-gia-checks.png')});
+ const exportResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/export'&&r.request().method()==='POST');await page.locator('#export').click();const exportResult=await exportResponse;if(!exportResult.ok())throw Error('Static GIA export failed: '+exportResult.status());const {report}=await exportResult.json();if(report.exportMode!=='static_entities'||report.staticEntities!==savedProject.nodes.length||report.dynamicEntities!==0||report.decorationComponents!==0||report.groups.length||report.checks.parents!==0||report.checks.entities!==savedProject.nodes.length)throw Error('Default export still contains a dynamic parent or decorations');await page.locator('.download-button').waitFor({timeout:60000});if(!await page.locator('.export-counts').innerText().then(t=>t.includes('独立静态单位')&&t.includes('动态父实体')))throw Error('Static export summary was not shown');
+ const giaDownload=page.waitForEvent('download');
+ await page.locator('#export-dialog .download-button').click();
+ const gia=await giaDownload;
+ assert(gia.suggestedFilename().endsWith('.gia'));
+ const giaPath=path.join(out,'browser-scene.gia');
+ await gia.saveAs(giaPath);
+ assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(giaPath)).digest('hex'),report.sha256);
+ await page.screenshot({path:path.join(out,'03-gia-checks.png')});
  await page.locator('#export-dialog .close').click();
  // Exercise unknown-template blocking using a local terrain tile from the real catalog.
  await page.locator('[data-category="地块"]').click();await page.locator('#ready-only').uncheck();const terrain=page.locator('.asset-card').first();await terrain.locator('.unbound-tag').filter({hasText:'待绑定'}).waitFor();await terrain.dblclick();await page.locator('#export').click();await page.locator('.blocked-list').waitFor({timeout:30000});console.log('UNBOUND_BLOCKED',await page.locator('.blocked-list').innerText());await page.locator('#export-dialog .close').click();await page.locator('#delete').click();
@@ -690,5 +699,5 @@ const root=path.resolve(__dirname,'..'),out=path.join(root,'.runtime','qa');fs.m
  const afterLeave=await (await context.request.get(base+'/api/project')).json();
  assert.equal(afterLeave.project.name,'离开前最后修改');
  console.log('PASS UTF-8 keepalive budget, in-flight edit, hidden/pagehide flush and real navigation');
- const result={errors,stats,exportMode:report.exportMode,staticEntities:report.staticEntities,dynamicEntities:report.dynamicEntities,decorationComponents:report.decorationComponents,glbBytes:fs.statSync(path.join(out,'browser-scene.glb')).size,zipBytes:fs.statSync(path.join(out,'browser-scene.zip')).size};fs.writeFileSync(path.join(out,'browser-results.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));await browser.close();if(errors.length)process.exitCode=1;
+ const result={errors,stats,exportMode:report.exportMode,staticEntities:report.staticEntities,dynamicEntities:report.dynamicEntities,decorationComponents:report.decorationComponents,glbBytes:fs.statSync(path.join(out,'browser-scene.glb')).size,giaBytes:fs.statSync(giaPath).size};fs.writeFileSync(path.join(out,'browser-results.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));await browser.close();if(errors.length)process.exitCode=1;
 })().catch(async e=>{console.error(e);await browser?.close();process.exitCode=1});

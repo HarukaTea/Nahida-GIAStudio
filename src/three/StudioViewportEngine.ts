@@ -72,6 +72,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   let terrainJob: Promise<void> | undefined,
     lampFrame = 0
   const grid = new THREE.GridHelper(240, 120, '#585860', '#404047')
+  grid.visible = false
   grid.position.y = -0.12
   grid.material.transparent = true
   grid.material.opacity = 0.55
@@ -356,7 +357,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       }
       water.envMapIntensity = rendered && mode === 'studio' ? 0 : rendered && mode === 'night' ? 0.28 : 1
     }
-    grid.visible = project.value.settings.grid !== false
+    grid.visible = project.value.settings.grid === true
     grid.material.depthWrite = !outline
     grid.material.opacity = rendered && mode !== 'studio' ? 0.22 : 0.55
 

@@ -2,7 +2,7 @@
 import ShadingButtons from './ShadingButtons.vue'
 import StudioIcon from '../components/StudioIcon.vue'
 import { ref, watch } from 'vue'
-import { command, guide } from './commands'
+import { command } from './commands'
 import {
   engine,
   ui,
@@ -356,7 +356,8 @@ function snap(e: Event, key: string) {
             <StudioIcon name="sun" />场景效果</button
           ><button
             id="grid-toggle"
-            :class="{ active: project.settings.grid !== false }"
+            :class="{ active: project.settings.grid === true }"
+            :aria-pressed="project.settings.grid === true"
             @click="command('grid-toggle')"
             data-icon="grid"
           >
@@ -375,22 +376,8 @@ function snap(e: Event, key: string) {
           <button id="mcp-quick-test" @click="command('mcp-quick-test')" data-icon="terminal">
             <StudioIcon name="terminal" />连接自检
           </button>
-          <button id="copy-mcp-prompt" @click="command('copy-mcp-prompt')" data-icon="copy">
-            <StudioIcon name="copy" />复制开场词
-          </button>
         </div>
         <span class="group-label">外部 AI 桥接</span>
-      </div>
-      <div class="ribbon-group">
-        <div class="commands">
-          <button data-guide="mcp" @click="guide('mcp')" data-icon="book">
-            <StudioIcon name="book" />MCP 接入教程
-          </button>
-          <button data-guide="workflow" @click="guide('workflow')" data-icon="layers">
-            <StudioIcon name="layers" />九阶段地编教程
-          </button>
-        </div>
-        <span class="group-label">文档与流程</span>
       </div>
     </section>
   </div>

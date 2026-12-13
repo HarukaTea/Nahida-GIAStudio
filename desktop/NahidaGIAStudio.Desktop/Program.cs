@@ -1,4 +1,5 @@
 using System.IO.MemoryMappedFiles;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -12,7 +13,8 @@ namespace NahidaGIAStudio.Desktop;
 
 internal static partial class Program
 {
-    internal const string Title = "NahidaGIAStudio v0.4.0";
+    internal static readonly string Title = "NahidaGIAStudio " +
+        typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
 
     [STAThread]
     private static int Main(string[] args)

@@ -1,15 +1,20 @@
-.mcp-hub { width:min(680px,94vw) }
-.mcp-hub h3,#mcp h3 { margin:16px 0 6px; font-size:14px }
+.mcp-hub { width:min(560px,94vw) }
+.mcp-hub .mcp-actions { gap:8px; margin:12px 0 }
+.mcp-hub .mcp-actions select { flex:1 1 220px; max-width:100% }
+.mcp-hub .mcp-actions button { min-height:28px; padding-inline:10px }
+#mcp h3 { margin:16px 0 6px; font-size:14px }
 .mcp-facts { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:4px 14px; margin:10px 0; padding:10px; background:#1f1f25; border-left:2px solid var(--studio-accent); font-size:12px }
 .mcp-facts dt,.mcp-recent { color:#b3b3bf }
-.mcp-facts dd { margin:0; overflow-wrap:anywhere; font-family:Consolas,monospace }
+.mcp-facts dd { margin:0; overflow-wrap:anywhere }
 .mcp-recent { margin:8px 0; font-size:12px }
 .mcp-tabs,.mcp-actions { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin:7px 0 }
 .mcp-tabs button { border:1px solid #494950; border-radius:3px; padding:4px 8px }
 .mcp-tabs button[aria-pressed=true] { color:var(--studio-accent); border-color:var(--studio-accent); background:var(--studio-selected) }
-.mcp-actions select { color:inherit; background:#26262c; border:1px solid #525259; border-radius:3px; padding:4px }
-.mcp-snippet { white-space:pre-wrap; overflow-wrap:anywhere; padding:10px; margin:0; background:#1d1d21; color:#dce0ea; font:12px/1.5 Consolas,monospace }
+.mcp-actions select { padding:4px }
+.mcp-snippet { white-space:pre-wrap; overflow-wrap:anywhere; padding:10px; margin:0; background:#1d1d21; color:#dce0ea; font:12px/1.5 var(--studio-font) }
 .mcp-table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:12px }
 .mcp-table :is(th,td) { text-align:left; vertical-align:top; padding:6px; border-bottom:1px solid #48484e; overflow-wrap:anywhere }
-.mcp-table th { width:32%; font:12px/1.5 Consolas,monospace }
-.mcp-results { padding:0; list-style:none; color:#b7ccbf; font:12px/1.5 Consolas,monospace }
+.mcp-table th { width:32%; font:12px/1.5 var(--studio-font) }
+.mcp-results { margin:0; padding:0; list-style:none; overflow-wrap:anywhere; color:#b7ccbf; font:12px/1.5 var(--studio-font) }
+.mcp-results:not(:empty) { margin-top:10px }
+.mcp-results .error { color:var(--studio-error) }

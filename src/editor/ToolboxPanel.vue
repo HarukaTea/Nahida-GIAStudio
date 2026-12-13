@@ -124,24 +124,13 @@ function drag(e: DragEvent, id: string) {
     <header class="dock-title">
       <span data-icon="toolbox"><StudioIcon name="toolbox" /></span>
       <h2>工具箱</h2>
-      <button
-        class="dock-close"
-        data-close="toolbox"
-        @click="toggleDock('toolbox', false)"
-        data-icon="close"
-        aria-label="关闭工具箱"
-      >
-        <StudioIcon name="close" />
-      </button>
-    </header>
-    <div class="library-tabs">
-      <button data-library="native" :class="{ active: tab === 'native' }" @click="tab = 'native'">
-        模型库</button
-      ><button data-library="custom" :class="{ active: tab === 'custom' }" @click="tab = 'custom'">
-        我的组合 <span id="custom-count">{{ Object.keys(project.definitions).length }}</span>
-      </button>
-    </div>
-    <div class="library-filter-header">
+      <div class="library-tabs">
+        <button data-library="native" :class="{ active: tab === 'native' }" @click="tab = 'native'">
+          模型库</button
+        ><button data-library="custom" :class="{ active: tab === 'custom' }" @click="tab = 'custom'">
+          我的组合 <span id="custom-count">{{ Object.keys(project.definitions).length }}</span>
+        </button>
+      </div>
       <p id="library-count">
         {{
           catalogStatus
@@ -152,6 +141,9 @@ function drag(e: DragEvent, id: string) {
             : '连接本机模型库'
         }}
       </p>
+      <div class="library-hint">
+        <span data-icon="mouse"><StudioIcon name="mouse" /></span> 双击添加 · 拖入画布定位
+      </div>
       <div class="library-view-switch" role="group" aria-label="资产显示方式">
         <button
           data-library-view="grid"
@@ -176,38 +168,43 @@ function drag(e: DragEvent, id: string) {
           <StudioIcon name="list" />
         </button>
       </div>
-    </div>
-    <label class="search"
-      ><span data-icon="search"><StudioIcon name="search" /></span
-      ><input
-        id="asset-search"
-        v-model="search"
-        placeholder="名称、编号或内部名称"
-        autocomplete="off"
-        aria-label="搜索资产"
-      /><kbd>/</kbd></label
-    >
-    <div class="category-row" id="categories" :hidden="tab === 'custom'">
-      <button data-category="精选" :class="{ active: category === '精选' }" @click="category = '精选'">
-        精选</button
-      ><button data-category="建筑" :class="{ active: category === '建筑' }" @click="category = '建筑'">
-        建筑</button
-      ><button data-category="植被" :class="{ active: category === '植被' }" @click="category = '植被'">
-        植被</button
-      ><button data-category="岩石" :class="{ active: category === '岩石' }" @click="category = '岩石'">
-        岩石</button
-      ><button data-category="地块" :class="{ active: category === '地块' }" @click="category = '地块'">
-        地块</button
-      ><button data-category="基元" :class="{ active: category === '基元' }" @click="category = '基元'">
-        基元</button
-      ><button data-category="全部" :class="{ active: category === '全部' }" @click="category = '全部'">
-        全部
+      <button
+        class="dock-close"
+        data-close="toolbox"
+        @click="toggleDock('toolbox', false)"
+        data-icon="close"
+        aria-label="关闭工具箱"
+      >
+        <StudioIcon name="close" />
       </button>
+    </header>
+    <div class="library-filter-header">
+      <label class="search">
+        <span data-icon="search"><StudioIcon name="search" /></span>
+        <input
+          id="asset-search"
+          v-model="search"
+          placeholder="名称、编号或内部名称"
+          autocomplete="off"
+          aria-label="搜索资产"
+        /><kbd>/</kbd>
+      </label>
+      <div class="category-row" id="categories" :hidden="tab === 'custom'">
+        <button
+          v-for="name in ['精选', '建筑', '植被', '岩石', '地块', '基元', '全部']"
+          :key="name"
+          :data-category="name"
+          :class="{ active: category === name }"
+          @click="category = name"
+        >
+          {{ name }}
+        </button>
+      </div>
+      <label class="ready-filter" :hidden="tab === 'custom'">
+        <input id="ready-only" v-model="ready" type="checkbox" />仅显示已绑定游戏编号
+      </label>
+      <span id="result-count">{{ rows.length }} 项</span>
     </div>
-    <label class="ready-filter" :hidden="tab === 'custom'"
-      ><input id="ready-only" v-model="ready" type="checkbox" /><span>仅显示已绑定游戏编号</span
-      ><span id="result-count">{{ rows.length }}</span></label
-    >
     <div id="asset-list" class="asset-grid" :data-layout="layout" ref="list" aria-label="可用模型">
       <div
         v-for="a in visible"
@@ -243,12 +240,9 @@ function drag(e: DragEvent, id: string) {
               : '没有找到匹配的资产。'
         }}
       </p>
-    </div>
-    <button id="load-more" :hidden="rows.length <= limit" @click="limit += 40" class="load-more">
-      显示更多资产
-    </button>
-    <div class="library-foot">
-      <span data-icon="mouse"><StudioIcon name="mouse" /></span> 双击添加 · 拖入画布定位
+      <button id="load-more" :hidden="rows.length <= limit" @click="limit += 40" class="load-more">
+        显示更多资产
+      </button>
     </div>
   </aside>
 </template>

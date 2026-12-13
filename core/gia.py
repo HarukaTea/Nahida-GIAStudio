@@ -162,8 +162,7 @@ def export_scene(scene,catalog,directory,*,mode='static_entities',anti_z_fight=F
     root=Path(directory);root.mkdir(parents=True,exist_ok=True)
     token=datetime.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(3)
     folder=root/token;folder.mkdir()
-    name=export_label(('防闪烁·' if anti_z_fight else '')+scene['name'],mode)
-    # The native asset picker truncates long labels, so type/version come first.
+    name=export_label(scene['name'])
     gia=folder/(name+'.gia')
     native=[native_object(o) for o in objects]
     start=lambda domain,n:domain+1+secrets.randbelow(SLOTS-n)

@@ -2,9 +2,8 @@
 import { ref, watch } from 'vue'
 import McpHub from '../components/McpHub.vue'
 import StudioIcon from '../components/StudioIcon.vue'
-import { notify, telemetry, ui } from './useEditorStore'
+import { notify, ui } from './useEditorStore'
 import { useDialog } from './useDialog'
-import { guide } from './commands'
 const hub = ref<InstanceType<typeof McpHub>>()
 const { dialog, closed } = useDialog('mcp', () => void hub.value?.refresh())
 watch(
@@ -24,8 +23,6 @@ watch(
       <button class="close" aria-label="关闭" data-icon="close"><StudioIcon name="close" /></button>
     </form>
     <h2 id="mcp-title">MCP 接入与自检</h2>
-    <McpHub ref="hub" :notify="notify" :telemetry="telemetry"
-      ><button data-guide="mcp" @click="guide('mcp')">打开完整 MCP 接入教程 ↗</button></McpHub
-    >
+    <McpHub ref="hub" :notify="notify" />
   </dialog>
 </template>

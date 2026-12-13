@@ -115,11 +115,12 @@ try {
     Move-Item -LiteralPath (Join-Path $packageBin 'NahidaGIAStudio.Desktop.exe') -Destination $launcher
     & (Join-Path $PSScriptRoot 'desktop/NahidaGIAStudio.Patcher/bin/Release/net11.0/NahidaGIAStudio.Patcher.exe') $launcher -d bin
     if ($LASTEXITCODE -ne 0) { throw 'Launcher patch failed' }
-    foreach ($name in 'LICENSE', 'THIRD_PARTY.md', 'README.md') {
+    foreach ($name in 'LICENSE', 'THIRD_PARTY.md') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $package
     }
-    [IO.Directory]::CreateDirectory((Join-Path $package 'assets')) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets/nahida-chips.gif') -Destination (Join-Path $package 'assets')
+    $readme = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'README.md'))
+    $readme = $readme -replace '<p align="center">\s*<img src="assets/nahida-chips\.gif"[^>]*>\s*</p>\s*', ''
+    [IO.File]::WriteAllText((Join-Path $package 'README.md'), $readme)
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($package, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)

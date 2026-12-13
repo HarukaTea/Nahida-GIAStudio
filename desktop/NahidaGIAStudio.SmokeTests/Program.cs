@@ -82,8 +82,11 @@ internal static class Program
         var bytes = File.ReadAllBytes(exe);
         Check(bytes.AsSpan().IndexOf("bin\\NahidaGIAStudio.Desktop.dll\0"u8) >= 0 &&
               bytes.AsSpan().IndexOf("bin\\bin\\NahidaGIAStudio.Desktop.dll"u8) < 0, "Wrong embedded apphost path");
-        Check(FileVersionInfo.GetVersionInfo(exe).ProductVersion == "0.4.0", "Launcher product version");
-        Check(AssemblyName.GetAssemblyName(Path.Combine(package, "bin/NahidaGIAStudio.Desktop.dll")).Version == new Version(0,4,0,0),
+        var version = File.ReadAllText(Path.Combine(package, "bin/web/version.txt")).Trim();
+        Check(System.Text.RegularExpressions.Regex.IsMatch(version, @"^v[0-9]{6}\+[0-9a-f]{6}$") &&
+              FileVersionInfo.GetVersionInfo(exe).ProductVersion == version, "Launcher product version");
+        var numericVersion = new Version(int.Parse(version[1..3]), int.Parse(version[3..5]), int.Parse(version[5..7]), 0);
+        Check(AssemblyName.GetAssemblyName(Path.Combine(package, "bin/NahidaGIAStudio.Desktop.dll")).Version == numericVersion,
             "Desktop assembly version");
 
         using var pe = new PEReader(new MemoryStream(bytes));

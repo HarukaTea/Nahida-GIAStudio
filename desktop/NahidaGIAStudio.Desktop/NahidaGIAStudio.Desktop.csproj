@@ -20,4 +20,9 @@
       <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)%(Reference.Extension)' == 'Microsoft.Web.WebView2.WinForms.dll'" />
     </ItemGroup>
   </Target>
+  <Target Name="WriteStudioVersion" AfterTargets="Build">
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)/../../web/version.txt"
+                      Lines="$(InformationalVersion)" Overwrite="true" />
+    <Message Importance="high" Text="NahidaGIAStudio $(InformationalVersion)" />
+  </Target>
 </Project>

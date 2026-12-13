@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, triggerRef } from 'vue'
 import { api, ApiError, messageOf } from '../api/client'
-import { ui, project, assets, catalog, notify, select, showInspector } from './useEditorStore'
+import { ui, project, assets, catalog, select, showInspector } from './useEditorStore'
 import type { BootPayload, ExportBlockedItem, GiaExportPayload, SceneNode } from '../types'
 import StudioIcon from '../components/StudioIcon.vue'
 import { useDialog } from './useDialog'
@@ -13,6 +13,13 @@ const result = shallowRef<GiaExportPayload>(),
   terrain = ref(false)
 let snapshot: typeof project.value
 const download = computed(() => (antiZFight.value ? optimized.value : result.value))
+const giaFile = computed(() => {
+  const path = download.value?.giaUrl
+  if (!path) return
+  const start = path.lastIndexOf('/') + 1
+  const name = path.slice(start)
+  return { name, href: path.slice(0, start) + encodeURIComponent(name) }
+})
 const risk = computed(() => download.value?.report.antiZFight)
 const isStatic = computed(() => result.value?.report.exportMode === 'static_entities')
 const counts = computed(() => {
@@ -64,7 +71,6 @@ async function run() {
         })
     }
     result.value = await api<GiaExportPayload>('/api/export', { project: snapshot })
-    notify('GIA 文件回读检查通过 · ' + counts.value.map(([v, t]) => v + ' ' + t).join(' / '))
   } catch (e) {
     error.value = messageOf(e)
     if (e instanceof ApiError) blocked.value = e.data.blocked || []
@@ -99,82 +105,65 @@ function inspect() {
     :ref="(el) => (dialog = el as HTMLDialogElement)"
     id="export-dialog"
     class="modal export-modal"
+    aria-labelledby="export-title"
     @close="closed"
   >
     <form method="dialog">
       <button class="close" aria-label="关闭" data-icon="close"><StudioIcon name="close" /></button>
     </form>
-    <h2>导出千星场景</h2>
-    <div id="export-content">
-      <p v-if="!result" class="modal-lead">{{ error || '正在展开组合、写入静态单位 GIA 并回读检查…' }}</p>
-      <template v-if="blocked.length"
-        ><div class="blocked-list">
-          <div v-for="(b, i) in blocked.slice(0, 60)" :key="i">{{ b.name }} · {{ b.assetId }}</div>
-        </div>
-        <button class="secondary wide" @click="inspect">在场景中选择待绑定物件</button></template
-      >
-      <template v-if="result"
-        ><div class="export-counts">
-          <div v-for="[v, t] in counts" :key="t">
-            <b>{{ v }}</b
-            ><span>{{ t }}</span>
+    <h2 id="export-title">导出 GIA</h2>
+    <div id="export-content" :aria-busy="ui.exportingGia">
+      <template v-if="result">
+        <dl class="export-counts">
+          <div v-for="[value, label] in counts" :key="label">
+            <dt>{{ label }}</dt>
+            <dd>{{ value }}</dd>
           </div>
-        </div>
-        <div
-          v-for="label in [
-            '文件头尾与长度',
-            isStatic ? '原生编号与静态单位配置' : '原生编号与父子引用',
-            '模板编号、颜色与世界变换回读',
-          ]"
-          :key="label"
-          class="check-result"
-        >
-          {{ label }} · 通过
-        </div>
-        <div class="pending-note">
-          文件检查已通过。千星原生编辑器实际导入、碰撞和负载仍需复验。{{
-            isStatic ? ' 固定布景使用独立静态单位，不创建动态父实体。' : ''
-          }}{{
-            result.report.userBindings.length ? ' 此场景含用户指定的编号绑定，请同时确认模型对应关系。' : ''
-          }}
-        </div>
-        <p v-if="terrain" class="pending-note">{{ result.report.notes.at(-1) }}</p>
-        <div class="pending-note">
-          <label>
-            <input v-model="antiZFight" type="checkbox" :disabled="ui.exportingGia" @change="optimize" />
+        </dl>
+        <label class="export-option">
+          <span>
             <b>拼模防闪烁</b>
-          </label>
-          <div aria-live="polite">
-            <template v-if="ui.exportingGia">正在检查共面并生成防闪烁版…</template>
-            <template v-else-if="error">防闪烁版生成失败，仍可下载普通版。{{ error }}</template>
-            <template v-else-if="risk">
-              调整 {{ risk.adjusted }} 个组件，共面 {{ risk.before }} → {{ risk.after }} 对。
-              <div>中心采样未遮挡 {{ risk.exposedBefore }} → {{ risk.exposedAfter }} 对。</div>
-              <div v-if="risk.grid">
-                XYZ 取整到 0.01 时，模拟未遮挡 {{ risk.grid.exposedBefore }} → {{ risk.grid.exposedAfter }} 对。
-              </div>
-              详见包内 export-report.json。
-            </template>
-            <template v-else>检查异色基元的重叠面，仅微调导出副本的长方体和棱柱。大场景可保持关闭。</template>
-          </div>
+            <small aria-live="polite">
+              <template v-if="ui.exportingGia">正在生成防闪烁版…</template>
+              <template v-else-if="risk?.adjusted === 0">未调整组件，检测到 {{ risk.after }} 对共面。</template>
+              <template v-else-if="risk">
+                已调整 {{ risk.adjusted }} 个组件，共面 {{ risk.before }} → {{ risk.after }} 对。
+              </template>
+              <template v-else>微调重叠的异色基元，仅影响导出文件。</template>
+            </small>
+          </span>
+          <input
+            v-model="antiZFight"
+            type="checkbox"
+            role="switch"
+            aria-label="拼模防闪烁"
+            :disabled="ui.exportingGia"
+            @change="optimize"
+          />
+        </label>
+        <p v-if="error" class="export-warning" role="alert">防闪烁版生成失败，已切回普通版。{{ error }}</p>
+        <p v-if="terrain" class="export-warning">GIA 不包含地形。要保留地形，请另存工程。</p>
+        <div class="export-file">
+          <span data-icon="meshpart"><StudioIcon name="meshpart" /></span>
+          <span class="export-name">{{ giaFile?.name || '正在生成文件…' }}</span>
+          <a v-if="giaFile" class="download-button" :href="giaFile.href" :download="giaFile.name" data-icon="download">
+            <StudioIcon name="download" />保存 GIA
+          </a>
+          <button v-else class="primary" disabled>生成中…</button>
         </div>
-        <a v-if="download" class="download-button" :href="download.url" :download="download.filename">{{
-          antiZFight ? '下载防闪烁版 .zip' : '下载场景包 .zip'
-        }}</a>
-        <details>
-          <summary>如何导入千星奇域</summary>
-          <p>
-            解压后，将 .gia 放入 Beyond_Local_Export 文件夹，在千星编辑器的“资产导入导出管理 →
-            加载外部资产”中载入。
-            {{
-              isStatic
-                ? '导入独立静态单位，保留文件中各物件的位置、旋转和原缩放；没有父级，不需要改为 0.01。工程中的组合已展开。'
-                : '这是旧版动态装饰物格式；按包内说明保留父级变换。'
-            }}
-            ZIP 内含工程、组件清单、检查报告与完整操作说明。
-          </p>
-        </details></template
-      >
+      </template>
+      <template v-else-if="error">
+        <p class="export-warning" role="alert">{{ error }}</p>
+        <template v-if="blocked.length">
+          <div class="blocked-list">
+            <div v-for="(b, i) in blocked.slice(0, 60)" :key="i">{{ b.name }} · {{ b.assetId }}</div>
+          </div>
+          <div class="modal-actions">
+            <button class="primary" @click="inspect">在场景中选择待绑定物件</button>
+          </div>
+        </template>
+      </template>
+      <p v-else role="status">正在生成 GIA…</p>
     </div>
   </dialog>
 </template>

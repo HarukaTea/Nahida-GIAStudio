@@ -2,10 +2,10 @@
   <PropertyGroup>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'NahidaGIAStudio.Desktop' Or '$(MSBuildProjectName)' == 'NahidaGIAStudio.SmokeTests'">
-    <Version>0.4.0</Version>
-    <AssemblyVersion>0.4.0.0</AssemblyVersion>
-    <FileVersion>0.4.0.0</FileVersion>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'NahidaGIAStudio.Desktop'">
+    <BuildDate>$([System.DateTime]::Today.ToString('yyMMdd'))</BuildDate>
+    <Version>$(BuildDate.Substring(0, 2)).$(BuildDate.Substring(2, 2)).$(BuildDate.Substring(4, 2))</Version>
+    <InformationalVersion>v$(BuildDate)+$([System.Guid]::NewGuid().ToString('N').Substring(0, 6))</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>

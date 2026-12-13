@@ -23,7 +23,7 @@ let browser;
    if(client==='vscode')assert.deepEqual(JSON.parse(copied).servers.NahidaGIAStudio.args,runtime.recommendedArgs);
  }
  await guide.locator('#guide-mcp-test').click();
- await guide.locator('[data-mcp-results]').filter({hasText:'✓ scene_validate'}).waitFor();
+ await guide.locator('[data-mcp-results] li').filter({hasText:'scene_validate'}).getByRole('img',{name:'通过'}).waitFor();
  assert.equal(await guide.locator('[data-mcp-tools] tr').count(),15);
  assert.equal(await guide.locator('[data-mcp-resources] tr').count(),6);
  assert.equal(await guide.locator('[data-mcp-prompts] tr').count(),3);

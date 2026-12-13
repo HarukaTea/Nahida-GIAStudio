@@ -521,14 +521,21 @@ export function unknownProxy(id: string) {
   canvas.width = 256
   canvas.height = 44
   const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#29333c'
-  ctx.fillRect(0, 0, 256, 44)
-  ctx.font = '26px monospace'
-  ctx.textAlign = 'center'
-  ctx.fillStyle = 'white'
-  ctx.fillText('#' + id.slice(9), 128, 31)
+  const font = `26px ${getComputedStyle(document.documentElement).fontFamily}`
   const map = new THREE.CanvasTexture(canvas)
   map.colorSpace = THREE.SRGBColorSpace
+  function drawLabel() {
+    ctx.fillStyle = '#29333c'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.font = font
+    ctx.textAlign = 'center'
+    ctx.fillStyle = 'white'
+    ctx.fillText('#' + id.slice(9), 128, 31)
+    map.needsUpdate = true
+  }
+  drawLabel()
+  // Canvas pixels don't follow the CSS font swap automatically.
+  if (document.fonts.status === 'loading') void document.fonts.ready.then(drawLabel)
   const label = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false }))
   label.position.y = 0.72
   label.scale.set(1.65, 0.28, 1)

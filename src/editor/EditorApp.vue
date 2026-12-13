@@ -120,8 +120,11 @@ onUnmounted(() => {
 <template>
   <TopBar /><FileMenu /><PartMenu /><RibbonBar />
   <main class="workspace" :style="paneSizes">
-    <ToolboxPanel /><PaneSplitter pane="toolbox" label="调整工具箱宽度" />
-    <div class="center-column"><ViewportPanel /></div>
+    <div class="center-column">
+      <ViewportPanel />
+      <PaneSplitter pane="toolbox" label="调整工具箱高度" />
+      <ToolboxPanel />
+    </div>
     <PaneSplitter pane="scene" label="调整资源与属性宽度" />
     <aside
       id="scene-panel"

@@ -92,7 +92,7 @@ const panel = computed(() => {
         setAtmosphere(v as AtmosphereMode),
       ),
       toggle('灯光辉光 Lamp Glow', doc.settings.lampGlow !== false, (v) => (doc.settings.lampGlow = v)),
-      toggle('网格 Grid', doc.settings.grid !== false, (v) => (doc.settings.grid = v)),
+      toggle('网格 Grid', doc.settings.grid === true, (v) => (doc.settings.grid = v)),
     )
     if (terrain)
       rows.push(

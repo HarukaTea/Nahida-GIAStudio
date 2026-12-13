@@ -4,7 +4,7 @@ import { paneSizes, docks } from './useEditorStore'
 const props = defineProps<{ pane: 'explorer' | 'toolbox' | 'scene'; label: string }>()
 const splitter = ref<HTMLElement>(),
   dragging = ref(false)
-const horizontal = computed(() => props.pane === 'explorer')
+const horizontal = computed(() => props.pane !== 'scene')
 const visible = computed(() =>
   props.pane === 'toolbox'
     ? docks.toolbox
@@ -21,12 +21,15 @@ function measure() {
   return horizontal.value ? target().clientHeight : target().clientWidth
 }
 function resize(delta: number) {
-  const min = horizontal.value ? 48 : 160,
-    max = horizontal.value
-      ? document.getElementById('scene-panel')!.clientHeight - 85
-      : target().clientWidth + document.querySelector('.center-column')!.clientWidth - 180
-  paneSizes['--' + props.pane + (horizontal.value ? '-height' : '-width')] =
-    Math.max(min, Math.min(max, size + delta * (props.pane === 'scene' ? -1 : 1))) + 'px'
+  if (props.pane === 'toolbox') {
+    paneSizes['--toolbox-height'] = Math.max(160, size - delta) + 'px'
+  } else if (props.pane === 'explorer') {
+    const max = document.getElementById('scene-panel')!.clientHeight - 85
+    paneSizes['--explorer-height'] = Math.max(48, Math.min(max, size + delta)) + 'px'
+  } else {
+    const max = target().clientWidth + document.querySelector('.center-column')!.clientWidth - 180
+    paneSizes['--scene-width'] = Math.max(160, Math.min(max, size - delta)) + 'px'
+  }
 }
 function down(e: PointerEvent) {
   if (e.button) return

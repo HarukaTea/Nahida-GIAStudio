@@ -83,6 +83,7 @@ internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string
         core.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark;
         var settings = core.Settings;
         settings.AreHostObjectsAllowed = false;
+        settings.AreDefaultContextMenusEnabled = false;
         settings.IsStatusBarEnabled = false;
         settings.IsZoomControlEnabled = false;
         settings.AreDevToolsEnabled = development;
