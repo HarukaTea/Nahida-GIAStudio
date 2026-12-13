@@ -194,8 +194,6 @@ function toonMaterial(source: THREE.MeshStandardMaterial) {
     aoMap: source.aoMap,
     aoMapIntensity: source.aoMapIntensity,
   })
-  const fill = source.userData.previewFill
-  if (typeof fill === 'number') toon.customProgramCacheKey = () => 'toon-character'
   toon.onBeforeCompile = (shader) => {
     // Keep Three's shadow sampling and lamp attenuation. Soften each band by about one pixel.
     shader.fragmentShader = shader.fragmentShader
@@ -221,22 +219,6 @@ function toonMaterial(source: THREE.MeshStandardMaterial) {
         outgoingLight += rim * reflectedLight.directDiffuse * vec3(0.55, 0.51, 0.42);
         #include <opaque_fragment>
       `)
-    if (typeof fill === 'number') {
-      // Tagged character materials use the scene skylight to soften small cast shadows.
-      shader.uniforms.previewFill = { value: fill }
-      shader.fragmentShader = 'uniform float previewFill;\n' + shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        `
-          #if NUM_HEMI_LIGHTS > 0
-            vec3 bounce = diffuseColor.rgb * hemisphereLights[0].skyColor * vec3(0.87, 0.64, 0.43);
-            outgoingLight = mix(outgoingLight, bounce, previewFill);
-            vec3 highlights = max(outgoingLight - 0.8, vec3(0.0));
-            outgoingLight = min(outgoingLight, vec3(0.8)) + 0.2 * highlights / (0.2 + highlights);
-          #endif
-          #include <opaque_fragment>
-        `,
-      )
-    }
   }
   return toon
 }

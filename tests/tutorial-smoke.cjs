@@ -13,7 +13,7 @@ let browser;
  const before=await context.request.get(base+'/api/project').then(r=>r.json());
  const guide=await context.newPage();await guide.goto(base+'/guide#mcp');await guide.locator('#field-idea').waitFor();
  const assert=require('node:assert/strict');
- await guide.locator('#mcp [data-mcp-facts]').filter({hasText:'15 工具'}).waitFor();
+ await guide.locator('#mcp [data-mcp-facts]').filter({hasText:'14 工具'}).waitFor();
  const runtime=await (await context.request.get(base+'/api/mcp/status')).json();
  for(const client of ['codex','claude','json','vscode']){
    await guide.locator('[data-mcp-client="'+client+'"]').click();
@@ -24,7 +24,7 @@ let browser;
  }
  await guide.locator('#guide-mcp-test').click();
  await guide.locator('[data-mcp-results] li').filter({hasText:'scene_validate'}).getByRole('img',{name:'通过'}).waitFor();
- assert.equal(await guide.locator('[data-mcp-tools] tr').count(),15);
+ assert.equal(await guide.locator('[data-mcp-tools] tr').count(),14);
  assert.equal(await guide.locator('[data-mcp-resources] tr').count(),6);
  assert.equal(await guide.locator('[data-mcp-prompts] tr').count(),3);
  await guide.locator('#confirm-stage').click();assert(!(await guide.locator('#confirm-stage').isChecked()));

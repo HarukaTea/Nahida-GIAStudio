@@ -31,7 +31,6 @@ export interface BootPayload extends WorkspacePayload {
   version: string
   catalog: CatalogAsset[]
   catalogStatus: CatalogStatus
-  hasCharacterPreview: boolean
   provider: {
     baseUrl: string
     model: string

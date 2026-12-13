@@ -13,6 +13,7 @@ node_modules/
 *.jpg
 *.zip
 !web/favicon.png
+!assets/mondstadt-floating-island.png
 !docs/images/editor-example.png
 *.log
 .env

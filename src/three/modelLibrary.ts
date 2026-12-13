@@ -259,11 +259,6 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
 
   return {
     visual,
-    async loadCharacter() {
-      const { scene, asset } = await loader.loadAsync('/api/character-preview.glb')
-      scene.userData.ownedGeometry = true
-      return { model: scene, credit: asset.copyright || '' }
-    },
     releaseVisual,
     dispose() {
       disposed = true

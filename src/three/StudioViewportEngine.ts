@@ -30,7 +30,6 @@ const rad = THREE.MathUtils.degToRad
 export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElement) {
   const {
     visual,
-    loadCharacter,
     releaseVisual,
     dispose: disposeLibrary,
   } = createModelLibrary(assets, () => project.value.definitions)
@@ -78,9 +77,6 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   grid.material.opacity = 0.55
   scene.add(grid)
   const orbit = new OrbitControls(camera, renderer.domElement)
-  // The preview belongs to the viewport, outside the editable world and export snapshot.
-  let character: THREE.Group | undefined,
-    previewCamera: ReturnType<typeof cameraState> | undefined
   orbit.target.set(0, 1, 0)
   orbit.enableDamping = true
   orbit.dampingFactor = 0.1
@@ -318,14 +314,12 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       for (const [id, o] of objects)
         o.traverse((mesh) => shading.apply(mesh, shadingOptions.value, nodeMap.get(id)))
       terrainGroup.children.forEach(shadeTerrain)
-      character?.traverse((mesh) => shading.apply(mesh, shadingOptions.value))
     }
     updateEnvironment()
   }
   function updateEnvironment(mode = project.value.settings.atmosphere || 'studio', immediate = false) {
     const bounds = worldBounds()
-    const lightBounds = character?.visible ? bounds.clone().expandByObject(character) : bounds
-    shading.illuminate(shadingOptions.value, mode, lightBounds)
+    shading.illuminate(shadingOptions.value, mode, bounds)
     if (shadingOptions.value.mode === 'toon' && shadingOptions.value.outline)
       outline ??= toonOutline(renderer, camera)
     else if (outline) {
@@ -414,7 +408,6 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   }
   function updateGizmo() {
     gizmo.detach()
-    if (ui.character === 'placing' || ui.character === 'loading') return
     const nodes = movableSelection()
     if (!nodes.length || ui.tool === 'select') return
     if (nodes.length === 1) {
@@ -498,50 +491,6 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   function cameraState() {
     return { position: camera.position.toArray(), target: orbit.target.toArray() }
   }
-  function startCharacter() {
-    if (dragging || viewMove || ui.character === 'loading') return
-    if (previewCamera) restoreCamera(previewCamera)
-    else previewCamera = cameraState()
-    if (character) {
-      character.visible = false
-      updateEnvironment()
-    }
-    ui.character = 'placing'
-    gizmo.detach()
-  }
-  function focusCharacter() {
-    if (!character?.visible) return
-    const height = new THREE.Box3().setFromObject(character).getSize(new THREE.Vector3()).y
-    const target = character.position.clone()
-    target.y += height * 0.52
-    const yaw = orbit.getAzimuthalAngle()
-    const distance = height * Math.max(1.85, 0.85 / camera.aspect)
-    const position = new THREE.Vector3(Math.sin(yaw), 0.12, Math.cos(yaw)).multiplyScalar(distance).add(target)
-    restoreCamera({ position: position.toArray(), target: target.toArray() })
-  }
-  function turnCharacter(degrees: number) {
-    if (!character) return
-    character.rotation.y += rad(degrees)
-    updateEnvironment()
-  }
-  function releaseCharacter() {
-    previewCamera = undefined
-    ui.character = 'off'
-    ui.characterName = ''
-    ui.characterCredit = ''
-    if (!character) return
-    character.removeFromParent()
-    character.traverse(shading.restore)
-    releaseVisual(character)
-    character = undefined
-  }
-  function closeCharacter() {
-    if (!previewCamera) return
-    restoreCamera(previewCamera)
-    releaseCharacter()
-    updateEnvironment()
-    updateGizmo()
-  }
   function pickSurface() {
     const surfaces = [...objects.values()].filter((o) => o.visible)
     if (terrainGroup.visible) surfaces.push(terrainGroup)
@@ -573,44 +522,8 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       canStand: Math.abs(normal.y) >= 0.5,
     }
   }
-  async function placeCharacter(expiresAt = Infinity) {
-    const hit = pickSurface()
-    if (!hit) throw new Error('请点击场景中的地面或平台')
-    if (!hit.canStand) throw new Error('这里太陡，请点击平坦的地面或平台')
-    if (!previewCamera) startCharacter()
-    const session = previewCamera
-    if (!character) {
-      ui.character = 'loading'
-      try {
-        const { model, credit } = await loadCharacter()
-        if (session !== previewCamera || Date.now() >= expiresAt) {
-          releaseVisual(model)
-          throw new Error('人物预览已取消或超时')
-        }
-        character = model
-        ui.characterName = model.userData.displayName || '人物'
-        character.name = 'Character preview'
-        character.traverse((mesh) => shading.apply(mesh, shadingOptions.value))
-        ui.characterCredit = credit
-        scene.add(character)
-      } catch (error) {
-        if (session === previewCamera) closeCharacter()
-        else if (expiresAt === Infinity) return
-        throw new Error('无法载入预览人物 · ' + messageOf(error))
-      }
-    }
-    character.visible = true
-    character.position.fromArray(hit.point)
-    character.rotation.y = orbit.getAzimuthalAngle()
-    ui.character = 'visible'
-    updateEnvironment()
-    focusCharacter()
-    updateGizmo()
-  }
-
   function startViewMove() {
     if (!project.value || dragging || canvasPointer?.buttons) return
-    if (ui.character === 'placing' || ui.character === 'loading') return
     const nodes = movableSelection()
     if (!nodes.length) {
       notify('请先选择可见且未锁定的物件')
@@ -768,8 +681,6 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       return
     setPointer(e)
     world.updateMatrixWorld(true)
-    if (ui.character === 'placing') return void placeCharacter().catch((e) => notify(messageOf(e)))
-    if (ui.character === 'loading') return
     const candidates = project.value.nodes
       .filter((n) => n.visible !== false && !n.locked)
       .map((n) => objects.get(n.id)!)
@@ -889,7 +800,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       jpeg: output.toDataURL('image/jpeg', 0.91).split(',')[1],
     }
   }
-  async function viewportCommand(command: ViewportCommand) {
+  function viewportCommand(command: ViewportCommand) {
     const shading = shadingOptions.value
     if (command.tool === 'viewport_set') {
       const { mode, outline, shadows, view, frame, position, target, selectIds } = command.args
@@ -906,25 +817,12 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       if (frame) fitSelection(frame === 'all', view === 'top')
       if (view) snapView(view)
     }
-    const surfaceRay = (x: number, y: number) => {
+    if (command.tool === 'viewport_pick') {
+      const { x, y } = command.args
       scene.updateMatrixWorld(true)
       camera.updateMatrixWorld()
       ray.setFromCamera(new THREE.Vector2(x * 2 - 1, 1 - y * 2), camera)
-    }
-    if (command.tool === 'viewport_pick') {
-      surfaceRay(command.args.x, command.args.y)
       return { hit: pickSurface() }
-    }
-    if (command.tool === 'character_preview') {
-      const args = command.args
-      if (args.action === 'hide') closeCharacter()
-      else if (args.action === 'place') {
-        if (!ui.hasCharacterPreview) throw new Error('当前工作区没有 character-preview.glb')
-        surfaceRay(args.x, args.y)
-        await placeCharacter(command.expiresAt)
-      } else if (!character?.visible) throw new Error('请先放置预览人物')
-      else if (args.action === 'turn') turnCharacter(args.degrees)
-      else focusCharacter()
     }
     return {
       camera: { ...cameraState(), fov: camera.fov },
@@ -932,11 +830,6 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       selectedIds: [...selected.value],
       shading: { ...shading },
       atmosphere: project.value.settings.atmosphere,
-      character: {
-        available: ui.hasCharacterPreview, state: ui.character, name: ui.characterName,
-        position: character?.visible ? character.position.toArray() : undefined,
-        yaw: character?.visible ? THREE.MathUtils.radToDeg(character.rotation.y) : undefined,
-      },
       ...(command.tool === 'viewport_capture' && captureViewport(command.args.maxEdge, command.args.atmosphere)),
     }
   }
@@ -1114,11 +1007,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     alignFoot,
     cameraState,
     viewportCommand,
-    viewportReady: () => !loads.size && !terrainLoading && !lampFrame && !pointerDown && ui.character !== 'loading',
-    startCharacter,
-    closeCharacter,
-    turnCharacter,
-    focusCharacter,
+    viewportReady: () => !loads.size && !terrainLoading && !lampFrame && !pointerDown,
     busy: () => !!viewMove || dragging,
     finishDrag() {
       if (dragging) gizmo.pointerUp(null)
@@ -1145,7 +1034,6 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       loads.clear()
       terrainJob = undefined
       terrainView.update(null, catalog.value)
-      releaseCharacter()
       for (const g of lamps.children) g.userData.dispose()
       for (const h of selectionHelpers.values()) h.dispose()
       disposeLibrary()

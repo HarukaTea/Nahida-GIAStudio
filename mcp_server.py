@@ -54,7 +54,7 @@ VIEW_TARGET = dict(sceneId=dict(type='string'),revision=dict(type='integer'))
 SCREEN_POINT = dict(x=dict(type='number',minimum=0,maximum=1,description='从左向右，0–1'),
                     y=dict(type='number',minimum=0,maximum=1,description='从上向下，0–1'))
 VIEWPORT_TOOLS = [
-    tool('viewport_get','读取可见编辑器的镜头、选中 ID、着色、光照和人物状态。视口工具可传 sceneId 和 revision 锁定活动场景，均不写入工程。',VIEW_TARGET),
+    tool('viewport_get','读取可见编辑器的镜头、选中 ID、着色和光照状态。视口工具可传 sceneId 和 revision 锁定活动场景，均不写入工程。',VIEW_TARGET),
     tool('viewport_set','调整视口和选择。selectIds 传空数组清除选择。可先 frame 再切 view，或单独给 position 和 target 精确取景。toon 为三渲二。',dict(
         **VIEW_TARGET,mode=dict(type='string',enum=['wireframe','solid','material','rendered','toon']),
         shadows=dict(type='boolean'),outline=dict(type='boolean'),
@@ -65,10 +65,7 @@ VIEWPORT_TOOLS = [
     tool('viewport_capture','获取当前三维画面 JPEG 和镜头信息。仅截取画布，不含桌面和面板。rendered 或 toon 可传 atmosphere 临时试光，仅该张图生效。',dict(
         **VIEW_TARGET,atmosphere=PATCH_FIELDS['settings']['properties']['atmosphere'],
         maxEdge=dict(type='integer',minimum=256,maximum=1600,default=1280))),
-    tool('viewport_pick','按截图归一化坐标拾取可见场景，返回节点、世界坐标、表面法线和能否站立。忽略人物和辅助线，未命中模型时尝试地平面。',dict(**VIEW_TARGET,**SCREEN_POINT),['x','y']),
-    tool('character_preview','在当前视口试放本机人物。place 传截图归一化 x、y，turn 传 degrees 旋转角度，focus 拉近，hide 退出并恢复镜头。',dict(
-        **VIEW_TARGET,action=dict(type='string',enum=['place','turn','focus','hide']),
-        **SCREEN_POINT,degrees=dict(type='number',minimum=-360,maximum=360)),['action']),
+    tool('viewport_pick','按截图归一化坐标拾取可见场景，返回节点、世界坐标、表面法线和能否站立。忽略辅助线，未命中模型时尝试地平面。',dict(**VIEW_TARGET,**SCREEN_POINT),['x','y']),
 ]
 VIEWPORT_NAMES = {entry['name'] for entry in VIEWPORT_TOOLS}
 TOOLS.extend([
@@ -201,10 +198,6 @@ def validate_tool(name,args):
                     raise ValueError('position 和 target 必须同时提供三维坐标')
             if args['position']==args['target']:
                 raise ValueError('相机位置与目标不能相同')
-    if name=='character_preview':
-        fields = {'place':{'x','y'},'turn':{'degrees'},'focus':set(),'hide':set()}
-        if args.keys()-VIEW_TARGET.keys()-{'action'} != fields[args['action']]:
-            raise ValueError('place 需要 x、y，turn 需要 degrees，focus 和 hide 无需额外参数')
 
 
 def dispatch(message):
@@ -216,7 +209,7 @@ def dispatch(message):
         version = params.get('protocolVersion')
         return dict(protocolVersion=version if version in VERSIONS else VERSIONS[0],
                     capabilities={'tools':{},'resources':{},'prompts':{}},serverInfo=dict(name=TOOL,version=VERSION),
-                    instructions=WORKFLOW_INSTRUCTIONS+' 调用 editor_status，使用 catalog_search 和 catalog_inspect 核实原生资产。scene_get 读取 revision，优先 scene_patch 增量搭建，再 scene_validate 和 scene_export。工程右手 Y-UP，保留原生材质。需要看实景时用 viewport_capture，可用 viewport_pick 定位或用 character_preview 试景。')
+                    instructions=WORKFLOW_INSTRUCTIONS+' 调用 editor_status，使用 catalog_search 和 catalog_inspect 核实原生资产。scene_get 读取 revision，优先 scene_patch 增量搭建，再 scene_validate 和 scene_export。工程右手 Y-UP，保留原生材质。需要看实景时用 viewport_capture，可用 viewport_pick 定位。')
     if method=='ping':
         return {}
     if method=='logging/setLevel':
@@ -433,7 +426,7 @@ def main():
         checks['editor_status'] = status['connected']
         report['protocolVersion'] = dispatch(dict(method='initialize'))['protocolVersion']
         checks['initialize'] = report['protocolVersion'] in VERSIONS
-        for key, count in [('tools',15),('resources',6),('prompts',3)]:
+        for key, count in [('tools',14),('resources',6),('prompts',3)]:
             size = len(dispatch(dict(method=key+'/list'))[key])
             report[key[:-1]+'Count'] = size
             checks[key] = size==count

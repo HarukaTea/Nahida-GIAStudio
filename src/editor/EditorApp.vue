@@ -87,8 +87,6 @@ function key(e: KeyboardEvent) {
             : 'wireframe'
           : keys[(keys.indexOf(s.mode) + 1) % keys.length],
       )
-  } else if (e.key === 'Escape' && ui.character !== 'off') {
-    view.closeCharacter()
   } else if (!mod && !e.altKey && k === 'g') {
     if (!e.repeat) view.startViewMove()
   } else if (mod && k === 'z') command(e.shiftKey ? 'redo' : 'undo')

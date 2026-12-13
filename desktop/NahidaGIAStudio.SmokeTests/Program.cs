@@ -277,7 +277,7 @@ internal static class Program
         using var response = http.PostAsync("api/mcp/selftest", body).Result;
         response.EnsureSuccessStatusCode();
         var test = response.Content.ReadFromJsonAsync<JsonElement>().Result;
-        Check(test.GetProperty("ok").GetBoolean() && test.GetProperty("toolCount").GetInt32() == 15, "Live packaged stdio selftest");
+        Check(test.GetProperty("ok").GetBoolean() && test.GetProperty("toolCount").GetInt32() == 14, "Live packaged stdio selftest");
         Check(http.GetStringAsync("guide").Result.Contains("NahidaGIAStudio"), "Packaged MCP guide");
         Console.WriteLine("PASS packaged NDJSON, Content-Length, patch, preflight, doctor, selftest and MCP guide");
     }

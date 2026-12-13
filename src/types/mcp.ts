@@ -21,10 +21,6 @@ export type ViewportCommand = { expiresAt: number } & (
         target?: Vec3
       }
     }
-  | {
-      tool: 'character_preview'
-      args: ({ action: 'place' } & ScreenPoint) | { action: 'turn'; degrees: number } | { action: 'focus' | 'hide' }
-    }
 )
 
 export interface McpTelemetry {

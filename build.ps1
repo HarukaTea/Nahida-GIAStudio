@@ -119,7 +119,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $package
     }
     $readme = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'README.md'))
-    $readme = $readme -replace '<p align="center">\s*<img src="assets/nahida-chips\.gif"[^>]*>\s*</p>\s*', ''
+    $readme = $readme -replace '<p align="center">\s*<img src="assets/(?:nahida-chips\.gif|mondstadt-floating-island\.png)"[^>]*>\s*</p>\s*', ''
     [IO.File]::WriteAllText((Join-Path $package 'README.md'), $readme)
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem

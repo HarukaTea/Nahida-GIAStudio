@@ -20,7 +20,6 @@ class App:
     data_dir=ROOT
     def __init__(self,data_dir=None):
         self.data_dir=Path(data_dir or ROOT).resolve()
-        self.character_preview=self.data_dir/'character-preview.glb'
         self.pending_view=None
         self.catalog=Catalog(data_dir=self.data_dir);self.store=ProjectStore(self.data_dir/'projects',self.catalog);self.provider=Provider(self.data_dir/'projects');self.exports=self.data_dir/'exports'
         self.model_pack = ModelPack(self.catalog, self.data_dir, self.activate_library)
@@ -112,7 +111,7 @@ class App:
                        nodeCount=len(scene['nodes']),definitionCount=len(scene['definitions']),
                        layers=dict(Counter(n.get('layer','场景') for n in scene['nodes'])),settings=scene['settings'],
                        unboundVisibleCount=len(check['blocked']),exportReady=check['exportReady'])
-        return dict(connected=True,url=url,dataDir=str(self.data_dir),hasCharacterPreview=self.character_preview.is_file(),
+        return dict(connected=True,url=url,dataDir=str(self.data_dir),
                     catalogStatus=self.catalog_status(),projectSummary=summary,**{k:state[k] for k in ('activeSceneId','workspaceSeq','scenes')})
 
     def mcp_status(self,url):
@@ -126,7 +125,7 @@ class App:
 
     def boot(self):
         c=self.catalog
-        return dict(tool=TOOL,displayName=DISPLAY_NAME,version=VERSION,catalog=c.all(),catalogStatus=self.catalog_status(),provider=self.provider.status(),hasCharacterPreview=self.character_preview.is_file(),**self.store.workspace())
+        return dict(tool=TOOL,displayName=DISPLAY_NAME,version=VERSION,catalog=c.all(),catalogStatus=self.catalog_status(),provider=self.provider.status(),**self.store.workspace())
 
 class Handler(BaseHTTPRequestHandler):
     server_version=TOOL+'/'+VERSION
@@ -188,7 +187,6 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/editor/status':return self.json(app.editor_status(url))
         if path=='/api/health':return self.json(dict(tool=TOOL,displayName=DISPLAY_NAME,root=str(app.data_dir),pid=os.getpid(),version=VERSION))
         if path=='/api/boot':return self.json(app.boot())
-        if path=='/api/character-preview.glb':return self.file(app.character_preview)
         if path=='/api/model-pack':return self.json(app.model_pack.status())
         if path=='/api/scenes':return self.json(app.store.list_scenes())
         if path=='/api/project':return self.json(app.store.workspace())

@@ -154,15 +154,13 @@ class MCPTests(unittest.TestCase):
             self.assertFalse(result.get('isError'),str(result))
             return json.loads(result['content'][0]['text'])
         with patch.dict(os.environ,{'NAHIDAGIASTUDIO_URL':self.url}):
-            self.assertEqual(len(mcp.dispatch({'method':'tools/list'})['tools']),15)
+            self.assertEqual(len(mcp.dispatch({'method':'tools/list'})['tools']),14)
             status=call('editor_status')
             self.assertEqual(status['dataDir'],str(self.workspace))
             self.assertNotIn('nodes',status['projectSummary'])
             rev=status['projectSummary']['revision']
             with self.assertRaises(ValueError):
                 call('viewport_pick',x=True,y=0.4)
-            with self.assertRaises(ValueError):
-                call('character_preview',action='place')
             stale=mcp.dispatch(dict(method='tools/call',params=dict(name='viewport_set',arguments=dict(revision=rev+1,mode='toon'))))
             self.assertIn('409',stale['content'][0]['text'])
             self.assertEqual(call('catalog_inspect',assetIds=['10009001','unknown'])['notFound'],['unknown'])
@@ -198,7 +196,7 @@ class MCPTests(unittest.TestCase):
             self.assertIn('--data-dir',snippet)
         test=self.http_json('/api/mcp/selftest',{})
         self.assertTrue(test['ok'],test)
-        self.assertEqual((test['toolCount'],test['resourceCount'],test['promptCount']),(15,6,3))
+        self.assertEqual((test['toolCount'],test['resourceCount'],test['promptCount']),(14,6,3))
         with HTTP.open(self.url+'/tutorial/'+quote('MCP接入教程.md')) as res:
             self.assertIn('scene_patch',res.read().decode())
 

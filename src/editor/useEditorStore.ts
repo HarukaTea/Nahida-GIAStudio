@@ -67,10 +67,6 @@ export const ui = shallowReactive({
   tool: 'translate' as ToolMode,
   ribbon: 'home',
   moving: false,
-  hasCharacterPreview: false,
-  character: 'off' as 'off' | 'placing' | 'loading' | 'visible',
-  characterName: '',
-  characterCredit: '',
   loadStatus: '',
   loadErrors: '',
   renderStats: '',
@@ -534,7 +530,6 @@ function showDocument(id: string, state?: WorkspacePayload, initial = false) {
   if (old) {
     if (ui.activeId !== id) finishActiveEdit()
     engine.value?.finishViewMove(false)
-    engine.value?.closeCharacter()
     old.camera = engine.value?.cameraState()
     old.selection = selected.value
     old.special = ui.special
@@ -687,7 +682,6 @@ export async function boot() {
     ui.studioVersion = data.version
     catalog.value = data.catalog
     catalogStatus.value = data.catalogStatus
-    ui.hasCharacterPreview = data.hasCharacterPreview
     for (const a of catalog.value) {
       assets.set(a.id, a)
       for (const alias of a.aliases) assets.set(alias.id, a)
@@ -732,7 +726,7 @@ export async function boot() {
               let result
               try {
                 if (!ready() || Date.now() >= command.expiresAt) throw new Error('视口已变化，请重试')
-                result = await view.viewportCommand(command)
+                result = view.viewportCommand(command)
                 if (busy() || current()?.dirty) throw new Error('视口已变化，请重试')
               } catch (e) {
                 result = { error: messageOf(e) }

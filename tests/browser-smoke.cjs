@@ -154,29 +154,12 @@ const root=path.resolve(__dirname,'..'),out=path.join(root,'.runtime','qa');fs.m
  assert(await page.evaluate(id=>liveMeshes()[0].material.matcap.uuid!==id &&
    new Set(liveMeshes().map(m=>m.material.color.getHex())).size>1,clay));
  await options.click();
- const preview=page.locator('#character-preview'),beforePreview=await pose();
- assert.equal(await preview.isVisible(),!!boot.hasCharacterPreview);
- if(boot.hasCharacterPreview){
-   await preview.click();
-   await page.getByRole('button',{name:'顶 Y',exact:true}).click();
-   await page.locator('#viewport canvas').click();
-   await page.locator('#character-tools').getByText('聚焦人物').waitFor();
-   assert.equal(await page.locator('#node-count').innerText(),'2');
- }
  for(const mode of ['solid','wireframe','toon']){
    await shade(mode).click();
    const gltf=await pondGLB();
-   assert(!gltf.nodes.some(n=>n.name==='Character preview'));
    assert(gltf.materials.some(m=>m.pbrMetallicRoughness?.baseColorTexture &&
      m.extensions?.KHR_materials_specular),'Textured physical material in '+mode+' export');
    assert(gltf.images.some(i=>Number.isInteger(i.bufferView)));
- }
- if(boot.hasCharacterPreview){
-   assert(await page.evaluate(()=>renderedScene.getObjectByName('Character preview')
-     .getObjectByProperty('isMesh',true).material.isMeshToonMaterial));
-   await page.keyboard.press('Escape');
-   assert(await page.evaluate(()=>!renderedScene.getObjectByName('Character preview')));
-   assert.deepEqual(await pose(),beforePreview);
  }
  await page.locator('#tab-view').click();
  for(const mode of ['rendered','toon','wireframe','solid','material']){
@@ -630,13 +613,8 @@ const root=path.resolve(__dirname,'..'),out=path.join(root,'.runtime','qa');fs.m
  assert.equal(overhead.shading.mode,'toon');
  const {hit}=mcpCall('viewport_pick',xy);
  assert(hit.canStand && hit.kind==='ground');
- if(boot.hasCharacterPreview){
-   const placed=mcpCall('character_preview',{action:'place',...xy});
-   assert.deepEqual(placed.character.position,hit.point);
- }
  const shot=mcpCall('viewport_capture',{atmosphere:'night',maxEdge:512});
  assert.equal(shot.capture.atmosphere,'night');assert.equal(Math.max(shot.capture.width,shot.capture.height),512);
- if(boot.hasCharacterPreview) assert.equal(mcpCall('character_preview',{action:'hide'}).character.state,'off');
  const restored=mcpCall('viewport_set',{mode:oldView.shading.mode,position:oldView.camera.position,target:oldView.camera.target});
  assert.equal(restored.atmosphere,oldView.atmosphere);
  assert.equal(restored.revision,oldView.revision);

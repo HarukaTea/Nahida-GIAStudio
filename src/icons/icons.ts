@@ -1,6 +1,5 @@
 // Editor glyphs share a 16-unit grid. Buttons and tree rows supply their color.
 export const strokes = {
-  person: 'M11 4.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM2.5 14c.2-3.2 2.3-4.7 5.5-4.7s5.3 1.5 5.5 4.7Z',
   import: 'M8 1.5v8M4.8 6.4 8 9.6l3.2-3.2M2 9v4.5h12V9',
   shadeWire:
     'M14 8a6 6 0 1 1-12 0 6 6 0 0 1 12 0ZM8 2c-3.3 2.9-3.3 9.1 0 12 3.3-2.9 3.3-9.1 0-12ZM2.5 6.1c2.7 1.6 8.3 1.6 11 0M2.5 9.9c2.7-1.6 8.3-1.6 11 0',
