@@ -1,0 +1,177 @@
+﻿[CmdletBinding()]
+param(
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,48}$')][string]$ReleaseFolder
+)
+
+$ErrorActionPreference = 'Stop'
+$framework = 'net11.0-windows'
+$artifacts = Join-Path $PSScriptRoot 'artifacts'
+$packaging = Join-Path $artifacts 'packaging'
+$distRoot = Join-Path $PSScriptRoot 'dist'
+$dist = if ($ReleaseFolder) { Join-Path $distRoot $ReleaseFolder } else { $distRoot }
+$output = Join-Path $dist $framework
+$outputZip = "$output.zip"
+$work = Join-Path $packaging ("net-build-" + [guid]::NewGuid().ToString('N'))
+$package = Join-Path $work $framework
+$packageBin = Join-Path $package 'bin'
+$previous = Join-Path $work 'previous'
+$previousZip = Join-Path $work 'previous.zip'
+$zip = Join-Path $work "$framework.zip"
+$carried = New-Object 'System.Collections.Generic.List[string]'
+$stock = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$installed = $false
+$complete = $false
+$lock = $null
+
+function Assert-LocalPath([string]$path) {
+    $full = [IO.Path]::GetFullPath($path)
+    if (!$full.StartsWith($PSScriptRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Path outside the workspace: $path"
+    }
+    $entry = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+    if ($entry -and ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Linked path in release inputs or outputs: $path"
+    }
+}
+
+function Copy-EngineTree([string]$source, [string]$destination) {
+    Assert-LocalPath $source
+    [IO.Directory]::CreateDirectory($destination) | Out-Null
+    foreach ($item in Get-ChildItem -LiteralPath $source -Force) {
+        if ($item.Name -in '__pycache__', 'node_modules', '.runtime', 'artifacts' -or $item.Name -like '*.local.json' -or
+            $item.Extension -in '.pyc', '.pdb' -or $item.Name -like 'Microsoft.Web.WebView2.*.xml') { continue }
+        if ($item.Extension -eq '.gia' -and $item.FullName.Substring($PSScriptRoot.Length + 1) -notin
+            'vendor\miliastra_tools\Template\GPT2Gia_entities.gia', 'vendor\miliastra_tools\Template\GPT2Gia_decorations.gia') { continue }
+        Assert-LocalPath $item.FullName
+        $target = Join-Path $destination $item.Name
+        if ($item.PSIsContainer) { Copy-EngineTree $item.FullName $target }
+        else { [IO.File]::Copy($item.FullName, $target) }
+    }
+}
+
+# Move user-only subtrees on the same volume. In particular a portable library
+# can be several GB. The sealed ZIP never sees these directories.
+function Move-Additions([string]$sourceDir, [string]$relativeDir) {
+    foreach ($item in Get-ChildItem -LiteralPath $sourceDir -Force) {
+        $relative = ($relativeDir + '/' + $item.Name).TrimStart('/')
+        $target = Join-Path $package $relative
+        if ($item.PSIsContainer -and ($stock.Contains($relative) -or [IO.Directory]::Exists($target))) {
+            Move-Additions $item.FullName $relative
+        } elseif (!$stock.Contains($relative) -and !(Test-Path -LiteralPath $target)) {
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+            Assert-LocalPath $item.FullName
+            Assert-LocalPath $target
+            Move-Item -LiteralPath $item.FullName -Destination $target
+            $carried.Add($relative)
+        } elseif ($stock.Count -gt 0 -and !$stock.Contains($relative)) {
+            # A new release claims the name of a previously user-owned file.
+            # Abort the swap so the user can relocate their copy first.
+            throw "New package path conflicts with an existing local addition: $relative"
+        }
+    }
+}
+
+Push-Location -LiteralPath $PSScriptRoot
+try {
+    foreach ($path in $artifacts, $packaging, $distRoot, $dist, $output, $outputZip, (Join-Path $packaging 'desktop.lock')) {
+        Assert-LocalPath $path
+    }
+    [IO.Directory]::CreateDirectory($packaging) | Out-Null
+    $lock = [IO.File]::Open((Join-Path $packaging 'desktop.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    [IO.Directory]::CreateDirectory($dist) | Out-Null
+    [IO.Directory]::CreateDirectory($packageBin) | Out-Null
+
+    & npm.cmd run build
+    if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
+
+    dotnet build desktop/NahidaGIAStudio.Patcher -c Release
+    if ($LASTEXITCODE -ne 0) { throw 'Patcher build failed' }
+    $published = Join-Path $work 'published'
+    dotnet publish desktop/NahidaGIAStudio.Desktop -c Release --self-contained false -p:DebugType=None -p:DebugSymbols=false -o $published
+    if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
+    Copy-EngineTree $published $packageBin
+    $loader = Join-Path $packageBin 'WebView2Loader.dll'
+    $duplicate = Join-Path $packageBin 'runtimes/win-x64/native/WebView2Loader.dll'
+    if ([IO.File]::Exists($duplicate) -and [IO.File]::Exists($loader) -and
+        (Get-FileHash -LiteralPath $loader).Hash -eq (Get-FileHash -LiteralPath $duplicate).Hash) {
+        Remove-Item -LiteralPath $duplicate
+    }
+
+    foreach ($name in 'server.py', 'launch.py', 'mcp_server.py') {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $packageBin
+    }
+    foreach ($font in 'DreamHanSansSC-W17.ttf', 'DreamHanSans-OFL.txt') {
+        if (![IO.File]::Exists((Join-Path $PSScriptRoot "web/fonts/$font"))) { throw "Missing studio font asset: $font" }
+    }
+    foreach ($name in 'core', 'web', 'docs', 'examples', 'vendor', 'licenses') {
+        if ($name -in 'docs', 'examples', 'licenses' -and !(Test-Path -LiteralPath (Join-Path $PSScriptRoot $name))) { continue }
+        Copy-EngineTree (Join-Path $PSScriptRoot $name) (Join-Path $packageBin $name)
+    }
+    foreach ($name in 'core/gia_import.py', 'web/scene-effects.js', 'web/favicon.png', 'web/assets/three-LICENSE.txt') {
+        if (![IO.File]::Exists((Join-Path $packageBin $name))) { throw "Missing package asset: $name" }
+    }
+
+    $launcher = Join-Path $package 'NahidaGIAStudio.exe'
+    Move-Item -LiteralPath (Join-Path $packageBin 'NahidaGIAStudio.Desktop.exe') -Destination $launcher
+    & (Join-Path $PSScriptRoot 'desktop/NahidaGIAStudio.Patcher/bin/Release/net11.0/NahidaGIAStudio.Patcher.exe') $launcher -d bin
+    if ($LASTEXITCODE -ne 0) { throw 'Launcher patch failed' }
+    foreach ($name in 'LICENSE', 'THIRD_PARTY.md', 'README.md') {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $package
+    }
+    [IO.Directory]::CreateDirectory((Join-Path $package 'assets')) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'assets/nahida-chips.gif') -Destination (Join-Path $package 'assets')
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($package, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+    if ([IO.Directory]::Exists($output)) {
+        if (Get-ChildItem -LiteralPath $output -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1) {
+            throw "Linked files in previous release: $output"
+        }
+        if ([IO.File]::Exists($outputZip)) {
+            $old = [IO.Compression.ZipFile]::OpenRead($outputZip)
+            try {
+                foreach ($entry in $old.Entries) {
+                    $name = $entry.FullName.Replace('\', '/').TrimEnd('/')
+                    if (!$name.StartsWith("$framework/")) { continue }
+                    $relative = $name.Substring($framework.Length + 1)
+                    while ($relative -and $stock.Add($relative)) {
+                        $slash = $relative.LastIndexOf('/')
+                        if ($slash -lt 0) { break }
+                        $relative = $relative.Substring(0, $slash)
+                    }
+                }
+            } finally { $old.Dispose() }
+        }
+    }
+
+    try {
+        if ([IO.Directory]::Exists($output)) { [IO.Directory]::Move($output, $previous) }
+        if ([IO.File]::Exists($outputZip)) { [IO.File]::Move($outputZip, $previousZip) }
+        if ([IO.Directory]::Exists($previous)) { Move-Additions $previous '' }
+        [IO.Directory]::Move($package, $output)
+        $installed = $true
+        [IO.File]::Move($zip, $outputZip)
+        $complete = $true
+    } catch {
+        if ($installed) { [IO.Directory]::Move($output, $package) }
+        foreach ($relative in $carried) {
+            Move-Item -LiteralPath (Join-Path $package $relative) -Destination (Join-Path $previous $relative)
+        }
+        if ([IO.Directory]::Exists($previous)) { [IO.Directory]::Move($previous, $output) }
+        if ([IO.File]::Exists($previousZip)) { [IO.File]::Move($previousZip, $outputZip) }
+        throw
+    }
+    Write-Host "Built $output and $outputZip"
+} finally {
+    try {
+        if ([IO.Directory]::Exists($work) -and ($complete -or
+            (!(Test-Path -LiteralPath $previous) -and !(Test-Path -LiteralPath $previousZip)))) {
+            Assert-LocalPath $work
+            if ([IO.Path]::GetDirectoryName($work) -ne $packaging) { throw "Unexpected work directory: $work" }
+            Remove-Item -LiteralPath $work -Recurse -Force
+        }
+    } finally {
+        if ($lock) { $lock.Dispose() }
+        Pop-Location
+    }
+}

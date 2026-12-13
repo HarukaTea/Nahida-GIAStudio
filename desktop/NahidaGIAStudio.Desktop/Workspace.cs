@@ -1,0 +1,202 @@
+using System.Diagnostics;
+using System.ComponentModel;
+using System.IO;
+using System.Windows;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using Microsoft.Win32;
+
+namespace NahidaGIAStudio.Desktop;
+
+internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string dataDir, bool development)
+{
+    private CoreWebView2Environment environment = null!;
+    private Window? guide;
+    private WebView2? guideBrowser;
+    private string? guideAddress;
+    private string? lastDownloadFolder;
+    private bool closing;
+    private bool closeConfirmed;
+
+    internal async void OnEditorClosing(object? sender, CancelEventArgs args)
+    {
+        var core = editor.CoreWebView2;
+        if (closeConfirmed || core == null) return;
+        args.Cancel = true;
+        if (closing) return;
+        closing = true;
+        main.IsEnabled = false;
+        var token = Guid.NewGuid().ToString("N");
+        var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnMessage(object? _, CoreWebView2WebMessageReceivedEventArgs message)
+        {
+            if (message.Source != core.Source) return;
+            if (message.WebMessageAsJson == $"\"{token}:saved\"") reply.TrySetResult(true);
+            if (message.WebMessageAsJson == $"\"{token}:dirty\"") reply.TrySetResult(false);
+        }
+        core.WebMessageReceived += OnMessage;
+        try
+        {
+            // ExecuteScriptAsync does not await JavaScript promises. Wait for the
+            // editor's acknowledgement while its view and owned backend are alive.
+            var started = await core.ExecuteScriptAsync($$"""
+                (() => {
+                  if (!window.flushStudioForClose) return false;
+                  const done = ok => chrome.webview.postMessage('{{token}}:' + (ok ? 'saved' : 'dirty'));
+                  window.flushStudioForClose().then(done, () => done(false));
+                  return true;
+                })()
+                """).WaitAsync(TimeSpan.FromSeconds(10));
+            closeConfirmed = started == "false" ||
+                (started == "true" && await reply.Task.WaitAsync(TimeSpan.FromSeconds(30)));
+        }
+        catch (Exception e) when (e is TimeoutException or InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            closeConfirmed = false;
+        }
+        finally
+        {
+            core.WebMessageReceived -= OnMessage;
+            main.IsEnabled = true;
+            closing = false;
+        }
+        if (!closeConfirmed)
+            closeConfirmed = MessageBox.Show(main, "部分修改尚未保存。仍要关闭编辑器吗？", Program.Title,
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+        if (closeConfirmed) await main.Dispatcher.InvokeAsync(main.Close);
+    }
+
+    internal async Task OpenEditorAsync()
+    {
+        var local = Environment.GetEnvironmentVariable("LOCALAPPDATA")
+            ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var profile = Path.Combine(local, "NahidaGIAStudio", "WebView2");
+        environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+        if (main.IsVisible) await InitializeAsync(main, editor, origin.AbsoluteUri);
+    }
+
+    private async Task InitializeAsync(Window window, WebView2 view, string address)
+    {
+        await view.EnsureCoreWebView2Async(environment);
+        if (!window.IsVisible) return;
+        var core = view.CoreWebView2;
+        core.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark;
+        var settings = core.Settings;
+        settings.AreHostObjectsAllowed = false;
+        settings.IsStatusBarEnabled = false;
+        settings.IsZoomControlEnabled = false;
+        settings.AreDevToolsEnabled = development;
+        settings.AreBrowserAcceleratorKeysEnabled = development;
+        core.NavigationStarting += (_, args) =>
+        {
+            var target = Navigation.Classify(origin, args.Uri);
+            if (target is Destination.External or Destination.Blocked)
+            {
+                args.Cancel = true;
+                if (target == Destination.External) OpenExternal(args.Uri);
+            }
+            else if (window != main && target == Destination.Local && new Uri(args.Uri).AbsolutePath == "/")
+            {
+                args.Cancel = true;
+                window.Dispatcher.InvokeAsync(() => ReturnToEditor(window));
+            }
+        };
+        core.FrameNavigationStarting += (_, args) =>
+            args.Cancel = Navigation.Classify(origin, args.Uri) is Destination.External or Destination.Blocked;
+        core.AddWebResourceRequestedFilter("http*://*", CoreWebView2WebResourceContext.All,
+            CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested += (_, args) =>
+        {
+            if (Navigation.Classify(origin, args.Request.Uri) is Destination.External or Destination.Blocked)
+                args.Response = environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+        };
+        core.NewWindowRequested += (_, args) =>
+        {
+            args.Handled = true;
+            var url = args.Uri;
+            switch (Navigation.Classify(origin, url))
+            {
+                case Destination.Blocked: break;
+                case Destination.External: OpenExternal(url); break;
+                default: window.Dispatcher.InvokeAsync(() => OpenPopup(url)); break;
+            }
+        };
+        core.DownloadStarting += (_, args) => SaveDownload(window, args, core.Profile.DefaultDownloadFolderPath);
+        core.Navigate(window == guide ? guideAddress ?? address : address);
+    }
+
+    private static void OpenExternal(string address)
+    {
+        try { Process.Start(new ProcessStartInfo(new Uri(address).AbsoluteUri) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception error) { Program.ShowError(error); }
+    }
+
+    private void ReturnToEditor(Window from)
+    {
+        Program.Activate(main);
+        if (from != main && from.IsVisible) from.Close();
+    }
+
+    private async void OpenPopup(string address)
+    {
+        if (!main.IsVisible) return;
+        var uri = new Uri(address);
+        var kind = Navigation.Classify(origin, address);
+        if (kind == Destination.Local && uri.AbsolutePath == "/") { ReturnToEditor(main); return; }
+        if (kind == Destination.Guide)
+        {
+            guideAddress = address;
+            if (guide != null)
+            {
+                guideBrowser?.CoreWebView2?.Navigate(address);
+                Program.Activate(guide);
+                return;
+            }
+        }
+        var browser = Program.CreateBrowser();
+        var title = kind == Destination.Guide ? "MCP 与地编教程" : Uri.UnescapeDataString(uri.Segments.LastOrDefault() ?? "NahidaGIAStudio");
+        var child = Program.CreateWindow(title + " · NahidaGIAStudio", browser);
+        child.Owner = main;
+        if (kind == Destination.Guide)
+        {
+            guide = child;
+            guideBrowser = browser;
+            child.Closed += (_, _) => { guide = null; guideBrowser = null; };
+        }
+        child.Show();
+        try { await InitializeAsync(child, browser, address); }
+        catch (Exception error) { if (child.IsVisible) { Program.ShowError(error); child.Close(); } }
+    }
+
+    private void SaveDownload(Window window, CoreWebView2DownloadStartingEventArgs args, string downloads)
+    {
+        var deferral = args.GetDeferral();
+        window.Dispatcher.InvokeAsync(() =>
+        {
+            try
+            {
+                if (!window.IsVisible) { args.Cancel = true; return; }
+                var name = Path.GetFileName(args.ResultFilePath);
+                var extension = name.EndsWith(".nahidagia.json", StringComparison.OrdinalIgnoreCase)
+                    ? ".nahidagia.json" : Path.GetExtension(name);
+                var exports = Path.Combine(dataDir, "exports");
+                var dialog = new SaveFileDialog
+                {
+                    FileName = name, DefaultExt = extension,
+                    Filter = extension.Length > 1 && extension.IndexOfAny(['|', '*', '?']) < 0
+                        ? $"{extension} (*{extension})|*{extension}|所有文件 (*.*)|*.*" : "所有文件 (*.*)|*.*",
+                    InitialDirectory = lastDownloadFolder ?? (Directory.Exists(exports) ? exports : downloads)
+                };
+                if (dialog.ShowDialog(window) == true)
+                {
+                    args.ResultFilePath = dialog.FileName;
+                    args.Handled = true;
+                    lastDownloadFolder = Path.GetDirectoryName(dialog.FileName);
+                }
+                else args.Cancel = true;
+            }
+            catch (Exception error) { args.Cancel = true; Program.ShowError(error); }
+            finally { deferral.Complete(); }
+        });
+    }
+}

@@ -1,0 +1,780 @@
+import { computed, reactive, ref, shallowReactive, shallowRef, triggerRef } from 'vue'
+import { Vector3, Object3D, Matrix4 } from 'three'
+import type { StudioViewportEngine } from '../three/StudioViewportEngine'
+import { applyTransform, readTransform } from '../three/modelLibrary'
+import { api, ApiError, download, safeName, messageOf } from '../api/client'
+import type {
+  ProjectDocument,
+  SceneNode,
+  SceneTabSummary,
+  WorkspacePayload,
+  ProjectState,
+  WorkspaceSummary,
+  BootPayload,
+  SyncPayload,
+  CatalogAsset,
+  CatalogStatus,
+  SpecialSelection,
+  ShadingOptions,
+  ShadingMode,
+  ToolMode,
+  Vec3,
+  McpTelemetry,
+  ViewportCommand,
+} from '../types'
+import type { IconName } from '../icons/icons'
+
+export const MAX_NODES = 16000
+export const defaultShading: ShadingOptions = {
+  mode: 'material',
+  previous: 'material',
+  color: 'studio',
+  xray: false,
+  cavity: false,
+  lookdev: 'studio',
+  shadows: true,
+  outline: true,
+}
+export const shadingNames = {
+  wireframe: '线框 Wireframe',
+  solid: '实体 Solid',
+  material: '材质预览 Material Preview',
+  rendered: '渲染 Rendered',
+  toon: '三渲二 Toon',
+}
+export const project = shallowRef<ProjectDocument>({
+  schema: 'nahidagia/1',
+  name: '载入场景…',
+  settings: { snap: 1, rotateSnap: 15, atmosphere: 'studio' },
+  nodes: [],
+  definitions: {},
+})
+export const engine = shallowRef<StudioViewportEngine>()
+export const catalog = shallowRef<CatalogAsset[]>([]),
+  assets = new Map<string, CatalogAsset>(),
+  catalogStatus = shallowRef<CatalogStatus>()
+export const shadingOptions = ref<ShadingOptions>({ ...defaultShading })
+export const selected = shallowRef(new Set<string>())
+export const nodeIndex = new Map<string, SceneNode>()
+export const selectedNodes = computed(() => {
+  project.value
+  return [...selected.value].flatMap((id) => nodeIndex.get(id) ?? [])
+})
+export const ui = shallowReactive({
+  activeId: '',
+  special: null as SpecialSelection,
+  tool: 'translate' as ToolMode,
+  ribbon: 'home',
+  moving: false,
+  hasCharacterPreview: false,
+  character: 'off' as 'off' | 'placing' | 'loading' | 'visible',
+  characterName: '',
+  characterCredit: '',
+  loadStatus: '',
+  loadErrors: '',
+  renderStats: '',
+  cameraStatus: '',
+  exportingGlb: false,
+  exportingGia: false,
+  loading: true,
+  loadingTitle: '正在打开本机工作室',
+  loadingDetail: '读取模型目录与上次工程',
+  offline: false,
+  dialog: '' as '' | 'mcp' | 'export' | 'help',
+  mcpTest: 0,
+  projectNameEditing: false,
+})
+export const toolLabel = computed(
+  () =>
+    ({ select: '选择', translate: '移动', rotate: '旋转', scale: '缩放' })[ui.tool] +
+    ' · ' +
+    (project.value.settings.snap ? '吸附 ' + project.value.settings.snap + ' m' : '自由移动'),
+)
+export const telemetry = shallowRef<McpTelemetry>(),
+  toasts = ref<{ id: number; text: string; error: boolean }[]>([])
+let nextToast = 0
+export function notify(text: string, error = false) {
+  const id = ++nextToast
+  toasts.value.push({ id, text, error })
+  setTimeout(
+    () => {
+      toasts.value = toasts.value.filter((t) => t.id !== id)
+    },
+    error ? 8500 : 4000,
+  )
+}
+const mobile = matchMedia('(max-width:700px)')
+export const docks = reactive({
+  toolbox: !mobile.matches,
+  explorer: !mobile.matches,
+  properties: !mobile.matches,
+})
+export type Dock = keyof typeof docks
+export const paneSizes = reactive<Record<string, string>>({})
+export function resetLayout() {
+  for (const key in paneSizes) delete paneSizes[key]
+  for (const k of Object.keys(docks) as Dock[]) docks[k] = !mobile.matches
+}
+export function toggleDock(name: Dock, open = !docks[name]) {
+  docks[name] = open
+  if (open && mobile.matches) {
+    if (name === 'toolbox') docks.explorer = docks.properties = false
+    else docks.toolbox = false
+  }
+}
+export function showInspector() {
+  docks.explorer = true
+  toggleDock('properties', true)
+}
+export const scenes = shallowRef<SceneTabSummary[]>([])
+interface SceneTab {
+  doc: ProjectDocument
+  revision: number
+  version: number
+  dirty: boolean
+  conflict: boolean
+  failed: boolean
+  saving: Promise<void> | null
+  timer?: number
+  history: string[]
+  future: string[]
+  selection: Set<string>
+  special: SpecialSelection
+  camera?: { position: Vec3; target: Vec3 }
+  shading: ShadingOptions
+  closedFolders: Set<string>
+  rootExpanded: boolean
+}
+export const tabs = shallowReactive(new Map<string, SceneTab>())
+const current = () => tabs.get(ui.activeId)
+export const closedFolders = shallowRef(new Set<string>()),
+  rootExpanded = ref(true)
+export const saveText = computed(() => {
+  const t = current()
+  return !t ? '正在连接' : t.failed ? '保存失败' : t.conflict ? '保存冲突' : t.dirty ? '待保存' : '已保存本机'
+})
+export function invalidateProject() {
+  triggerRef(project)
+}
+function indexNodes() {
+  nodeIndex.clear()
+  for (const n of project.value.nodes) nodeIndex.set(n.id, n)
+}
+export function select(ids: string[], add = false, special: SpecialSelection = null) {
+  engine.value?.finishViewMove(false)
+  ui.special = special === 'terrain' && !project.value.terrain ? null : special
+  const next = add ? new Set(selected.value) : new Set<string>()
+  for (const id of ids)
+    if (nodeIndex.has(id)) {
+      if (add && next.has(id)) next.delete(id)
+      else next.add(id)
+    }
+  selected.value = next
+  engine.value?.updateGizmo()
+  engine.value?.selectionBoxes()
+}
+export function inspectSpecial(s: SpecialSelection) {
+  select([], false, s)
+  showInspector()
+}
+export function remember(snapshot = project.value) {
+  const tab = current()
+  if (!tab) return
+  tab.history = [...tab.history.slice(-59), JSON.stringify(snapshot)]
+  tab.future = []
+}
+export function markDirty() {
+  const tab = current()
+  if (!tab) return
+  tab.dirty = true
+  tab.failed = false
+  tab.version++
+  invalidateProject()
+  clearTimeout(tab.timer)
+  const id = ui.activeId
+  tab.timer = window.setTimeout(() => void saveTab(id), 700)
+}
+export function edit(change: () => void) {
+  if (!current()) return
+  engine.value?.finishViewMove(false)
+  remember()
+  change()
+  indexNodes()
+  engine.value?.syncWorld()
+  engine.value?.setSnap()
+  select([...selected.value], false, ui.special)
+  markDirty()
+}
+export function renameProject(value: string) {
+  const name = value.trim().slice(0, 120) || '未命名场景'
+  if (name !== project.value.name && current()) {
+    remember()
+    project.value.name = name
+    markDirty()
+  }
+}
+export function setGround(value: number) {
+  if (Number.isFinite(value) && Math.abs(value) <= 1e6)
+    edit(() => {
+      project.value.settings.groundHeight = value
+    })
+  else notify('地面高度超出允许范围', true)
+}
+export function setTool(mode: ToolMode) {
+  if (selected.value.size > 1 && (mode === 'rotate' || mode === 'scale'))
+    return notify('先保存为组合，再整体旋转或缩放')
+  ui.tool = mode
+  engine.value?.updateGizmo()
+}
+export function setShading(mode: ShadingMode) {
+  const s = shadingOptions.value
+  if (s.mode === mode) return
+  if (mode === 'wireframe') s.previous = s.mode
+  const materials = [s.mode, mode].some((m) => m !== 'material' && m !== 'rendered')
+  s.mode = mode
+  engine.value?.refreshShading(materials)
+}
+export function setAtmosphere(mode: ProjectDocument['settings']['atmosphere']) {
+  if (shadingOptions.value.mode !== 'toon') setShading('rendered')
+  edit(() => {
+    project.value.settings.atmosphere = mode
+  })
+}
+function replaceDocument(doc: ProjectDocument) {
+  project.value = doc
+  current()!.doc = doc
+  indexNodes()
+  engine.value?.syncWorld(true)
+  engine.value?.setSnap()
+}
+export function timeTravel(back: boolean) {
+  const tab = current()
+  if (!tab) return
+  const from = back ? 'history' : 'future',
+    to = back ? 'future' : 'history'
+  const snapshot = tab[from].at(-1)
+  if (!snapshot) return
+  engine.value?.finishViewMove(false)
+  tab[to] = [...tab[to], JSON.stringify(project.value)]
+  tab[from] = tab[from].slice(0, -1)
+  replaceDocument(JSON.parse(snapshot))
+  select([...selected.value], false, ui.special)
+  markDirty()
+}
+const uid = (prefix = 'n') => prefix + '_' + crypto.randomUUID().slice(0, 12)
+export async function placeAsset(
+  id: string,
+  position = new Vector3(0, project.value.settings.groundHeight || 0, 0),
+) {
+  const doc = project.value,
+    a = assets.get(id),
+    custom = doc.definitions[id]
+  if (!a && !custom) return
+  if (doc.nodes.length >= MAX_NODES) return notify('已达到场景物件上限', true)
+  const snap = doc.settings.snap
+  if (snap) {
+    position.x = Math.round(position.x / snap) * snap
+    position.z = Math.round(position.z / snap) * snap
+  }
+  const n: SceneNode = {
+    id: uid(),
+    assetId: id,
+    name: custom?.name ?? a!.name,
+    position: position.toArray(),
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    visible: true,
+    locked: false,
+    layer: custom
+      ? '生成资产'
+      : a?.tags.includes('植被')
+        ? '自然'
+        : a?.primitive
+          ? '基元'
+          : a?.tags.includes('建筑')
+            ? '建筑'
+            : '场景',
+  }
+  edit(() => {
+    doc.nodes.push(n)
+    selected.value = new Set([n.id])
+    ui.special = null
+  })
+  showInspector()
+  await engine.value?.alignFoot(n)
+}
+export function duplicate() {
+  const doc = project.value,
+    ns = selectedNodes.value
+  if (!ns.length || doc.nodes.length + ns.length > MAX_NODES) return
+  edit(() => {
+    const ids = new Set<string>()
+    for (const n of ns) {
+      const copy = structuredClone(n)
+      copy.id = uid()
+      copy.name += ' 副本'
+      copy.position[0] += doc.settings.snap || 2
+      copy.position[2] += doc.settings.snap || 2
+      copy.locked = false
+      doc.nodes.push(copy)
+      ids.add(copy.id)
+    }
+    selected.value = ids
+  })
+}
+export function removeSelection() {
+  if (selected.value.size)
+    edit(() => {
+      project.value.nodes = project.value.nodes.filter((n) => !selected.value.has(n.id) || n.locked)
+      selected.value = new Set()
+    })
+}
+export function groupSelection() {
+  const ns = selectedNodes.value,
+    doc = project.value
+  if (ns.length < 2 || ns.some((n) => n.locked)) return
+  if (ns.length > 999) return notify('单个组合最多 999 个直接组件', true)
+  const center = new Vector3()
+  ns.forEach((n) => center.add(new Vector3(...n.position)))
+  center.divideScalar(ns.length)
+  edit(() => {
+    const id = uid('custom'),
+      name = '自建组合 ' + (Object.keys(doc.definitions).length + 1)
+    doc.definitions[id] = {
+      id,
+      name,
+      origin: 'manual',
+      components: ns.map((n) => ({
+        ...structuredClone(n),
+        id: uid(),
+        position: new Vector3(...n.position).sub(center).toArray(),
+      })),
+    }
+    doc.nodes = doc.nodes.filter((n) => !selected.value.has(n.id))
+    const node: SceneNode = {
+      id: uid(),
+      assetId: id,
+      name,
+      position: center.toArray(),
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+      visible: true,
+      locked: false,
+      layer: '生成资产',
+    }
+    doc.nodes.push(node)
+    selected.value = new Set([node.id])
+  })
+}
+export function ungroup() {
+  const [n] = selectedNodes.value,
+    doc = project.value,
+    def = n && doc.definitions[n.assetId]
+  if (!def || n.locked) return
+  const base = new Object3D()
+  applyTransform(base, n)
+  const parts: SceneNode[] = []
+  for (const c of def.components) {
+    const o = new Object3D()
+    applyTransform(o, c)
+    const m = new Matrix4().multiplyMatrices(base.matrix, o.matrix)
+    const [x, y, z] = [0, 1, 2].map((i) => new Vector3().setFromMatrixColumn(m, i).normalize())
+    if (Math.abs(x.dot(y)) + Math.abs(x.dot(z)) + Math.abs(y.dot(z)) > 1e-5)
+      return notify('该组合含剪切变形，请先改为等比缩放', true)
+    m.decompose(o.position, o.quaternion, o.scale)
+    parts.push({ ...structuredClone(c), id: uid(), ...readTransform(o), layer: n.layer })
+  }
+  edit(() => {
+    doc.nodes = doc.nodes.filter((node) => node !== n).concat(parts)
+    selected.value = new Set(parts.map((p) => p.id))
+  })
+}
+const primitives: Record<string, IconName> = {
+  box: 'part',
+  sphere: 'sphere',
+  plane: 'plane',
+  cylinder: 'cylinder',
+  cone: 'cone',
+  prism3: 'prism',
+  prism5: 'prism',
+  pyramid3: 'pyramid',
+  pyramid5: 'pyramid',
+  wirebox: 'wirebox',
+  wirecylinder: 'wirecylinder',
+}
+export function classFor(id: string): [string, IconName] {
+  if (project.value.definitions[id]) return ['Model', 'model']
+  const p = assets.get(id)?.primitive
+  return p
+    ? [p.startsWith('pyramid') ? 'WedgePart' : 'Part', primitives[p] || 'part']
+    : ['MeshPart', 'meshpart']
+}
+type Counts = { native: number; primitive: number; unbound: number }
+export function composition(id: string, memo = new Map<string, Counts>()): Counts {
+  const cached = memo.get(id)
+  if (cached) return cached
+  const result = { native: 0, primitive: 0, unbound: 0 },
+    def = project.value.definitions[id],
+    a = assets.get(id)
+  if (def) {
+    for (const c of def.components)
+      if (c.visible) {
+        const p = composition(c.assetId, memo)
+        result.native += p.native
+        result.primitive += p.primitive
+        result.unbound += p.unbound
+      }
+  } else
+    result[a?.primitive ? 'primitive' : a?.exportable || id.startsWith('template:') ? 'native' : 'unbound'] =
+      1
+  memo.set(id, result)
+  return result
+}
+export function assetSource(id: string) {
+  if (id === 'template:10005018') return '原生空模型 · EmptyBase'
+  if (id.startsWith('template:')) return '原生模板 · 代理预览'
+  if (!project.value.definitions[id]) {
+    const a = assets.get(id)
+    return a?.primitive ? '原生基元' : a?.exportable ? '原生模型' : '待绑定模型'
+  }
+  const c = composition(id)
+  return c.primitive
+    ? c.native || c.unbound
+      ? '混合组合'
+      : '基元组合'
+    : c.unbound
+      ? '模型组合'
+      : '原生资产组合'
+}
+export function saveFile(doc = project.value) {
+  download(JSON.stringify(doc, null, 2), safeName(doc.name) + '.nahidagia.json')
+  notify('工程文件已保存')
+}
+let workspaceSeq = -1,
+  pending = 0,
+  queue = Promise.resolve(),
+  pollTimer: number | undefined
+let hasNameDraft: (() => boolean) | undefined
+let commitField: (() => void) | undefined
+export function registerNameCommit(commit?: () => void, hasDraft?: () => boolean) {
+  hasNameDraft = hasDraft
+  commitField = commit
+}
+export function finishActiveEdit() {
+  commitField?.()
+  if (
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement.matches('input,textarea,select')
+  )
+    document.activeElement.blur()
+  engine.value?.finishDrag()
+}
+async function saveTab(id: string, leaving = false): Promise<void> {
+  const tab = tabs.get(id)
+  if (!tab || !tab.dirty || tab.conflict) return
+  if (tab.saving) return tab.saving
+  clearTimeout(tab.timer)
+  const version = tab.version
+  tab.saving = (async () => {
+    try {
+      const state = await api<ProjectState>(
+        '/api/project',
+        { sceneId: id, project: tab.doc, revision: tab.revision, source: 'web' },
+        leaving,
+      )
+      if (tabs.get(id) !== tab) return
+      tab.revision = state.revision
+      tab.conflict = false
+      tab.failed = false
+      scenes.value = scenes.value.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              revision: state.revision,
+              name: state.project.name,
+              nodeCount: state.project.nodes.length,
+              hasTerrain: !!state.project.terrain,
+            }
+          : t,
+      )
+      if (tab.version === version) tab.dirty = false
+      else {
+        clearTimeout(tab.timer)
+        tab.timer = window.setTimeout(() => void saveTab(id), 100)
+      }
+    } catch (e) {
+      if (tabs.get(id) === tab) {
+        tab.conflict = e instanceof ApiError && e.status === 409
+        tab.failed = !tab.conflict
+        notify('自动保存：' + messageOf(e), true)
+      }
+    } finally {
+      tab.saving = null
+    }
+  })()
+  return tab.saving
+}
+async function flushTabs(leaving = false) {
+  const saved = await Promise.all(
+    [...tabs].map(async ([id, t]) => {
+      if (t.saving) await t.saving
+      while (tabs.get(id) === t && t.dirty && !t.conflict) {
+        const v = t.version
+        await saveTab(id, leaving)
+        if (t.version === v) break
+      }
+      return !t.dirty || tabs.get(id) !== t
+    }),
+  )
+  return saved.every(Boolean)
+}
+function showDocument(id: string, state?: WorkspacePayload, initial = false) {
+  const old = current()
+  if (old) {
+    if (ui.activeId !== id) finishActiveEdit()
+    engine.value?.finishViewMove(false)
+    engine.value?.closeCharacter()
+    old.camera = engine.value?.cameraState()
+    old.selection = selected.value
+    old.special = ui.special
+    old.closedFolders = closedFolders.value
+    old.rootExpanded = rootExpanded.value
+  }
+  let t = tabs.get(id)
+  if (!t) {
+    if (!state) return
+    t = shallowReactive<SceneTab>({
+      doc: state.project,
+      revision: state.revision,
+      history: [],
+      future: [],
+      selection: new Set(),
+      special: null,
+      shading: { ...defaultShading },
+      dirty: false,
+      conflict: false,
+      failed: false,
+      version: 0,
+      saving: null,
+      closedFolders: new Set(),
+      rootExpanded: true,
+    })
+    tabs.set(id, t)
+  } else if (state && state.revision > t.revision) {
+    if (t.dirty) t.conflict = true
+    else {
+      t.doc = state.project
+      t.revision = state.revision
+      t.history = []
+      t.future = []
+    }
+  }
+  ui.activeId = id
+  shadingOptions.value = t.shading
+  closedFolders.value = t.closedFolders
+  rootExpanded.value = t.rootExpanded
+  replaceDocument(t.doc)
+  engine.value?.restoreCamera(t.camera, initial)
+  select([...t.selection], false, t.special)
+}
+function receive(state: WorkspacePayload, initial = false) {
+  if (state.workspaceSeq < workspaceSeq) return
+  if (ui.activeId !== state.activeSceneId || current()?.revision !== state.revision)
+    showDocument(state.activeSceneId, state, initial)
+  syncTabList(state)
+}
+function syncTabList(state: WorkspaceSummary) {
+  workspaceSeq = state.workspaceSeq
+  scenes.value = state.scenes
+  const open = new Set(state.scenes.map((t) => t.id))
+  for (const [id, t] of tabs)
+    if (!open.has(id)) {
+      clearTimeout(t.timer)
+      if (t.dirty) {
+        download(JSON.stringify(t.doc, null, 2), safeName(t.doc.name) + '-恢复.nahidagia.json')
+        notify('场景已被另一端关闭，未保存的修改已送至浏览器下载')
+      }
+      tabs.delete(id)
+    }
+}
+function enqueue(work: () => Promise<void>) {
+  pending++
+  queue = queue
+    .then(work)
+    .catch((e) => notify(messageOf(e), true))
+    .finally(() => {
+      pending--
+    })
+  return queue
+}
+async function activate(id: string) {
+  if (!id || id === ui.activeId) return
+  const old = ui.activeId
+  if (tabs.has(id)) showDocument(id)
+  try {
+    receive(await api('/api/scenes/activate', { sceneId: id }))
+  } catch (e) {
+    if (tabs.has(old)) showDocument(old)
+    throw e
+  }
+}
+export const activateScene = (id: string) => enqueue(() => activate(id))
+export function cycleScene(step: number) {
+  return enqueue(() => {
+    const rows = scenes.value
+    return activate(rows[(rows.findIndex((t) => t.id === ui.activeId) + step + rows.length) % rows.length].id)
+  })
+}
+export const newScene = () => enqueue(async () => receive(await api('/api/scenes/open', {})))
+export const closeScene = (id: string) =>
+  enqueue(async () => {
+    if (id === ui.activeId) finishActiveEdit()
+    const t = tabs.get(id)
+    if (t?.saving) await t.saving
+    if (t?.dirty) {
+      await saveTab(id)
+      if (t.dirty) throw Error('请先保存或处理场景的修改')
+    }
+    receive(await api('/api/scenes/close', { sceneId: id }))
+  })
+export function openFiles(files: Iterable<File>) {
+  for (const file of files)
+    enqueue(async () => {
+      if (/\.(gia|zip)$/i.test(file.name)) {
+        if (file.size > 24 * 1024 ** 2 - 256) throw Error('GIA 导入请求超过 32 MB')
+        const dataBase64 = await new Promise<string>((resolve, reject) => {
+          const r = new FileReader()
+          r.onload = () => resolve(String(r.result).split(',')[1])
+          r.onerror = () => reject(r.error)
+          r.readAsDataURL(file)
+        })
+        receive(await api('/api/import/gia', { filename: file.name, dataBase64 }))
+      } else if (/\.(json|nahidagia|maplemw)$/i.test(file.name)) {
+        if (file.size > 12000000) throw Error('工程文件超过 12 MB')
+        receive(await api('/api/scenes/open', { project: JSON.parse(await file.text()), source: 'web-open' }))
+      } else throw Error('不支持的场景文件：' + file.name)
+    })
+}
+export const reloadRemote = () =>
+  enqueue(async () => {
+    const state = await api<WorkspacePayload>('/api/project')
+    if (ui.activeId !== state.activeSceneId) return receive(state)
+    const t = current()!
+    remember()
+    t.dirty = t.conflict = t.failed = false
+    t.revision = state.revision
+    replaceDocument(state.project)
+    select([])
+  })
+const flushLeave = () => {
+  finishActiveEdit()
+  void flushTabs(true)
+}
+const visibility = () => {
+  if (document.hidden) flushLeave()
+}
+const beforeUnload = (e: BeforeUnloadEvent) => {
+  finishActiveEdit()
+  if ([...tabs.values()].some((t) => t.dirty)) {
+    e.preventDefault()
+    e.returnValue = ''
+  }
+}
+export async function boot() {
+  try {
+    const data = await api<BootPayload>('/api/boot')
+    catalog.value = data.catalog
+    catalogStatus.value = data.catalogStatus
+    ui.hasCharacterPreview = data.hasCharacterPreview
+    for (const a of catalog.value) {
+      assets.set(a.id, a)
+      for (const alias of a.aliases) assets.set(alias.id, a)
+    }
+    receive(data, true)
+    ui.loading = false
+    if (!data.catalogStatus.libraryAvailable)
+      notify(window.chrome?.webview
+        ? '当前可使用内置基元。下次启动时可选择「下载并安装」获取模型资源包。'
+        : '未找到素材库。请在 MCP 接入中核对工作区和素材库路径。', true)
+    let eventSeq = 0,
+      polling = false
+    async function sync() {
+      if (polling) return
+      polling = true
+      const id = ui.activeId,
+        revision = current()?.revision
+      const busy = () =>
+        pending ||
+        id !== ui.activeId ||
+        revision !== current()?.revision ||
+        engine.value?.busy() ||
+        ui.projectNameEditing ||
+        hasNameDraft?.()
+      try {
+        const state = await api<SyncPayload>('/api/sync?since=' + eventSeq)
+        telemetry.value = state.mcp
+        eventSeq = state.mcp.lastEventSeq
+        ui.offline = false
+        if (busy() || state.workspaceSeq < workspaceSeq) return
+        if (id === state.activeSceneId && state.revision === revision) {
+          if (state.workspaceSeq !== workspaceSeq) syncTabList(state)
+          const request = state.viewportPending
+          const view = engine.value
+          const ready = () => !document.hidden && !busy() && !current()?.dirty && !current()?.saving &&
+            !current()?.conflict && view?.viewportReady()
+          if (request && view && ready()) {
+            const { command } = await api<{ command?: ViewportCommand }>('/api/viewport/claim', {
+              id: request, sceneId: id, revision,
+            })
+            if (command) {
+              let result
+              try {
+                if (!ready() || Date.now() >= command.expiresAt) throw new Error('视口已变化，请重试')
+                result = await view.viewportCommand(command)
+                if (busy() || current()?.dirty) throw new Error('视口已变化，请重试')
+              } catch (e) {
+                result = { error: messageOf(e) }
+              }
+              await api('/api/viewport/result', { id: request, result })
+            }
+          }
+          return
+        }
+        if (id === state.activeSceneId && (current()?.dirty || current()?.saving || current()?.conflict))
+          return
+        const r = await api<WorkspacePayload>('/api/project')
+        if (!busy()) {
+          receive(r)
+          if (r.source === 'mcp') notify('外部 MCP 的工程修改已同步')
+        }
+      } catch {
+        ui.offline = true
+      } finally {
+        polling = false
+      }
+    }
+    void sync()
+    pollTimer = window.setInterval(sync, 1200)
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('beforeunload', beforeUnload)
+    window.addEventListener('pagehide', flushLeave)
+    mobile.addEventListener('change', resetLayout)
+    window.flushStudioForClose = async () => {
+      finishActiveEdit()
+      await queue
+      return flushTabs()
+    }
+  } catch (e) {
+    ui.loadingTitle = '本机服务连接失败'
+    ui.loadingDetail = messageOf(e)
+    notify(ui.loadingDetail, true)
+  }
+}
+export function stop() {
+  clearInterval(pollTimer)
+  document.removeEventListener('visibilitychange', visibility)
+  window.removeEventListener('beforeunload', beforeUnload)
+  window.removeEventListener('pagehide', flushLeave)
+  mobile.removeEventListener('change', resetLayout)
+  delete window.flushStudioForClose
+}

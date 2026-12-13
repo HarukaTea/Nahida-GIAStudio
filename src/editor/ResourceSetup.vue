@@ -1,0 +1,102 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { api, messageOf } from '../api/client'
+import StudioIcon from '../components/StudioIcon.vue'
+import EditorApp from './EditorApp.vue'
+
+type Phase = 'missing' | 'download' | 'verify' | 'extract' | 'ready' | 'error'
+interface PackStatus {
+  phase: Phase
+  directory: string
+  done: number
+  total: number
+  error: string
+}
+const status = ref<PackStatus>()
+const requestError = ref('')
+const pending = ref(false)
+const skipped = ref(false)
+const steps = { download: '下载资源包', verify: '校验文件', extract: '解压模型' }
+const activeStep = computed(() => {
+  const phase = status.value?.phase
+  return phase === 'download' || phase === 'verify' || phase === 'extract' ? phase : null
+})
+const progress = computed(() => status.value?.total ? 100 * status.value.done / status.value.total : 0)
+const error = computed(() => requestError.value || status.value?.error)
+let timer: ReturnType<typeof setTimeout>
+let disposed = false
+
+async function refresh(start = false) {
+  pending.value = true
+  requestError.value = ''
+  try {
+    status.value = await api<PackStatus>('/api/model-pack', start ? {} : undefined)
+    if (activeStep.value && !disposed) timer = setTimeout(refresh, 500)
+  } catch (e) {
+    requestError.value = '无法连接本机资源服务。' + messageOf(e)
+  } finally {
+    pending.value = false
+  }
+}
+onMounted(refresh)
+onUnmounted(() => { disposed = true; clearTimeout(timer) })
+</script>
+
+<template>
+  <EditorApp v-if="skipped || status?.phase === 'ready'" />
+  <main v-else class="pack-setup">
+    <header><img src="/favicon.png" alt="" />NahidaGIAStudio</header>
+    <section aria-labelledby="pack-title" class="pack-content">
+      <StudioIcon name="meshpart" class="pack-icon" />
+      <h1 id="pack-title">安装模型资源包</h1>
+      <p>安装后即可在工具箱中使用房屋、植被和场景模型。</p>
+      <div class="pack-file">
+        <StudioIcon name="folder" />
+        <div><strong>NahidaGIAStudio 模型库 0.4.0</strong><small>2,996 个模型 · 下载约 626.3 MB</small></div>
+      </div>
+      <p v-if="status" class="pack-path">安装位置 <span>{{ status.directory }}</span></p>
+      <div v-if="activeStep" class="pack-progress">
+        <div><b role="status">{{ steps[activeStep] }}</b><span>{{ Math.floor(progress) }}%</span></div>
+        <progress :value="progress" max="100" :aria-label="steps[activeStep]" />
+      </div>
+      <p v-if="error" class="pack-error" role="alert">{{ error }}</p>
+      <p v-else-if="!status" role="status">正在检查本机模型库…</p>
+      <div v-if="(!activeStep && status) || error" class="pack-actions">
+        <button class="primary" :disabled="pending" @click="refresh(!requestError)">
+          <StudioIcon name="download" />{{ requestError ? '重新连接' : error ? '重试安装' : '下载并安装' }}
+        </button>
+        <button :disabled="pending" @click="skipped = true">暂时跳过</button>
+      </div>
+    </section>
+  </main>
+</template>
+
+<style scoped>
+.pack-setup {
+  grid-area: 1 / 1 / -1 / -1;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  overflow: auto;
+  background-color: var(--studio-title);
+  background-image: linear-gradient(#ffffff04 1px, transparent 1px), linear-gradient(90deg, #ffffff04 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+.pack-setup header { display: flex; align-items: center; gap: 9px; padding: 16px 24px; font-size: 15px; font-weight: 650; }
+.pack-setup header img { width: 24px; height: 24px; }
+.pack-content { width: min(470px, calc(100% - 40px)); margin: auto; padding: 32px 0 56px; }
+.pack-icon { width: 48px; height: 48px; color: var(--studio-accent); }
+.pack-content h1 { margin: 16px 0 8px; font-size: clamp(24px, 4vw, 32px); line-height: 1.25; }
+.pack-content p { font-size: 14px; line-height: 1.7; color: var(--studio-secondary); }
+.pack-file { margin-top: 24px; padding: 16px 0; border-block: 1px solid var(--studio-line); display: flex; align-items: center; gap: 12px; }
+.pack-file svg { width: 24px; height: 24px; color: var(--studio-accent); }
+.pack-file strong, .pack-file small { display: block; }
+.pack-file strong { font-size: 16px; }
+.pack-file small { margin-top: 3px; font-size: 12px; }
+.pack-content .pack-path { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 12px 0 20px; color: var(--studio-muted); font-size: 12px; }
+.pack-path span { overflow-wrap: anywhere; }
+.pack-actions { display: flex; gap: 12px; }
+.pack-actions button { min-height: 36px; padding-inline: 14px; }
+.pack-progress > div { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+.pack-progress progress { width: 100%; height: 8px; margin-top: 8px; }
+.pack-content .pack-error { margin-block: 12px; overflow-wrap: anywhere; color: var(--studio-error); }
+</style>
