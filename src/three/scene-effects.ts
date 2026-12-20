@@ -181,6 +181,10 @@ function toonMaterial(source: THREE.MeshStandardMaterial) {
   const toon = new THREE.MeshToonMaterial({
     color: source.color,
     map: source.map,
+    bumpMap: source.bumpMap,
+    bumpScale: source.bumpScale,
+    normalMap: source.normalMap,
+    normalScale: source.normalScale,
     vertexColors: source.vertexColors,
     side: source.side,
     alphaMap: source.alphaMap,
@@ -194,10 +198,20 @@ function toonMaterial(source: THREE.MeshStandardMaterial) {
     aoMap: source.aoMap,
     aoMapIntensity: source.aoMapIntensity,
   })
+  const metalness = Math.min(1, Math.max(0, source.metalness ?? 0))
+  const smoothness = Math.min(1, Math.max(0, 1 - (source.roughness ?? 0.8)))
+  const hasFinish = Boolean(source.userData?.customFinish) || metalness > 0.05 || smoothness > 0.45
+  toon.customProgramCacheKey = () => (hasFinish ? 'toon-finish' : 'toon-base')
   toon.onBeforeCompile = (shader) => {
+    shader.uniforms.uMetalness = { value: metalness }
+    shader.uniforms.uSmoothness = { value: smoothness }
+    shader.uniforms.uHasFinish = { value: hasFinish ? 1.0 : 0.0 }
     // Keep Three's shadow sampling and lamp attenuation. Soften each band by about one pixel.
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <gradientmap_pars_fragment>', `
+        uniform float uMetalness;
+        uniform float uSmoothness;
+        uniform float uHasFinish;
         vec3 getGradientIrradiance(vec3 normal, vec3 lightDirection) {
           float nl = dot(normal, lightDirection);
           float w = max(0.018, 0.5 * fwidth(nl));
@@ -217,6 +231,27 @@ function toonMaterial(source: THREE.MeshStandardMaterial) {
         // Keep grazing highlights on rounded contours, off flat ground and roof planes.
         float rim = (1.0 - smoothstep(0.18, 0.35, facing)) * smoothstep(0.0001, 0.002, length(fwidth(normal)));
         outgoingLight += rim * reflectedLight.directDiffuse * vec3(0.55, 0.51, 0.42);
+        if (uHasFinish > 0.5) {
+          vec3 N = normalize(normal);
+          vec3 V = normalize(geometryViewDir);
+          vec3 R = reflect(-V, N);
+          // View-space fake studio/sky reflection gradient + direct specular highlight
+          float up = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
+          vec3 envCol = mix(vec3(0.22, 0.24, 0.28), vec3(0.92, 0.96, 1.0), smoothstep(0.18, 0.85, up));
+          float horizonBand = exp(-pow((up - 0.52) * 7.0, 2.0));
+          envCol += vec3(0.35, 0.36, 0.38) * horizonBand * (0.25 + 0.75 * uSmoothness);
+          vec3 keyDir = normalize(vec3(0.42, 0.76, 0.49));
+          vec3 H = normalize(keyDir + V);
+          float specPow = mix(6.0, 140.0, uSmoothness * uSmoothness);
+          float spec = pow(max(dot(N, H), 0.0), specPow) * mix(0.04, 1.35, uSmoothness);
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+          vec3 f0 = mix(vec3(0.04), diffuseColor.rgb, uMetalness);
+          vec3 reflTint = mix(f0, vec3(1.0), fresnel * (0.35 + 0.65 * uSmoothness));
+          // Metals attenuate diffuse and emphasize tinted environment + crisp specular
+          outgoingLight *= (1.0 - uMetalness * 0.62);
+          outgoingLight += envCol * reflTint * (uMetalness * (0.35 + 0.85 * uSmoothness) + (1.0 - uMetalness) * fresnel * uSmoothness * 0.55);
+          outgoingLight += mix(vec3(1.0), diffuseColor.rgb, uMetalness * 0.75) * spec * (0.25 + 0.75 * max(uSmoothness, uMetalness));
+        }
         #include <opaque_fragment>
       `)
   }

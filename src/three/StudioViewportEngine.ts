@@ -215,6 +215,17 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
         n.color,
         n.tint,
         n.opacity,
+        n.colorOverrideDecorations,
+        n.colorMode,
+        n.customMaterialEnabled,
+        n.materialOverrideDecorations,
+        n.fillMaterial,
+        n.customFinishEnabled,
+        n.finishOverrideDecorations,
+        n.finishMode,
+        n.metallic,
+        n.smoothness,
+        n.decorations || null,
         project.value.definitions[n.assetId] || null,
       ])
       if (o && o.userData.signature !== signature) {

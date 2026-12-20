@@ -33,11 +33,39 @@ def tool(name, description, properties, required=()):
     return dict(name=name, description=description, inputSchema=dict(type='object', properties=properties, required=list(required)))
 
 VEC3 = dict(type='array',items=dict(type='number'),minItems=3,maxItems=3)
-NODE_FIELDS = dict(id=dict(type='string'),assetId=dict(type='string'),name=dict(type='string'),
-                   position=VEC3,rotation=VEC3,scale=VEC3,visible=dict(type='boolean'),
-                   locked=dict(type='boolean'),layer=dict(type='string'),color=dict(type=['string','null']),
-                   collision=dict(type='boolean'),climb=dict(type='boolean'),opacity=dict(type='number',minimum=0,maximum=100),
-                   tint=dict(type=['string','null'],pattern='^#[0-9a-fA-F]{6}$'))
+APPEARANCE_FIELDS = dict(
+    color=dict(type=['string','null'],pattern='^#[0-9a-fA-F]{6}$',description='基元自定义颜色 #RRGGBB（传 null 清除）'),
+    tint=dict(type=['string','null'],pattern='^#[0-9a-fA-F]{6}$',description='原生模型自定义着色 #RRGGBB（传 null 清除）'),
+    opacity=dict(type='number',minimum=0,maximum=100,description='不透明度百分比 0–100'),
+    colorOverrideDecorations=dict(type='boolean',description='覆盖装饰物颜色 (f2)'),
+    colorMode=dict(type='string',enum=['override','multiply'],description='颜色叠加模式 (f6)：override=覆盖(6700), multiply=正片叠底(6701)'),
+    customMaterialEnabled=dict(type='boolean',description='启用自定义填充材质 (f7)'),
+    materialOverrideDecorations=dict(type='boolean',description='覆盖装饰物材质 (f8)'),
+    fillMaterial=dict(type=['integer','null'],minimum=1,maximum=4294967295,description='填充材质枚举 (f9)：6710=冰材质, 6711=石化材质'),
+    customFinishEnabled=dict(type='boolean',description='启用自定义材质质感 (f12)'),
+    finishOverrideDecorations=dict(type='boolean',description='覆盖装饰物材质质感 (f13)'),
+    finishMode=dict(type='string',enum=['override','add'],description='材质质感生效类型 (f14)：override=覆盖(6720), add=叠加(6721)'),
+    metallic=dict(type='number',minimum=0,maximum=100,description='金属度百分比 0–100 (f10，对应游戏 UI 0.00–1.00)'),
+    smoothness=dict(type='number',minimum=0,maximum=100,description='平滑度百分比 0–100 (f11，对应游戏 UI 0.00–1.00)'),
+)
+DECORATION_FIELDS = dict(
+    id=dict(type='string'),assetId=dict(type='string'),name=dict(type='string'),
+    position=VEC3,rotation=VEC3,scale=VEC3,visible=dict(type='boolean'),
+    collision=dict(type='boolean'),climb=dict(type='boolean'),
+    **APPEARANCE_FIELDS,
+)
+NODE_FIELDS = dict(
+    id=dict(type='string'),assetId=dict(type='string'),name=dict(type='string'),
+    position=VEC3,rotation=VEC3,scale=VEC3,visible=dict(type='boolean'),
+    locked=dict(type='boolean'),layer=dict(type='string'),
+    collision=dict(type='boolean'),climb=dict(type='boolean'),
+    **APPEARANCE_FIELDS,
+    decorations=dict(
+        type=['array','null'],maxItems=999,
+        description='挂接在该实体下的原生装饰物列表（局部 TRS + 独立外观；传 [] 或 null 清除）',
+        items=dict(type='object',properties=DECORATION_FIELDS,required=['id','assetId'],additionalProperties=False),
+    ),
+)
 PATCH_FIELDS = dict(
     name=dict(type='string'), design=dict(type=['object','null']),
     settings=dict(type='object',properties=dict(

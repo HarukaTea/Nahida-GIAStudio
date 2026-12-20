@@ -4,7 +4,38 @@ export type Vec3 = [number, number, number]
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 export type ToolMode = 'translate' | 'rotate' | 'scale' | 'select'
 export type SpecialSelection = 'terrain' | 'lighting' | null
-export interface SceneNode {
+export type ColorBlendMode = 'override' | 'multiply'
+export type FinishApplyMode = 'override' | 'add'
+
+export interface NodeAppearance {
+  color?: string | null
+  tint?: string | null
+  opacity?: number
+  colorOverrideDecorations?: boolean
+  colorMode?: ColorBlendMode
+  customMaterialEnabled?: boolean
+  materialOverrideDecorations?: boolean
+  fillMaterial?: number | null
+  customFinishEnabled?: boolean
+  finishOverrideDecorations?: boolean
+  finishMode?: FinishApplyMode
+  metallic?: number
+  smoothness?: number
+}
+
+export interface DecorationNode extends NodeAppearance {
+  id: string
+  assetId: string
+  name: string
+  position: Vec3
+  rotation: Vec3
+  scale: Vec3
+  visible: boolean
+  collision?: boolean
+  climb?: boolean
+}
+
+export interface SceneNode extends NodeAppearance {
   id: string
   assetId: string
   name: string
@@ -16,9 +47,7 @@ export interface SceneNode {
   layer: string
   collision?: boolean
   climb?: boolean
-  color?: string | null
-  tint?: string | null
-  opacity?: number
+  decorations?: DecorationNode[]
 }
 export interface CustomDefinition {
   id?: string

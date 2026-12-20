@@ -10,6 +10,7 @@ import zlib
 from collections import Counter, defaultdict
 from pathlib import PureWindowsPath
 
+from .appearance import COLOR_MODE_NAMES, FINISH_MODE_NAMES
 from .coordinates import native_affine, reflected_affine
 from .gia import w
 from .math3d import decompose, euler
@@ -58,8 +59,13 @@ def appearance(core, field, defaults=None):
     result = dict(defaults or {})
     color = slot(core, field, 22, 32)
     if color is not None:
-        result.pop('rgb', None)
-        result.pop('opacity', None)
+        for k in (
+            'rgb', 'opacity', 'colorOverrideDecorations', 'colorMode',
+            'customMaterialEnabled', 'materialOverrideDecorations', 'fillMaterial',
+            'customFinishEnabled', 'finishOverrideDecorations', 'finishMode',
+            'metallic', 'smoothness',
+        ):
+            result.pop(k, None)
         if w.first_varint(color, 1) == 1:
             rgb = w.first_varint(color, 5)
             argb = w.first_varint(color, 3)
@@ -70,6 +76,32 @@ def appearance(core, field, defaults=None):
             if not math.isfinite(opacity):
                 raise ValueError('GIA 不透明度必须是有限数字')
             result['opacity'] = min(100.0, max(0.0, opacity))
+            if w.first_varint(color, 2) == 1:
+                result['colorOverrideDecorations'] = True
+            cmode = COLOR_MODE_NAMES.get(w.first_varint(color, 6))
+            if cmode and cmode != 'override':
+                result['colorMode'] = cmode
+        if w.first_varint(color, 7) == 1:
+            result['customMaterialEnabled'] = True
+            if w.first_varint(color, 8) == 1:
+                result['materialOverrideDecorations'] = True
+            fill_mat = w.first_varint(color, 9)
+            result['fillMaterial'] = fill_mat if (fill_mat and 1 <= fill_mat <= 0xffffffff) else 6710
+        if w.first_varint(color, 12) == 1:
+            result['customFinishEnabled'] = True
+            if w.first_varint(color, 13) == 1:
+                result['finishOverrideDecorations'] = True
+            metallic = w.unpack_fixed32(w.first_field(color, 10, 5))
+            smoothness = w.unpack_fixed32(w.first_field(color, 11, 5))
+            if metallic is not None and not math.isfinite(metallic):
+                raise ValueError('GIA 金属度必须是有限数字')
+            if smoothness is not None and not math.isfinite(smoothness):
+                raise ValueError('GIA 平滑度必须是有限数字')
+            result['metallic'] = min(100.0, max(0.0, 0.0 if metallic is None else metallic))
+            result['smoothness'] = min(100.0, max(0.0, 0.0 if smoothness is None else smoothness))
+            fmode = FINISH_MODE_NAMES.get(w.first_varint(color, 14))
+            if fmode and fmode != 'override':
+                result['finishMode'] = fmode
     collider = slot(core, field, 5, 15)
     if collider is not None:
         result.update(collision=bool(w.first_varint(collider, 1)), climb=bool(w.first_varint(collider, 2)))
@@ -194,12 +226,7 @@ def _read_gia(blob, catalog, filename):
             decorations[owner, did] = (w.first_varint(core, 2), string(asset, 3), transform(core, 5), appearance(core, 5))
 
     occurrences = defaultdict(int)
-    def emit(ident, tid, name, matrix, display):
-        if len(scene['nodes']) >= MAX_NODES:
-            raise ValueError(f'本工具单工程最多 {MAX_NODES} 个对象')
-        occurrences[ident] += 1
-        if occurrences[ident] > 1:
-            ident = f'{ident}_{occurrences[ident]}'
+    def build_item(ident, tid, name, matrix, display, *, is_decoration=False):
         if not isinstance(tid, int) or not 0 < tid <= 0xffffffff:
             raise ValueError('GIA 物件缺少有效模板编号')
         asset = catalog.by_template.get(tid)
@@ -213,13 +240,27 @@ def _read_gia(blob, catalog, filename):
                 asset_id = str(tid)
             else:
                 asset, asset_id = {}, f'template:{tid}'
-        name = re.sub(r'^.*?·\s*\d{4}\s*·\s*|^静(?:V\d+(?:\.\d+)*)?·', '', name)
-        node = dict(id=ident, assetId=asset_id, name=name or asset.get('name') or f'模板 {tid}',
-                    layer=layer_for(asset), **world_trs(matrix, tid))
+        clean_name = re.sub(r'^.*?·\s*\d{4}\s*·\s*|^静(?:V\d+(?:\.\d+)*)?·', '', name)
+        item = dict(id=ident, assetId=asset_id, name=clean_name or asset.get('name') or f'模板 {tid}',
+                    **world_trs(matrix, tid))
+        if not is_decoration:
+            item['layer'] = layer_for(asset)
+        else:
+            item['visible'] = True
         if 'rgb' in display:
-            node['color' if asset.get('primitive') else 'tint'] = '#%06x' % display['rgb']
-        node.update({k:v for k, v in display.items() if k != 'rgb'})
+            item['color' if asset.get('primitive') else 'tint'] = '#%06x' % display['rgb']
+        item.update({k: v for k, v in display.items() if k != 'rgb'})
+        return item
+
+    def emit(ident, tid, name, matrix, display):
+        if len(scene['nodes']) >= MAX_NODES:
+            raise ValueError(f'本工具单工程最多 {MAX_NODES} 个对象')
+        occurrences[ident] += 1
+        if occurrences[ident] > 1:
+            ident = f'{ident}_{occurrences[ident]}'
+        node = build_item(ident, tid, name, matrix, display)
         scene['nodes'].append(node)
+        return node
 
     parents = []
     parent_counts = Counter()
@@ -256,8 +297,12 @@ def _read_gia(blob, catalog, filename):
         listed = w.decode_packed_varints(w.first_bytes(slot(core, 5, 40, 50) or [], 501) or b'')
         inferred = owned[ident] if ident is not None and parent_counts[ident] == 1 else []
         children = dict.fromkeys(listed + inferred)
-        if not children or tid != 10005018 or max(trs['scale']) > .02:
-            emit(f'entity_{ident}', tid, name, matrix, appearance(core, 6, defaults))
+        is_wrapper = bool(children) and tid == 10005018 and max(trs['scale']) <= .02
+        parent_node = None
+        if not is_wrapper:
+            parent_node = emit(f'entity_{ident}', tid, name, matrix, appearance(core, 6, defaults))
+        attached = []
+        dec_occ = defaultdict(int)
         for did in children:
             if (ident,did) in ambiguous:
                 if (ident,did) in resolved:
@@ -267,7 +312,16 @@ def _read_gia(blob, catalog, filename):
             if decoration is None:
                 raise ValueError('GIA 父实体引用了缺失的装饰物')
             dec_tid, dec_name, local, display = decoration
-            emit(f'dec_{did}', dec_tid, dec_name, native_affine(local, matrix), display)
+            if parent_node is not None and max(trs['scale']) > .02:
+                dec_id = f'dec_{did}'
+                dec_occ[dec_id] += 1
+                if dec_occ[dec_id] > 1:
+                    dec_id = f'{dec_id}_{dec_occ[dec_id]}'
+                attached.append(build_item(dec_id, dec_tid, dec_name, native_affine(local), display, is_decoration=True))
+            else:
+                emit(f'dec_{did}', dec_tid, dec_name, native_affine(local, matrix), display)
+        if attached and parent_node is not None:
+            parent_node['decorations'] = attached
     if resolved != ambiguous:
         raise ValueError('GIA 装饰物的父实体编号有歧义')
     if not parents and 'terrain' not in scene:

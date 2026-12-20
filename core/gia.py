@@ -58,7 +58,17 @@ def _check(blob,expected,expected_space):
     if len(blob)<24 or int.from_bytes(blob[:4],'big')!=len(blob)-4 or int.from_bytes(blob[16:20],'big')!=len(blob)-24:raise ValueError('GIA 文件长度校验失败')
     if [int.from_bytes(blob[a:b],'big') for a,b in ((8,12),(12,16),(-4,len(blob)))]!=[0x326,3,0x679]:raise ValueError('GIA 类型或头尾标记错误')
     fields=w.parse_fields(blob[20:-4])
-    if not any(f.number==2 and f.wire_type==2 for f in fields):
+    has_decs = any(f.number==2 and f.wire_type==2 for f in fields)
+    first_entity = next((w.parse_fields(bytes(f.value)) for f in fields if f.number==1 and f.wire_type==2), None)
+    is_static_parent = False
+    if first_entity is not None and w.first_bytes(first_entity, 12) is not None:
+        wrapper = w.parse_fields(w.first_bytes(first_entity, 12))
+        core = w.parse_fields(w.first_bytes(wrapper, 1) or b'')
+        try:
+            is_static_parent = w.first_varint(payload(core, 5, 1, 11), 2) == 1
+        except ValueError:
+            is_static_parent = False
+    if not has_decs or is_static_parent:
         from .static_gia import check_static_gia
         result=(check_static_gia(blob,expected) if expected_space=='editor'
                 else check_static_gia(blob,expected_native=expected))
@@ -166,11 +176,13 @@ def export_scene(scene,catalog,directory,*,mode='static_entities',anti_z_fight=F
     gia=folder/(name+'.gia')
     native=[native_object(o) for o in objects]
     start=lambda domain,n:domain+1+secrets.randbelow(SLOTS-n)
+    total_decs=sum(len(o.get('decorations') or ()) for o in objects)
     if mode=='static_entities':
         from .static_gia import build_static_gia
-        encoded=build_static_gia(native,gia,name,start(ENTITY,len(objects)))
+        dec_start=start(DECOR,total_decs) if total_decs else None
+        encoded=build_static_gia(native,gia,name,start(ENTITY,len(objects)),decoration_id_start=dec_start)
         group_records=[]
-        notes=['固定布景默认导出为独立静态单位，无动态父级和缩放补偿','保持各物件世界位置、旋转、缩放和碰撞设置','原生模板引用不上传外部网格','原生导入、批量放置与实际负载尚待复验']
+        notes=['固定布景默认导出为独立静态单位，无动态父级和缩放补偿','保持各物件世界位置、旋转、缩放、颜色材质、装饰物列表和碰撞设置','原生模板引用不上传外部网格','原生导入、批量放置与实际负载尚待复验']
     else:
         groups=[DecorationGroup(parent_position=(0,0,0),parent_scale=(.01,.01,.01),objects=tuple(native[i:i+999]),parent_name=f'{name} · {i//999+1:02d}') for i in range(0,len(native),999)]
         encoded=build_decorated_gia(objects=native,decoration_template_path=ROOT/'vendor/miliastra_tools/Template/GPT2Gia_decorations.gia',output_path=gia,max_per_parent=999,entity_id_start=start(ENTITY,len(groups)),decoration_id_start=start(DECOR,len(objects)),wrapper_static=False,wrapper_collision=False,wrapper_climb=False,decoration_groups=groups,wrapper_mode='SHRINK_HIDE',wrapper_hidden_scale=.01)
@@ -183,9 +195,9 @@ def export_scene(scene,catalog,directory,*,mode='static_entities',anti_z_fight=F
     if scene.get('terrain'):
         notes.append('地形保存在包内的 .nahidagia.json 工程中，原生 GIA 仅包含导出的物件')
     checks=check(gia.read_bytes(),objects,expected_space='editor')
-    used={o['asset_id'] for o in objects}
+    used={o['asset_id'] for o in objects}|{d['asset_id'] for o in objects for d in (o.get('decorations') or ())}
     bindings=[dict(assetId=a['id'],name=a['name'],templateId=a['templateId']) for a in catalog.assets if a['id'] in used and a.get('userBinding')]
-    report=dict(tool=TOOL,version=VERSION,exportMode=mode,sceneName=scene['name'],createdAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),visibleObjects=len([n for n in scene['nodes'] if n.get('visible',True)]),expandedComponents=len(objects),staticEntities=len(objects) if mode=='static_entities' else 0,dynamicEntities=len(group_records),decorationComponents=0 if mode=='static_entities' else len(objects),checks=checks,userBindings=bindings,sha256=hashlib.sha256(gia.read_bytes()).hexdigest(),groups=group_records,coordinates=dict(editor='Y_UP_RIGHT_HANDED',gia='Y_UP_LEFT_HANDED',mapping='position=(-x,y,z); Rz@Ry@Rx -> Ry@Rx@Rz; Mx@R@Mx (Mx@R@Mz for 10009004..10009007)'),notes=notes)
+    report=dict(tool=TOOL,version=VERSION,exportMode=mode,sceneName=scene['name'],createdAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),visibleObjects=len([n for n in scene['nodes'] if n.get('visible',True)]),expandedComponents=len(objects)+total_decs,staticEntities=len(objects) if mode=='static_entities' else 0,dynamicEntities=len(group_records),decorationComponents=total_decs if mode=='static_entities' else len(objects),checks=checks,userBindings=bindings,sha256=hashlib.sha256(gia.read_bytes()).hexdigest(),groups=group_records,coordinates=dict(editor='Y_UP_RIGHT_HANDED',gia='Y_UP_LEFT_HANDED',mapping='position=(-x,y,z); Rz@Ry@Rx -> Ry@Rx@Rz; Mx@R@Mx (Mx@R@Mz for 10009004..10009007)'),notes=notes)
     def save(filename,value):
         (folder/filename).write_text(json.dumps(value,ensure_ascii=False,indent=2),'utf-8')
     if anti_z_fight:

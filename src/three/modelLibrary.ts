@@ -2,9 +2,10 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import { unknownProxy } from './scene-effects'
-import type { SceneNode, CatalogAsset, CustomDefinition, Vec3 } from '../types'
+import { getFillMaterialTextures } from './fillMaterials'
+import type { SceneNode, DecorationNode, NodeAppearance, CatalogAsset, CustomDefinition, Vec3 } from '../types'
 type Definitions = Record<string, CustomDefinition>
-type Appearance = Pick<SceneNode, 'tint' | 'opacity'>
+type Appearance = NodeAppearance & { decorations?: DecorationNode[] }
 interface ModelEntry {
   id: string
   refs: number
@@ -13,7 +14,7 @@ interface ModelEntry {
 }
 const deg = THREE.MathUtils.radToDeg,
   rad = THREE.MathUtils.degToRad
-export function applyTransform(o: THREE.Object3D, n: SceneNode) {
+export function applyTransform(o: THREE.Object3D, n: Pick<SceneNode, 'position' | 'rotation' | 'scale' | 'visible' | 'name'>) {
   o.position.fromArray(n.position)
   o.rotation.set(rad(n.rotation[0]), rad(n.rotation[1]), rad(n.rotation[2]), 'ZYX')
   o.scale.fromArray(n.scale)
@@ -59,7 +60,8 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
     return new THREE.Mesh(g, m)
   }
   function collectTextures(material: THREE.Material, textures: Set<THREE.Texture>) {
-    for (const value of Object.values(material)) if (value instanceof THREE.Texture) textures.add(value)
+    for (const value of Object.values(material))
+      if (value instanceof THREE.Texture && !value.userData?.sharedFillTexture) textures.add(value)
   }
   function disposeTree(root: THREE.Object3D) {
     const geometries = new Set<THREE.BufferGeometry>(),
@@ -160,6 +162,54 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
       trimModelCache()
     }
   }
+  function resolveDecorationAppearance(parent: Appearance, dec: DecorationNode): Appearance {
+    const out: Appearance = { ...dec }
+    const parentHasColor = Boolean(parent.color || parent.tint || (parent.opacity ?? 100) !== 100)
+    if (parent.colorOverrideDecorations && parentHasColor) {
+      out.color = parent.color
+      out.tint = parent.tint || parent.color
+      out.opacity = parent.opacity
+      out.colorMode = parent.colorMode
+    }
+    if (parent.materialOverrideDecorations && parent.customMaterialEnabled) {
+      out.customMaterialEnabled = true
+      out.fillMaterial = parent.fillMaterial ?? 6710
+    }
+    if (parent.finishOverrideDecorations && parent.customFinishEnabled) {
+      out.customFinishEnabled = true
+      out.metallic = parent.metallic
+      out.smoothness = parent.smoothness
+      out.finishMode = parent.finishMode
+    }
+    return out
+  }
+  async function attachDecorations(
+    baseVisual: THREE.Object3D,
+    appearance: Appearance,
+    defs: Definitions,
+    depth: number,
+  ): Promise<THREE.Object3D> {
+    const decs = appearance.decorations?.filter((d) => d.visible !== false)
+    if (!decs?.length) return baseVisual
+    const group = new THREE.Group()
+    group.userData.customVisual = true
+    group.add(baseVisual)
+    const results = await Promise.allSettled(
+      decs.map(async (d) => {
+        const wrapper = new THREE.Group()
+        applyTransform(wrapper, d)
+        group.add(wrapper)
+        const eff = resolveDecorationAppearance(appearance, d)
+        wrapper.add(await visual(d.assetId, eff.color, defs, depth + 1, eff))
+      }),
+    )
+    const failed = results.find((r) => r.status === 'rejected')
+    if (failed) {
+      releaseVisual(group)
+      throw failed.reason
+    }
+    return group
+  }
   async function visual(
     assetId: string,
     color?: string | null,
@@ -186,35 +236,43 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
         releaseVisual(group)
         throw failed.reason
       }
-      return group
+      return attachDecorations(group, appearance, defs, depth)
     }
     const a = assets.get(assetId)
     if (!a && assetId.startsWith('template:')) {
       const proxy = unknownProxy(assetId)
-      customizeMaterials(proxy, appearance, false)
-      return proxy
+      customizeMaterials(proxy, appearance, false, false)
+      return attachDecorations(proxy, appearance, defs, depth)
     }
     if (!a) throw new Error('未找到资产 ' + assetId)
     if (a.primitive || !a.modelUrl) {
       const v = primitive(a.primitive, color || appearance.tint)
       v.userData.ownedGeometry = true
-      customizeMaterials(v, { opacity: appearance.opacity }, false)
-      return v
+      customizeMaterials(v, appearance, false, true)
+      return attachDecorations(v, appearance, defs, depth)
     }
     const entry = acquireModel(a)
     try {
       const base = await entry.promise
       const v = base.userData.skinned ? cloneSkeleton(base) : base.clone(true)
-      customizeMaterials(v, appearance, true)
+      customizeMaterials(v, appearance, true, false)
       modelOwners.set(v, entry)
-      return v
+      return await attachDecorations(v, appearance, defs, depth)
     } catch (error) {
       releaseModelEntry(entry)
       throw error
     }
   }
-  function customizeMaterials(root: THREE.Object3D, node: Appearance, shared: boolean) {
-    if (!node.tint && (node.opacity ?? 100) === 100) return
+  function hasMaterialCustomization(node: Appearance, isPrimitive: boolean) {
+    return Boolean(
+      (!isPrimitive && node.tint) ||
+      (node.opacity ?? 100) < 100 ||
+      node.customMaterialEnabled ||
+      node.customFinishEnabled,
+    )
+  }
+  function customizeMaterials(root: THREE.Object3D, node: Appearance, shared: boolean, isPrimitive = false) {
+    if (!hasMaterialCustomization(node, isPrimitive)) return
     const copies = new Map<THREE.Material, THREE.Material>()
     function apply(original: THREE.Material) {
       let m = original
@@ -224,8 +282,58 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
         m = original.clone()
         copies.set(original, m)
       }
-      if (node.tint && 'color' in m && m.color instanceof THREE.Color)
-        m.color.multiply(new THREE.Color(node.tint))
+      if (node.customMaterialEnabled && m instanceof THREE.MeshStandardMaterial) {
+        const fill = node.fillMaterial ?? 6710
+        const preset = getFillMaterialTextures(fill)
+        if (preset) {
+          m.map = preset.map
+          m.bumpMap = preset.bumpMap
+          m.bumpScale = preset.bumpScale
+          m.emissiveMap = preset.emissiveMap ?? null
+          m.roughnessMap = preset.roughnessMap ?? null
+          m.color.set(preset.color)
+          m.emissive.set(preset.emissive)
+          m.emissiveIntensity = preset.emissiveIntensity
+          m.roughness = preset.roughness
+          m.metalness = preset.metalness
+          m.envMapIntensity = 1.25
+        } else {
+          m.map = null
+          m.color.set('#b4b8c2')
+        }
+        m.needsUpdate = true
+      }
+      const activeColor = isPrimitive ? node.color : node.tint
+      if (activeColor && 'color' in m && m.color instanceof THREE.Color) {
+        if (!isPrimitive || node.customMaterialEnabled) {
+          const mode = node.colorMode || 'override'
+          if (mode === 'multiply') {
+            m.color.multiply(new THREE.Color(activeColor))
+          } else {
+            if ('map' in m && m.map) {
+              ;(m as THREE.MeshStandardMaterial).map = null
+              m.needsUpdate = true
+            }
+            m.color.set(activeColor)
+          }
+        }
+      }
+      if (node.customFinishEnabled && m instanceof THREE.MeshStandardMaterial) {
+        const metal = Math.min(1, Math.max(0, (node.metallic ?? 0) / 100))
+        const smooth = Math.min(1, Math.max(0, (node.smoothness ?? 0) / 100))
+        if (node.finishMode === 'add') {
+          m.metalness = Math.min(1, Math.max(0, m.metalness + metal))
+          const curSmooth = 1 - m.roughness
+          m.roughness = Math.min(1, Math.max(0, 1 - Math.min(1, curSmooth + smooth)))
+        } else {
+          m.roughnessMap = null
+          m.metalness = metal
+          m.roughness = Math.min(1, Math.max(0, 1 - smooth))
+        }
+        m.envMapIntensity = 1.4
+        m.userData.customFinish = true
+        m.needsUpdate = true
+      }
       if (node.opacity !== undefined && node.opacity < 100) {
         m.opacity *= node.opacity / 100
         m.transparent = true

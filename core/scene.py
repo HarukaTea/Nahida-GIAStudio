@@ -1,5 +1,11 @@
 import copy,json,math,re,uuid,threading
 from pathlib import Path
+from .appearance import (
+    APPEARANCE_BOOL_KEYS,
+    APPEARANCE_KEYS,
+    export_appearance_fields,
+    validate_appearance,
+)
 from .math3d import combine,decompose
 
 SCHEMA='nahidagia/1'
@@ -68,6 +74,18 @@ def validate(scene,catalog):
     if not isinstance(defs,dict) or len(defs)>300:raise ValueError('自定义资产数量超出本工具预算')
     if not isinstance(s.get('nodes'),list) or len(s['nodes'])>MAX_NODES:raise ValueError(f'本工具单工程最多 {MAX_NODES} 个对象')
     seen=set()
+    def decoration(d):
+        if not isinstance(d,dict):raise ValueError('装饰物必须为对象')
+        if not isinstance(d.get('id'),str) or not d['id'] or len(d['id'])>100:raise ValueError('装饰物缺少唯一标识')
+        a=str(d.get('assetId',''))
+        if a not in catalog.by_id and native_template(a) is None:raise ValueError('未找到装饰物资产：'+a)
+        d['assetId']=a;d['name']=str(d.get('name',catalog.by_id.get(a,{}).get('name',a)))[:160]
+        d['position']=vec(d.get('position'),[0,0,0]);d['rotation']=vec(d.get('rotation'),[0,0,0]);d['scale']=vec(d.get('scale'),[1,1,1],True)
+        d['visible']=bool(d.get('visible',True))
+        if type(d.get('collision',True)) is not bool:raise ValueError('碰撞须为布尔值')
+        if type(d.get('climb',False)) is not bool:raise ValueError('攀爬须为布尔值')
+        validate_appearance(d, is_primitive=bool(catalog.by_id.get(a,{}).get('primitive')))
+
     def node(n):
         if not isinstance(n,dict):raise ValueError('物件必须为对象')
         if not isinstance(n.get('id'),str) or not n['id'] or len(n['id'])>100:raise ValueError('物件缺少唯一标识')
@@ -77,11 +95,16 @@ def validate(scene,catalog):
         n['position']=vec(n.get('position'),[0,0,0]);n['rotation']=vec(n.get('rotation'),[0,0,0]);n['scale']=vec(n.get('scale'),[1,1,1],True)
         n['visible']=bool(n.get('visible',True));n['locked']=bool(n.get('locked',False));n['layer']=str(n.get('layer','场景'))[:80]
         if type(n.get('collision',True)) is not bool:raise ValueError('碰撞须为布尔值')
-        if n.get('color') and (not isinstance(n['color'],str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',n['color'])):raise ValueError('颜色须为 #RRGGBB')
-        if n.get('tint') is not None and (not isinstance(n['tint'],str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', n['tint'])):raise ValueError('着色须为 #RRGGBB')
-        opacity = n.get('opacity',100)
-        if type(opacity) not in (int,float) or not 0 <= opacity <= 100:raise ValueError('不透明度须在 0–100 之间')
-        if n.get('color') and not catalog.by_id.get(a,{}).get('primitive'):raise ValueError('本工具仅支持原生基元调色，请保留原生模型材质')
+        if type(n.get('climb',False)) is not bool:raise ValueError('攀爬须为布尔值')
+        validate_appearance(n, is_primitive=bool(catalog.by_id.get(a,{}).get('primitive')))
+        if 'decorations' in n and n['decorations'] is not None:
+            decs = n['decorations']
+            if not isinstance(decs,list) or len(decs)>999:raise ValueError('单个实体的装饰物数量须在 0–999 之间')
+            dec_ids=set()
+            for d in decs:
+                decoration(d)
+                if d['id'] in dec_ids:raise ValueError('同一实体的装饰物标识重复')
+                dec_ids.add(d['id'])
     for key,d in defs.items():
         if not isinstance(d,dict) or not isinstance(d.get('components'),list) or not 1<=len(d['components'])<=999:raise ValueError('组合物件需包含 1–999 个组件')
         if key in catalog.by_id or native_template(key):raise ValueError('自定义资产不能覆盖游戏物件')
@@ -142,10 +165,33 @@ def _flatten_validated(s,catalog):
         if len(out)+len(blocked)>=COMPONENT_BUDGET:raise ValueError(f'展开后的场景超过本工具 {COMPONENT_BUDGET} 组件预算，请分场景导出')
         trs=decompose(transform)
         if not template_id:blocked.append(dict(id=root_id,componentId=n['id'],name=name,assetId=key,position=trs['position']));return
-        item=dict(name=name[:180],template_id=template_id,asset_id=key,source_id=n['id'],**trs,custom_color_enabled=bool(n.get('color') or n.get('tint') or n.get('opacity',100)!=100),collision=bool(n.get('collision',True)),climb=bool(n.get('climb',False)))
-        if item['custom_color_enabled']:
-            color=n.get('color') or n.get('tint') or '#ffffff'
-            item['color']={'rgb':[int(color[j:j+2],16) for j in (1,3,5)],'opacity':n.get('opacity',100)}
+        item=dict(name=name[:180],template_id=template_id,asset_id=key,source_id=n['id'],**trs,collision=bool(n.get('collision',True)),climb=bool(n.get('climb',False)),**export_appearance_fields(n))
+        if n.get('decorations'):
+            dec_items=[]
+            for d in n['decorations']:
+                if not d.get('visible',True):continue
+                dk=d['assetId']
+                dtid=native_template(dk)
+                if dtid is None:
+                    dasset=catalog.by_id[dk]
+                    dtid=int(dk) if dk!=dasset['id'] and dk.isdecimal() else dasset['templateId']
+                if not dtid:
+                    blocked.append(dict(id=root_id,componentId=d['id'],name=f"{name} / {d['name']}",assetId=dk,position=trs['position']))
+                    continue
+                dec_items.append(dict(
+                    name=d['name'][:180],
+                    template_id=dtid,
+                    asset_id=dk,
+                    source_id=d['id'],
+                    position=list(d['position']),
+                    rotation=list(d['rotation']),
+                    scale=list(d['scale']),
+                    collision=bool(d.get('collision',True)),
+                    climb=bool(d.get('climb',False)),
+                    **export_appearance_fields(d),
+                ))
+            if dec_items:
+                item['decorations']=dec_items
         out.append(item)
     for n in s['nodes']:visit(n)
     return out,blocked
@@ -435,14 +481,16 @@ class ProjectStore:
             def check_fields(data):
                 if not isinstance(data,dict):
                     raise ValueError('物件修改必须是对象')
-                for k in ('visible','locked','collision','climb'):
-                    if k in data and type(data[k]) is not bool:
+                for k in ('visible','locked','collision','climb',*APPEARANCE_BOOL_KEYS):
+                    if k in data and data[k] is not None and type(data[k]) is not bool:
                         raise ValueError(k+' 必须为布尔值')
                 for k in ('name','id','layer','assetId'):
                     if k in data and not isinstance(data[k],str):
                         raise ValueError(k+' 必须为字符串')
                 if 'color' in data and data['color'] is not None and not isinstance(data['color'],str):
                     raise ValueError('颜色须为 #RRGGBB')
+                if 'decorations' in data and data['decorations'] is not None and not isinstance(data['decorations'],list):
+                    raise ValueError('decorations 必须为列表')
 
             added, updated = [], []
             for data in ops.get('addNodes', []):
@@ -459,7 +507,7 @@ class ProjectStore:
                 n.setdefault('position', [0, scene['settings'].get('groundHeight',0), 0])
                 nodes[key] = n
                 added.append(key)
-            allowed = {'id','name','assetId','position','rotation','scale','visible','locked','layer','color','tint','opacity','collision','climb'}
+            allowed = {'id','name','assetId','position','rotation','scale','visible','locked','layer','collision','climb','decorations',*APPEARANCE_KEYS}
             for changes in ops.get('updateNodes', []):
                 check_fields(changes)
                 if changes.keys() - allowed or changes.get('id') not in nodes:

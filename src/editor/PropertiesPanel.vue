@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, triggerRef } from 'vue'
+import * as THREE from 'three'
 import StudioIcon from '../components/StudioIcon.vue'
+import DecorationListSection from './DecorationListSection.vue'
 import {
   project,
   ui,
@@ -13,6 +15,7 @@ import {
   renameProject,
   setGround,
   edit,
+  select,
   groupSelection,
   docks,
   toggleDock,
@@ -25,7 +28,14 @@ import {
 } from './useEditorStore'
 import { atmosphereNames } from '../three/scene-effects'
 import { api, messageOf } from '../api/client'
-import type { CatalogAsset, ShadingMode, AtmosphereMode } from '../types'
+import type {
+  CatalogAsset,
+  ColorBlendMode,
+  DecorationNode,
+  FinishApplyMode,
+  ShadingMode,
+  AtmosphereMode,
+} from '../types'
 const search = ref(''),
   closed = ref(new Set<string>()),
   binding = ref('')
@@ -38,9 +48,11 @@ interface Row {
   axis?: string
   min?: number
   max?: number
+  step?: number | 'any'
   pattern?: string
   placeholder?: string
   disabled?: boolean
+  copyValue?: string
   options?: Record<string, string>
   apply?: (field: HTMLInputElement | HTMLSelectElement) => void
 }
@@ -193,38 +205,160 @@ const panel = computed(() => {
       toggle('显示 Visible', n.visible, (v) => (n.visible = v)),
       toggle('锁定 Locked', n.locked, (v) => (n.locked = v)),
     )
-    if (a?.primitive)
-      behavior.push(
-        field('颜色 Color', 'color', n.color || n.tint || '#a4ae8e', (f) => edit(() => (n.color = f.value)), {
-          aria: '基元颜色',
-        }),
-      )
-    if (custom) behavior.push(info('组件属性', '解组后可编辑各组件的碰撞、不透明度和着色。'))
+    if (custom) behavior.push(info('组件属性', '解组后可编辑各组件的碰撞、颜色材质与装饰物。'))
     else {
       behavior.push(
         toggle('碰撞 Collision', n.collision !== false, (v) => (n.collision = v)),
-        field(
-          '不透明度 Opacity',
-          'number',
-          n.opacity ?? 100,
-          (f) => edit(() => (n.opacity = Number(f.value))),
-          { min: 0, max: 100 },
-        ),
+        toggle('攀爬 Climb', Boolean(n.climb), (v) => (n.climb = v)),
       )
-      if (!a?.primitive || n.tint)
-        behavior.push(
+      const isPrim = Boolean(a?.primitive)
+      const colorEnabled = Boolean(n.color || n.tint || (n.opacity ?? 100) !== 100)
+      const activeHex = n.color || n.tint || '#ffffff'
+      const graphColorCode = parseInt(activeHex.slice(1), 16)
+      const appearance = section(
+        'appearance',
+        '颜色与材质 Appearance',
+        toggle('启用自定义颜色 CustomColor', colorEnabled, (on) => {
+          if (on) {
+            if (isPrim) n.color = n.color || '#ffeaa7'
+            else n.tint = n.tint || '#ffeaa7'
+            if (n.opacity === undefined) n.opacity = 100
+          } else {
+            delete n.color
+            delete n.tint
+            delete n.opacity
+            delete n.colorOverrideDecorations
+            delete n.colorMode
+          }
+        }),
+      )
+      if (colorEnabled) {
+        appearance.push(
+          toggle('覆盖装饰物颜色 ColorOverrideDecorations', Boolean(n.colorOverrideDecorations), (v) => {
+            if (v) n.colorOverrideDecorations = true
+            else delete n.colorOverrideDecorations
+          }),
           field(
-            '着色 Tint',
-            'text',
-            n.tint || '',
+            '颜色 Color',
+            'color',
+            activeHex,
             (f) =>
               edit(() => {
-                if (f.value) n.tint = f.value
-                else delete n.tint
+                if (isPrim) n.color = f.value
+                else n.tint = f.value
               }),
-            { pattern: '#[0-9A-Fa-f]{6}', placeholder: '无' },
+            { aria: '自定义颜色' },
+          ),
+          field(
+            '颜色十六进制 Hex',
+            'text',
+            activeHex,
+            (f) =>
+              edit(() => {
+                if (isPrim) n.color = f.value
+                else n.tint = f.value
+              }),
+            { pattern: '#[0-9A-Fa-f]{6}', placeholder: '#ffffff' },
+          ),
+          field(
+            '不透明度 (%) Opacity',
+            'number',
+            n.opacity ?? 100,
+            (f) => edit(() => (n.opacity = Math.min(100, Math.max(0, Number(f.value))))),
+            { min: 0, max: 100 },
+          ),
+          {
+            label: '节点图颜色码 ColorCode',
+            value: Number.isFinite(graphColorCode) ? graphColorCode : 0,
+            copyValue: String(Number.isFinite(graphColorCode) ? graphColorCode : 0),
+          },
+          choose(
+            '颜色叠加模式 ColorMode',
+            n.colorMode || 'override',
+            { override: '覆盖', multiply: '正片叠底' },
+            (v) =>
+              edit(() => {
+                if (v === 'override') delete n.colorMode
+                else n.colorMode = v as ColorBlendMode
+              }),
           ),
         )
+      }
+      appearance.push(
+        toggle('启用自定义材质 CustomMaterial', Boolean(n.customMaterialEnabled), (on) => {
+          if (on) {
+            n.customMaterialEnabled = true
+            if (!n.fillMaterial) n.fillMaterial = 6710
+          } else {
+            delete n.customMaterialEnabled
+            delete n.materialOverrideDecorations
+            delete n.fillMaterial
+          }
+        }),
+      )
+      if (n.customMaterialEnabled) {
+        const fillOptions: Record<string, string> = { '6710': '冰材质', '6711': '石化材质' }
+        const curFill = String(n.fillMaterial ?? 6710)
+        if (!fillOptions[curFill]) fillOptions[curFill] = `材质 #${curFill}`
+        appearance.push(
+          toggle('覆盖装饰物材质 MaterialOverrideDecorations', Boolean(n.materialOverrideDecorations), (v) => {
+            if (v) n.materialOverrideDecorations = true
+            else delete n.materialOverrideDecorations
+          }),
+          choose('填充材质 FillMaterial', curFill, fillOptions, (v) =>
+            edit(() => {
+              n.fillMaterial = Number(v)
+            }),
+          ),
+        )
+      }
+      appearance.push(
+        toggle('启用自定义材质质感 CustomFinish', Boolean(n.customFinishEnabled), (on) => {
+          if (on) {
+            n.customFinishEnabled = true
+            if (n.metallic === undefined) n.metallic = 0
+            if (n.smoothness === undefined) n.smoothness = 0
+          } else {
+            delete n.customFinishEnabled
+            delete n.finishOverrideDecorations
+            delete n.finishMode
+            delete n.metallic
+            delete n.smoothness
+          }
+        }),
+      )
+      if (n.customFinishEnabled) {
+        appearance.push(
+          toggle('覆盖装饰物材质质感 FinishOverrideDecorations', Boolean(n.finishOverrideDecorations), (v) => {
+            if (v) n.finishOverrideDecorations = true
+            else delete n.finishOverrideDecorations
+          }),
+          choose(
+            '材质质感生效类型 FinishMode',
+            n.finishMode || 'override',
+            { override: '覆盖', add: '叠加' },
+            (v) =>
+              edit(() => {
+                if (v === 'override') delete n.finishMode
+                else n.finishMode = v as FinishApplyMode
+              }),
+          ),
+          field(
+            '金属度 Metallic',
+            'number',
+            Number(((n.metallic ?? 0) / 100).toFixed(2)),
+            (f) => edit(() => (n.metallic = Math.round(Math.min(1, Math.max(0, Number(f.value))) * 10000) / 100)),
+            { min: 0, max: 1, step: 0.01 },
+          ),
+          field(
+            '平滑度 Smoothness',
+            'number',
+            Number(((n.smoothness ?? 0) / 100).toFixed(2)),
+            (f) => edit(() => (n.smoothness = Math.round(Math.min(1, Math.max(0, Number(f.value))) * 10000) / 100)),
+            { min: 0, max: 1, step: 0.01 },
+          ),
+        )
+      }
     }
     if (a && !a.exportable) sections.push({ id: 'template', name: '千星绑定 Template', rows: [], bind: a })
   }
@@ -256,6 +390,86 @@ function update(row: Row, e: Event) {
   }
   row.apply?.(f)
 }
+const singleEntity = computed(() => {
+  if (ui.special || selectedNodes.value.length !== 1) return null
+  const n = selectedNodes.value[0]
+  return project.value.definitions[n.assetId] ? null : n
+})
+
+const canAttachAsDecorations = computed(() => {
+  if (selectedNodes.value.length < 2) return false
+  return selectedNodes.value.every((n) => !project.value.definitions[n.assetId])
+})
+
+function attachSelectionAsDecorations() {
+  const ns = selectedNodes.value
+  if (ns.length < 2) return
+  const host = ns[0]
+  const hostMat = new THREE.Matrix4().compose(
+    new THREE.Vector3(...host.position),
+    new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(
+        THREE.MathUtils.degToRad(host.rotation[0]),
+        THREE.MathUtils.degToRad(host.rotation[1]),
+        THREE.MathUtils.degToRad(host.rotation[2]),
+        'ZYX',
+      ),
+    ),
+    new THREE.Vector3(...host.scale),
+  )
+  const hostInv = hostMat.clone().invert()
+  const removeIds = new Set<string>()
+  const additions: DecorationNode[] = []
+  for (const child of ns.slice(1)) {
+    const cMat = new THREE.Matrix4().compose(
+      new THREE.Vector3(...child.position),
+      new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(
+          THREE.MathUtils.degToRad(child.rotation[0]),
+          THREE.MathUtils.degToRad(child.rotation[1]),
+          THREE.MathUtils.degToRad(child.rotation[2]),
+          'ZYX',
+        ),
+      ),
+      new THREE.Vector3(...child.scale),
+    )
+    const local = hostInv.clone().multiply(cMat)
+    const pos = new THREE.Vector3()
+    const quat = new THREE.Quaternion()
+    const scl = new THREE.Vector3()
+    local.decompose(pos, quat, scl)
+    const eul = new THREE.Euler().setFromQuaternion(quat, 'ZYX')
+    const { locked: _l, layer: _ly, decorations: _d, ...rest } = structuredClone(child)
+    additions.push({
+      ...rest,
+      id: 'dec_' + Math.random().toString(16).slice(2, 10),
+      position: [pos.x, pos.y, pos.z],
+      rotation: [
+        THREE.MathUtils.radToDeg(eul.x),
+        THREE.MathUtils.radToDeg(eul.y),
+        THREE.MathUtils.radToDeg(eul.z),
+      ],
+      scale: [Math.max(0.001, scl.x), Math.max(0.001, scl.y), Math.max(0.001, scl.z)],
+    })
+    removeIds.add(child.id)
+  }
+  edit(() => {
+    host.decorations = [...(host.decorations ?? []), ...additions]
+    project.value.nodes = project.value.nodes.filter((n) => !removeIds.has(n.id))
+  })
+  select([host.id])
+  notify(`已将 ${additions.length} 个物件挂接为「${host.name}」的装饰物`)
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    notify(`已复制：${text}`)
+  } catch {
+    notify('复制失败，请手动选中复制', true)
+  }
+}
+
 async function bind(a: CatalogAsset) {
   try {
     Object.assign(
@@ -341,7 +555,7 @@ async function bind(a: CatalogAsset) {
               v-else-if="r.type"
               :type="r.type"
               :aria-label="r.aria || r.label"
-              :step="r.type === 'number' ? 'any' : undefined"
+              :step="r.type === 'number' ? (r.step ?? 'any') : undefined"
               :min="r.min"
               :max="r.max"
               :pattern="r.pattern"
@@ -350,7 +564,11 @@ async function bind(a: CatalogAsset) {
               :value="r.value"
               :checked="r.type === 'checkbox' && !!r.value"
               @change="update(r, $event)"
-            /><template v-else>{{ r.value }}</template>
+            /><span v-else-if="r.copyValue" class="copy-row"
+              ><span>{{ r.value }}</span
+              ><button type="button" class="copy-mini" title="复制节点图颜色码" @click="copyText(r.copyValue)">
+                <StudioIcon name="copy" /></button></span
+            ><template v-else>{{ r.value }}</template>
           </span>
         </component>
         <div v-if="s.bind" class="binding-box">
@@ -362,11 +580,44 @@ async function bind(a: CatalogAsset) {
           /><button class="secondary" @click="bind(s.bind)">保存编号绑定</button>
         </div>
       </details>
+      <DecorationListSection v-if="singleEntity && !query" :node="singleEntity" />
       <p v-if="query && panel.sections.length && !visibleSections.length" class="inspector-hint" role="status">没有匹配的属性</p>
       <p v-else-if="panel.hint && (!query || !panel.sections.length)" class="inspector-hint">{{ panel.hint }}</p>
       <button v-if="selectedNodes.length > 1" class="wide secondary" @click="groupSelection">
         保存为组合资产
       </button>
+      <button v-if="canAttachAsDecorations" class="wide secondary" style="margin-top: 6px" @click="attachSelectionAsDecorations">
+        将其他物件挂接为首个物件的装饰物
+      </button>
     </div>
   </section>
 </template>
+
+<style scoped>
+.copy-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.copy-mini {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--studio-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.copy-mini:hover {
+  background: var(--studio-hover, rgba(255, 255, 255, 0.08));
+  color: var(--studio-text);
+}
+.copy-mini :deep(svg) {
+  width: 12px;
+  height: 12px;
+}
+</style>

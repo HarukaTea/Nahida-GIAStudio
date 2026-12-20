@@ -204,8 +204,10 @@ class ImportTests(unittest.TestCase):
         fields=[entity(1,small),entity(2,tid=10005018),entity(3),entity(3),a,b]
         scene=import_gia(packet(w.rebuild_message(fields)),self.catalog)
         objects,_=flatten(scene,self.catalog)
+        # entity(1, small) flattens its child decoration; entity(2, scale=1) preserves child in node['decorations']
         self.assertEqual([n['template_id'] for n in objects],
-                         [10009001,10009003,10005018,10009004,10009001,10009001])
+                         [10009001,10009003,10005018,10009001,10009001])
+        self.assertEqual([d['template_id'] for d in objects[2].get('decorations',[])], [10009004])
         ids=[n['id'] for n in scene['nodes']]
         self.assertEqual(len(set(ids)),len(ids))
         with self.assertRaisesRegex(ValueError,'装饰物编号重复'):
@@ -217,7 +219,9 @@ class ImportTests(unittest.TestCase):
             return entity(1,component(5,40,msg(50,w.len_field(501,w.encode_packed_varints([did])))))
         resources=[a,deco(1,10009004,8)]
         explicit=import_gia(packet(w.rebuild_message([parent(7),parent(8),*resources])),self.catalog)
-        self.assertEqual([n['assetId'] for n in explicit['nodes']],['10009001','10009003','10009001','10009004'])
+        self.assertEqual([n['assetId'] for n in explicit['nodes']],['10009001','10009001'])
+        self.assertEqual([[d['assetId'] for d in n.get('decorations',[])] for n in explicit['nodes']],
+                         [['10009003'],['10009004']])
         for other in (entity(1),parent(7)):
             with self.assertRaisesRegex(ValueError,'父实体编号有歧义'):
                 import_gia(packet(w.rebuild_message([parent(7),other,*resources])),self.catalog)

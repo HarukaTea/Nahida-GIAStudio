@@ -51,4 +51,6 @@ def native_object(obj):
     r = rotation(obj.get('rotation', (0, 0, 0)))
     native, result['position'] = reflected_affine((r, obj['position']), obj.get('template_id'))
     result['rotation'] = _native_euler(native)
+    if obj.get('decorations'):
+        result['decorations'] = [native_object(dec) for dec in obj['decorations']]
     return result
