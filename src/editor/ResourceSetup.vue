@@ -4,23 +4,30 @@ import { api, messageOf } from '../api/client'
 import StudioIcon from '../components/StudioIcon.vue'
 import EditorApp from './EditorApp.vue'
 
-type Phase = 'missing' | 'download' | 'verify' | 'extract' | 'ready' | 'error'
+type Phase = 'missing' | 'outdated' | 'cleanup' | 'download' | 'verify' | 'extract' | 'ready' | 'error'
 interface PackStatus {
   phase: Phase
   directory: string
   done: number
   total: number
   error: string
+  packVersion?: string
+  size?: number
+  legacyDetected?: boolean
 }
 const status = ref<PackStatus>()
 const requestError = ref('')
 const pending = ref(false)
 const skipped = ref(false)
-const steps = { download: '下载资源包', verify: '校验文件', extract: '解压模型' }
+const autoUpgradeTriggered = ref(false)
+const steps = { cleanup: '清理旧版模型库', download: '下载资源包', verify: '校验文件', extract: '解压模型' }
 const activeStep = computed(() => {
   const phase = status.value?.phase
-  return phase === 'download' || phase === 'verify' || phase === 'extract' ? phase : null
+  return phase === 'cleanup' || phase === 'download' || phase === 'verify' || phase === 'extract' ? phase : null
 })
+const sizeMB = computed(() =>
+  status.value?.size ? (status.value.size / (1024 * 1024)).toFixed(1) : '573.8',
+)
 const progress = computed(() => status.value?.total ? 100 * status.value.done / status.value.total : 0)
 const error = computed(() => requestError.value || status.value?.error)
 let timer: ReturnType<typeof setTimeout>
@@ -31,6 +38,10 @@ async function refresh(start = false) {
   requestError.value = ''
   try {
     status.value = await api<PackStatus>('/api/model-pack', start ? {} : undefined)
+    if (status.value.phase === 'outdated' && !start && !autoUpgradeTriggered.value) {
+      autoUpgradeTriggered.value = true
+      status.value = await api<PackStatus>('/api/model-pack', {})
+    }
     if (activeStep.value && !disposed) timer = setTimeout(refresh, 500)
   } catch (e) {
     requestError.value = '无法连接本机资源服务。' + messageOf(e)
@@ -48,11 +59,20 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
     <header><img src="/favicon.png" alt="" />NahidaGIAStudio</header>
     <section aria-labelledby="pack-title" class="pack-content">
       <StudioIcon name="meshpart" class="pack-icon" />
-      <h1 id="pack-title">安装模型资源包</h1>
-      <p>安装后即可在工具箱中使用房屋、植被和场景模型。</p>
+      <h1 id="pack-title">{{ status?.legacyDetected ? '更新模型资源包' : '安装模型资源包' }}</h1>
+      <p>
+        {{
+          status?.legacyDetected
+            ? '检测到旧版模型库，将自动删除旧版文件并下载新版模型资源包（工程文件与自定义绑定不受影响）。'
+            : '安装后即可在工具箱中使用房屋、植被和场景模型。'
+        }}
+      </p>
       <div class="pack-file">
         <StudioIcon name="folder" />
-        <div><strong>NahidaGIAStudio 模型库 7.3.0-261220</strong><small>3,412 个模型 · 下载约 573.8 MB</small></div>
+        <div>
+          <strong>NahidaGIAStudio 模型库 {{ status?.packVersion || '7.3.0-261220' }}</strong>
+          <small>3,412 个模型 · 下载约 {{ sizeMB }} MB</small>
+        </div>
       </div>
       <p v-if="status" class="pack-path">安装位置 <span>{{ status.directory }}</span></p>
       <div v-if="activeStep" class="pack-progress">
@@ -63,7 +83,9 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       <p v-else-if="!status" role="status">正在检查本机模型库…</p>
       <div v-if="(!activeStep && status) || error" class="pack-actions">
         <button class="primary" :disabled="pending" @click="refresh(!requestError)">
-          <StudioIcon name="download" />{{ requestError ? '重新连接' : error ? '重试安装' : '下载并安装' }}
+          <StudioIcon name="download" />{{
+            requestError ? '重新连接' : error ? '重试安装' : status?.legacyDetected ? '删除旧版并下载新版' : '下载并安装'
+          }}
         </button>
         <button :disabled="pending" @click="skipped = true">暂时跳过</button>
       </div>

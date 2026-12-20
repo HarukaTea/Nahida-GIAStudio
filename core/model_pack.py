@@ -1,5 +1,6 @@
-"""Install the versioned desktop model library from its pinned distribution."""
+"""Install and upgrade the versioned desktop model library from its pinned distribution."""
 import hashlib
+import json
 import os
 import shutil
 import tarfile
@@ -8,15 +9,64 @@ import threading
 import urllib.request
 from pathlib import Path
 
+PACK_VERSION = '7.3.0-261220'
+EXPECTED_SCHEMA = 'nahidagia-library/2'
+EXPECTED_GAME_VERSION = '7.3'
 URL = 'https://haruka.cn-nb1.rains3.com/Haruka/NahidaGIAStudio-7.3.0-261220.tar.xz'
 SIZE = 601629024
 DIGEST = 'a47c2d014de6621dd4603fa3b67c81a36687ba6c48ee6fb164f2499bee17ed77'
 CHUNK = 1024 * 1024
 
+LEGACY_FILES = (
+    'inventory.json',
+    'master-verification.json',
+    'ASSET-MANIFEST.json',
+    'asset-pack.json',
+    '来源与转换说明.md',
+)
+LEGACY_DIRS = ('assets',)
+MANAGED_FILES = (*LEGACY_FILES, 'catalog.json', 'SOURCES.md')
+MANAGED_DIRS = (*LEGACY_DIRS, 'models')
 
-def library_ready(catalog):
+
+def has_legacy_files(root: Path) -> bool:
+    if not root.is_dir():
+        return False
+    return any((root / name).exists() for name in (*LEGACY_FILES, *LEGACY_DIRS))
+
+
+def is_outdated_library(catalog) -> bool:
+    root = catalog.root
+    if has_legacy_files(root):
+        return True
+    v2 = root / 'catalog.json'
+    if v2.is_file():
+        try:
+            doc = json.loads(v2.read_text('utf-8-sig'))
+        except (OSError, ValueError):
+            return True
+        if doc.get('schema') != EXPECTED_SCHEMA:
+            return True
+        if doc.get('gameVersion') != EXPECTED_GAME_VERSION:
+            return True
+    return False
+
+
+def library_ready(catalog) -> bool:
+    if is_outdated_library(catalog):
+        return False
+    if catalog.schema != EXPECTED_SCHEMA:
+        return False
     models = [a['glb'] for a in catalog.assets if a.get('glb')]
     return bool(models) and all((catalog.root / model).is_file() for model in models)
+
+
+def library_phase(catalog) -> str:
+    if library_ready(catalog):
+        return 'ready'
+    if is_outdated_library(catalog):
+        return 'outdated'
+    return 'missing'
 
 
 class ModelPack:
@@ -28,22 +78,57 @@ class ModelPack:
         self.lock = threading.RLock()
         self.state = None
 
-    def report(self, phase, done=0, total=0, error=''):
+    def report(self, phase, done=0, total=0, error='', legacy_detected=None):
         with self.lock:
-            self.state = dict(phase=phase, done=done, total=total, error=error, directory=str(self.root))
+            if legacy_detected is None:
+                legacy_detected = bool(self.state.get('legacyDetected')) if self.state else False
+            self.state = dict(
+                phase=phase,
+                done=done,
+                total=total,
+                error=error,
+                directory=str(self.root),
+                packVersion=PACK_VERSION,
+                size=SIZE,
+                legacyDetected=legacy_detected,
+            )
 
     def status(self):
         with self.lock:
             if self.state is None:
-                self.report('ready' if library_ready(self.catalog) else 'missing')
+                phase = library_phase(self.catalog)
+                self.report(phase, legacy_detected=(phase == 'outdated'))
             return self.state.copy()
 
     def start(self):
         with self.lock:
-            if self.status()['phase'] in ('missing', 'error'):
-                self.report('download', total=SIZE)
+            current = self.status()
+            if current['phase'] in ('missing', 'outdated', 'error'):
+                legacy = current['phase'] == 'outdated' or has_legacy_files(self.root) or is_outdated_library(self.catalog)
+                self.report('cleanup' if legacy else 'download', total=SIZE, legacy_detected=legacy)
                 threading.Thread(target=self.install, daemon=True).start()
             return self.status()
+
+    def cleanup_old_library(self):
+        """Remove legacy v1 or outdated v2 library files inside self.root before installing."""
+        if not self.root.is_dir():
+            return
+        targets = [self.root / name for name in (*MANAGED_FILES, *MANAGED_DIRS) if (self.root / name).exists()]
+        if not targets:
+            return
+        self.report('cleanup', 0, len(targets), legacy_detected=True)
+        for index, target in enumerate(targets, 1):
+            resolved = target.resolve()
+            if not resolved.is_relative_to(self.root) or resolved == self.root:
+                continue
+            if target.is_symlink():
+                target.unlink(missing_ok=True)
+            elif target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink(missing_ok=True)
+            self.report('cleanup', index, len(targets), legacy_detected=True)
+        self.activate(self.root)
 
     def download(self):
         self.cache.parent.mkdir(parents=True, exist_ok=True)
@@ -110,6 +195,8 @@ class ModelPack:
 
     def install(self):
         try:
+            if has_legacy_files(self.root) or is_outdated_library(self.catalog):
+                self.cleanup_old_library()
             self.download()
             self.verify()
             self.unpack()
@@ -118,6 +205,6 @@ class ModelPack:
                 self.cache.unlink(missing_ok=True)
             except OSError:
                 pass  # The installed library is usable even if the cache is busy.
-            self.report('ready')
+            self.report('ready', legacy_detected=False)
         except Exception as error:
             self.report('error', error=str(error))

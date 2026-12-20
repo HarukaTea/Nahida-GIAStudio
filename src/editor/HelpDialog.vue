@@ -94,7 +94,11 @@ async function copyVersion() {
             <tr>
               <th scope="row">版本</th>
               <td>{{ ui.studioVersion }}</td>
-              <td><button class="copy" aria-live="polite" @click="copyVersion">{{ copyLabel }}</button></td>
+              <td>
+                <button class="copy" aria-live="polite" @click="copyVersion">{{ copyLabel }}</button>
+                ·
+                <button class="copy" @click="ui.dialog = 'update'">检查更新</button>
+              </td>
             </tr>
             <tr>
               <th scope="row">原作者</th>

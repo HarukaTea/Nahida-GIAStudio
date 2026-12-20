@@ -55,7 +55,8 @@ internal sealed record HostPaths(string EngineDir, string DataDir)
         foreach (var relative in new[] { "library", @"..\Miliastra-Asset-Library" })
         {
             var path = Path.GetFullPath(relative, dir);
-            if (File.Exists(Path.Combine(path, "inventory.json"))) return path;
+            if (File.Exists(Path.Combine(path, "catalog.json")) || File.Exists(Path.Combine(path, "inventory.json")))
+                return path;
         }
         return null;
     }

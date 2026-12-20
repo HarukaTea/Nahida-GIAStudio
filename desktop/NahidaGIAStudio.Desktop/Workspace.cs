@@ -123,6 +123,11 @@ internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string
             }
         };
         core.DownloadStarting += (_, args) => SaveDownload(window, args, core.Profile.DefaultDownloadFolderPath);
+        core.WindowCloseRequested += (_, _) =>
+        {
+            if (window == main) closeConfirmed = true;
+            window.Dispatcher.InvokeAsync(window.Close);
+        };
         core.Navigate(window == guide ? guideAddress ?? address : address);
     }
 

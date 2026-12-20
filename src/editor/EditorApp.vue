@@ -14,6 +14,8 @@ import PaneSplitter from './PaneSplitter.vue'
 import HelpDialog from './HelpDialog.vue'
 import McpDialog from './McpDialog.vue'
 import ExportDialog from './ExportDialog.vue'
+import UpdateDialog from './UpdateDialog.vue'
+import { initAutoUpdateCheck } from './useUpdater'
 import {
   openFiles,
   paneSizes,
@@ -108,6 +110,7 @@ onMounted(() => {
   window.addEventListener('keydown', key)
   window.addEventListener('dragover', drag)
   window.addEventListener('drop', drop)
+  void initAutoUpdateCheck()
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', key)
@@ -147,5 +150,5 @@ onUnmounted(() => {
     multiple
     hidden
     @change="files"
-  /><McpDialog /><ExportDialog /><HelpDialog />
+  /><McpDialog /><ExportDialog /><HelpDialog /><UpdateDialog />
 </template>

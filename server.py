@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from core.catalog import Catalog
 from core.model_pack import ModelPack
+from core.updater import AppUpdater
 from core.scene import ProjectStore, preflight
 from core.generator import Provider,generate_plan,generate_scene,generate_asset
 from core.gia import export_scene,ExportBlocked
@@ -23,6 +24,7 @@ class App:
         self.pending_view=None
         self.catalog=Catalog(data_dir=self.data_dir);self.store=ProjectStore(self.data_dir/'projects',self.catalog);self.provider=Provider(self.data_dir/'projects');self.exports=self.data_dir/'exports'
         self.model_pack = ModelPack(self.catalog, self.data_dir, self.activate_library)
+        self.updater = AppUpdater(self.data_dir)
 
     def activate_library(self, root):
         with self.store.lock:
@@ -188,6 +190,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/health':return self.json(dict(tool=TOOL,displayName=DISPLAY_NAME,root=str(app.data_dir),pid=os.getpid(),version=VERSION))
         if path=='/api/boot':return self.json(app.boot())
         if path=='/api/model-pack':return self.json(app.model_pack.status())
+        if path=='/api/update':return self.json(app.updater.status())
         if path=='/api/scenes':return self.json(app.store.list_scenes())
         if path=='/api/project':return self.json(app.store.workspace())
         if path=='/api/catalog':return self.json(dict(assets=app.catalog.search(qs.get('q',[''])[0],qs.get('category',[''])[0],qs.get('ready',[''])[0]=='true',qs.get('limit',[60])[0])))
@@ -226,6 +229,18 @@ class Handler(BaseHTTPRequestHandler):
         app=self.server.app
         if not isinstance(data,dict):raise ValueError('请求必须为 JSON 对象')
         if path=='/api/model-pack':return self.json(app.model_pack.start())
+        if path=='/api/update/check':
+            force = bool(data.get('force', False))
+            include_preview = data.get('includePreview')
+            if include_preview is not None and not isinstance(include_preview, bool):
+                raise ValueError('includePreview 必须为布尔值')
+            return self.json(app.updater.check(force=force, include_preview=include_preview))
+        if path=='/api/update/settings':
+            return self.json(app.updater.update_settings(data))
+        if path=='/api/update/download':
+            return self.json(app.updater.start_download())
+        if path=='/api/update/apply':
+            return self.json(app.updater.apply(lambda: threading.Thread(target=self.server.shutdown,daemon=True).start()))
         if path=='/api/scenes/open':
             if 'project' in data and not isinstance(data['project'],dict):
                 raise ValueError('工程必须是 JSON 对象')

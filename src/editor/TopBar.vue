@@ -3,6 +3,7 @@ import StudioIcon from '../components/StudioIcon.vue'
 import { watch, ref, onMounted, onUnmounted } from 'vue'
 import { ui, project, saveText, tabs, telemetry, renameProject, registerNameCommit } from './useEditorStore'
 import { command } from './commands'
+import { hasAvailableUpdate, updateState } from './useUpdater'
 const ribbons = { home: '主页', model: '模型', view: '视图', mcp: 'MCP 协作' }
 const nameField = ref<HTMLInputElement>()
 function commit() {
@@ -103,6 +104,15 @@ function navigate(e: KeyboardEvent, key: string) {
       /><span id="save-state">{{ saveText }}</span>
     </div>
     <nav>
+      <button
+        v-if="hasAvailableUpdate"
+        id="update-available"
+        @click="command('check-update')"
+        data-icon="download"
+        title="查看新版本并更新"
+      >
+        <StudioIcon name="download" />新版本 {{ updateState?.release?.version }}
+      </button>
       <button id="mcp-help" @click="command('mcp-help')" data-icon="link">
         <StudioIcon name="link" />MCP 接入
         <span id="mcp-pill">{{

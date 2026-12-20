@@ -23,7 +23,7 @@ class Catalog:
         self.path=base/'projects'/'bindings.json';self.path.parent.mkdir(parents=True,exist_ok=True)
         self.bindings=json.loads(self.path.read_text('utf-8')) if self.path.is_file() else {}
         self.assets=[];self.by_id={};self.by_template={};self.lock=threading.RLock();self.available=False
-        self.schema=None
+        self.schema=None;self.game_version=None
         self.load()
 
     def _apply_specials(self, a, int_ids):
@@ -43,6 +43,7 @@ class Catalog:
         if v2.is_file():
             doc=json.loads(v2.read_text('utf-8-sig'))
             self.schema=doc.get('schema','nahidagia-library/2')
+            self.game_version=doc.get('gameVersion')
             for r in doc.get('assets',[]):
                 rel=r.get('file') or r.get('glb')
                 if not rel:continue

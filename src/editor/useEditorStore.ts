@@ -77,7 +77,7 @@ export const ui = shallowReactive({
   loadingTitle: '正在打开本机工作室',
   loadingDetail: '读取模型目录与上次工程',
   offline: false,
-  dialog: '' as '' | 'mcp' | 'export' | 'help',
+  dialog: '' as '' | 'mcp' | 'export' | 'help' | 'update',
   mcpTest: 0,
   projectNameEditing: false,
 })

@@ -1,6 +1,6 @@
 import { ref, watch } from 'vue'
 import { ui } from './useEditorStore'
-export function useDialog(name: 'help' | 'mcp' | 'export', onOpen?: () => void) {
+export function useDialog(name: 'help' | 'mcp' | 'export' | 'update', onOpen?: () => void) {
   const dialog = ref<HTMLDialogElement>()
   watch(
     () => ui.dialog,

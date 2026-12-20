@@ -48,5 +48,8 @@ export const commands = {
   about: () => {
     ui.dialog = 'help'
   },
+  'check-update': () => {
+    ui.dialog = 'update'
+  },
 }
 export const command = (name: keyof typeof commands) => commands[name]()

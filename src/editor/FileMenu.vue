@@ -37,6 +37,9 @@ import { closeScene, ui } from './useEditorStore'
     <button role="menuitem" data-command="mcp-help" @click="command('mcp-help')" data-icon="link">
       <StudioIcon name="link" />MCP 接入与自检…
     </button>
+    <button role="menuitem" data-command="check-update" @click="command('check-update')" data-icon="download">
+      <StudioIcon name="download" />检查更新…
+    </button>
     <button role="menuitem" data-command="about" @click="command('about')" data-icon="info">
       <StudioIcon name="info" />关于 NahidaGIAStudio
     </button>
