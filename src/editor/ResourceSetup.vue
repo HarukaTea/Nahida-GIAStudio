@@ -26,7 +26,7 @@ const activeStep = computed(() => {
   return phase === 'cleanup' || phase === 'download' || phase === 'verify' || phase === 'extract' ? phase : null
 })
 const sizeMB = computed(() =>
-  status.value?.size ? (status.value.size / (1024 * 1024)).toFixed(1) : '573.8',
+  status.value?.size ? (status.value.size / (1024 * 1024)).toFixed(1) : '704.9',
 )
 const progress = computed(() => status.value?.total ? 100 * status.value.done / status.value.total : 0)
 const error = computed(() => requestError.value || status.value?.error)

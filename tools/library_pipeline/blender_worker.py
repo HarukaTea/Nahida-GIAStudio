@@ -25,11 +25,25 @@ NON_DIFFUSE_SUFFIXES = (
 DIFFUSE_HINTS = ("_diffuse", "_albedo", "_basecolor", "_color", "_d")
 
 
+CUTOUT_HINTS = (
+    "tree", "leaf", "grass", "lvy", "ivy", "flower", "bush", "vine", "fern",
+    "bamboo", "reed", "moss", "guanmu", "daocao", "fence", "cloth", "flag",
+    "banner", "curtain", "net", "web", "tent", "canopy", "sail", "feather",
+)
+
+
 def is_collision_name(name: str) -> bool:
-    low = name.lower()
+    low = (name or "").lower()
     if low.endswith("_col") or "_col_" in low or "select_col" in low or low.endswith("_ocl") or "shadowmesh" in low:
         return True
     return False
+
+
+def is_cutout_candidate(internal_name: str, mat_name: str) -> bool:
+    low = f"{internal_name} {mat_name}".lower()
+    if "_bark" in low or "shadowmesh" in low:
+        return False
+    return any(h in low for h in CUTOUT_HINTS)
 
 
 def strip_blender_dup(name: str) -> str:
@@ -152,12 +166,18 @@ def pick_diffuse_png(
     return None
 
 
-def analyze_image_alpha(img) -> str:
-    """Return 'OPAQUE', 'MASK', or 'BLEND' based on image alpha distribution."""
+def analyze_image_alpha(img, internal_name: str = "", mat_name: str = "") -> str:
+    """Return 'OPAQUE' or 'MASK'.
+
+    Genshin Impact _Diffuse textures store specular/smoothness/blend masks in the
+    alpha channel on solid buildings, rocks, and terrain tiles. Only foliage and
+    cutout materials with genuinely transparent background pixels should use MASK.
+    """
+    if not is_cutout_candidate(internal_name, mat_name):
+        return "OPAQUE"
     try:
         if img.channels < 4 or img.size[0] == 0 or img.size[1] == 0:
             return "OPAQUE"
-        # Sample up to ~4096 pixels uniformly for speed
         w, h = img.size[0], img.size[1]
         total = w * h
         step = max(1, total // 4096)
@@ -165,17 +185,10 @@ def analyze_image_alpha(img) -> str:
         alphas = pixels[3::4 * step]
         if not alphas:
             return "OPAQUE"
-        min_a = min(alphas)
-        if min_a >= 0.98:
-            return "OPAQUE"
-        # Check if alpha is mostly binary cutout (foliage/fences) vs semi-transparent
-        mid = sum(1 for a in alphas if 0.08 < a < 0.92)
-        low = sum(1 for a in alphas if a <= 0.08)
-        if low > 0 and mid / len(alphas) < 0.15:
+        low = sum(1 for a in alphas if a <= 0.12)
+        if low / len(alphas) >= 0.02:
             return "MASK"
-        if mid / len(alphas) >= 0.05:
-            return "BLEND"
-        return "MASK"
+        return "OPAQUE"
     except Exception:
         return "OPAQUE"
 
@@ -246,13 +259,19 @@ def wire_materials(
         tex.image = img
         nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
 
-        alpha_mode = analyze_image_alpha(img)
-        if alpha_mode in ("MASK", "BLEND"):
-            nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
+        alpha_mode = analyze_image_alpha(img, internal_name, mat.name)
+        if alpha_mode == "MASK":
+            # Blender 4.2+/5.x removed mat.blend_method; glTF exporter maps
+            # Math(GREATER_THAN) -> BSDF Alpha to alphaMode="MASK" + alphaCutoff.
+            gt = nt.nodes.new("ShaderNodeMath")
+            gt.operation = "GREATER_THAN"
+            gt.inputs[1].default_value = 0.45
+            nt.links.new(tex.outputs["Alpha"], gt.inputs[0])
+            nt.links.new(gt.outputs["Value"], bsdf.inputs["Alpha"])
             if hasattr(mat, "blend_method"):
-                mat.blend_method = "CLIP" if alpha_mode == "MASK" else "BLEND"
-            if alpha_mode == "MASK" and hasattr(mat, "alpha_threshold"):
-                mat.alpha_threshold = 0.5
+                mat.blend_method = "CLIP"
+            if hasattr(mat, "alpha_threshold"):
+                mat.alpha_threshold = 0.45
             mat.use_backface_culling = False
         else:
             if hasattr(mat, "blend_method"):
@@ -267,11 +286,21 @@ def prune_scene_meshes() -> list[str]:
     warnings: list[str] = []
     mesh_objs = [o for o in bpy.data.objects if o.type == "MESH"]
 
+    def is_unwanted_mesh(o: bpy.types.Object) -> bool:
+        clean_obj = strip_blender_dup(o.name)
+        clean_mesh = strip_blender_dup(o.data.name) if o.data else ""
+        if is_collision_name(clean_obj) or is_collision_name(clean_mesh):
+            return True
+        mats = [m for m in (o.data.materials if o.data else []) if m is not None]
+        if mats and all("shadowmesh" in m.name.lower() for m in mats):
+            return True
+        return False
+
     # Group LOD variants by stem
     lod_groups: dict[str, list[tuple[int, bpy.types.Object]]] = {}
     for o in mesh_objs:
         clean = strip_blender_dup(o.name)
-        if is_collision_name(clean):
+        if is_unwanted_mesh(o):
             continue
         m = LOD_RE.match(clean)
         if m:
@@ -288,8 +317,7 @@ def prune_scene_meshes() -> list[str]:
 
     to_delete = []
     for o in list(bpy.data.objects):
-        clean = strip_blender_dup(o.name)
-        if o.type == "MESH" and (is_collision_name(clean) or o in drop_lods):
+        if o.type == "MESH" and (is_unwanted_mesh(o) or o in drop_lods):
             to_delete.append(o)
         elif o.type in ("LIGHT", "CAMERA"):
             to_delete.append(o)

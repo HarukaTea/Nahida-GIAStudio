@@ -155,8 +155,16 @@ class Handler(BaseHTTPRequestHandler):
         if self.command!='HEAD':self.wfile.write(b)
     def file(self,path,download=False):
         if not path.is_file():raise FileNotFoundError('文件不存在')
-        size=path.stat().st_size;start=0;end=size-1;status=200
-        headers={'Accept-Ranges':'bytes','Cache-Control':'public, max-age=3600' if path.suffix in ('.glb', '.ttf') else 'no-cache'}
+        st=path.stat();size=st.st_size;start=0;end=size-1;status=200
+        etag=f'"{size:x}-{st.st_mtime_ns:x}"'
+        versioned='?v=' in self.path or '&v=' in self.path
+        cache='public, max-age=31536000, immutable' if (path.suffix=='.glb' and versioned) else ('public, max-age=3600' if path.suffix=='.ttf' else 'no-cache')
+        headers={'Accept-Ranges':'bytes','Cache-Control':cache,'ETag':etag}
+        if not download and not self.headers.get('Range') and self.headers.get('If-None-Match')==etag:
+            self.send_response(304)
+            for k,v in headers.items():self.send_header(k,v)
+            self.end_headers()
+            return
         if self.headers.get('Range'):
             match=re.fullmatch(r'bytes=(\d*)-(\d*)',self.headers['Range'])
             if not match or not any(match.groups()):self.headers_out(416,'text/plain',0,{'Content-Range':f'bytes */{size}'});return

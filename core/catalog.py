@@ -37,6 +37,16 @@ class Catalog:
             offset=14.239 if '10005108' in water_ids else 8.710000038
             a.update(previewOffset=[offset,0,0],previewMaterial='water',previewNote='原生水体；外部水材质近似，游戏内效果待验证')
 
+    def _model_url(self, ident, rel, sha256=''):
+        ver = (sha256 or '')[:12]
+        if not ver and rel:
+            try:
+                st = (self.root / rel).stat()
+                ver = f'{st.st_size:x}-{st.st_mtime_ns:x}'
+            except OSError:
+                ver = ''
+        return f'/models/{ident}.glb?v={ver}' if ver else f'/models/{ident}.glb'
+
     def load(self):
         v2=self.root/'catalog.json'
         inventory=self.root/'inventory.json';master=self.root/'master-verification.json'
@@ -60,7 +70,7 @@ class Catalog:
                 searchable=' '.join([internal,str(r.get('name','')),*[str(al.get('name','')) for al in aliases],*[str(x) for x in int_ids]])
                 tags=list(dict.fromkeys([*r.get('tags',[]),*[tag for tag,terms in TAGS.items() if any(t.casefold() in searchable.casefold() for t in terms)]]))
                 mesh=r.get('mesh') or {}
-                a=dict(id=ident,name=r['name'],category=r.get('category','建筑装饰'),internalName=internal,aliases=[dict(id=str(al['id']),name=al['name']) for al in aliases],templateId=int_ids[0] if int_ids else None,tags=tags,dimensions=dims,triangles=mesh.get('triangles',r.get('triangles',0)),modelUrl='/models/'+ident+'.glb',glb=rel,warnings=r.get('warnings',[]),primitive=None)
+                a=dict(id=ident,name=r['name'],category=r.get('category','建筑装饰'),internalName=internal,aliases=[dict(id=str(al['id']),name=al['name']) for al in aliases],templateId=int_ids[0] if int_ids else None,tags=tags,dimensions=dims,triangles=mesh.get('triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,rel,mesh.get('sha256','')),glb=rel,warnings=r.get('warnings',[]),primitive=None)
                 self._apply_specials(a,int_ids)
                 self.assets.append(a)
             self.available=True
@@ -78,7 +88,7 @@ class Catalog:
                 size=data.get('dimensions_in_blender',[1,1,1]);size=[size[0],size[2],size[1]]
                 searchable=' '.join([internal,*[str(x.get('name','')) for x in group],*ids])
                 tags=[tag for tag,terms in TAGS.items() if any(t.casefold() in searchable.casefold() for t in terms)]
-                a=dict(id=ident,name=r['name'],category=r['group'],internalName=internal,aliases=[dict(id=str(x['id']),name=x['name']) for x in group],templateId=int(ids[0]) if ids else None,tags=tags,dimensions=size,triangles=data.get('total_triangles',r.get('triangles',0)),modelUrl='/models/'+ident+'.glb',glb=r['glb'],warnings=r.get('warnings',[]),primitive=None)
+                a=dict(id=ident,name=r['name'],category=r['group'],internalName=internal,aliases=[dict(id=str(x['id']),name=x['name']) for x in group],templateId=int(ids[0]) if ids else None,tags=tags,dimensions=size,triangles=data.get('total_triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,r['glb']),glb=r['glb'],warnings=r.get('warnings',[]),primitive=None)
                 self._apply_specials(a,[int(x) for x in ids])
                 self.assets.append(a)
             self.available=True
