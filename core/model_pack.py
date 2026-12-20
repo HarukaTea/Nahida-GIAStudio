@@ -8,9 +8,9 @@ import threading
 import urllib.request
 from pathlib import Path
 
-URL = 'https://haruka.cn-nb1.rains3.com/Haruka/MapleMWModels-0.4.0.tar.xz'
-SIZE = 626280460
-DIGEST = 'fe3a5498b564f0af32f471d8d0c8144aae0dd022e8709022f4775aae8b560060'
+URL = 'https://haruka.cn-nb1.rains3.com/Haruka/NahidaGIAStudio-7.3.0-261220.tar.xz'
+SIZE = 601629024
+DIGEST = 'a47c2d014de6621dd4603fa3b67c81a36687ba6c48ee6fb164f2499bee17ed77'
 CHUNK = 1024 * 1024
 
 
@@ -23,7 +23,7 @@ class ModelPack:
     def __init__(self, catalog, data_dir, activate):
         self.catalog = catalog
         self.root = catalog.install_root.resolve()
-        self.cache = data_dir / '.runtime' / 'NahidaGIAModels-0.4.0.tar.xz.part'
+        self.cache = data_dir / '.runtime' / 'NahidaGIAStudio-7.3.0-261220.tar.xz.part'
         self.activate = activate
         self.lock = threading.RLock()
         self.state = None
@@ -62,7 +62,7 @@ class ModelPack:
                 self.report('download', offset, SIZE)
                 while block := response.read(CHUNK):
                     if offset + len(block) > SIZE:
-                        raise ValueError('下载文件大小与 0.4.0 资源包不符。')
+                        raise ValueError('下载文件大小与资源包不符。')
                     output.write(block)
                     offset += len(block)
                     self.report('download', offset, SIZE)
@@ -84,7 +84,7 @@ class ModelPack:
         self.report('extract', 0, SIZE)
         with tempfile.TemporaryDirectory(dir=self.root) as stage, self.cache.open('rb') as packed, \
                 tarfile.open(fileobj=packed, mode='r|xz', bufsize=64 * 1024) as archive:
-            inventory = Path(stage) / 'inventory.json'
+            staged_indexes = {}
             for item in archive:
                 if item.isdir():
                     continue
@@ -95,15 +95,18 @@ class ModelPack:
                 if not target.is_relative_to(self.root) or target == self.root:
                     raise ValueError('资源包内的文件路径无效。')
                 target.parent.mkdir(parents=True, exist_ok=True)
-                is_inventory = relative == Path('inventory.json')
-                partial = inventory if is_inventory else Path(stage) / 'entry'
+                is_index = relative in (Path('catalog.json'), Path('inventory.json'))
+                partial = (Path(stage) / relative.name) if is_index else (Path(stage) / 'entry')
                 with archive.extractfile(item) as source, partial.open('wb') as output:
                     shutil.copyfileobj(source, output, CHUNK)
-                if not is_inventory:
+                if is_index:
+                    staged_indexes[relative.name] = partial
+                else:
                     os.replace(partial, target)
                 self.report('extract', packed.tell(), SIZE)
-            # The index appears early in this stream. Publish it once every model is in place.
-            os.replace(inventory, self.root / 'inventory.json')
+            # Publish the index file(s) last once every model is in place.
+            for name, partial in staged_indexes.items():
+                os.replace(partial, self.root / name)
 
     def install(self):
         try:

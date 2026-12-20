@@ -18,7 +18,11 @@ class SceneTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory(dir=TEST_TMP);self.path=Path(self.tmp.name).resolve();self.assertTrue(self.path.is_relative_to(TEST_TMP.resolve()));self.addCleanup(self.tmp.cleanup)
     def test_catalog_real_roots_and_unbound_terrain(self):
         if not CAT.available:self.skipTest('External game library is not configured')
-        self.assertEqual(len(CAT.assets),2996);self.assertEqual(sum(a['exportable'] for a in CAT.assets),2367)
+        if CAT.schema=='nahidagia-library/2':
+            self.assertEqual(len(CAT.assets),3412);self.assertEqual(sum(a['exportable'] for a in CAT.assets),2811)
+            self.assertTrue(CAT.by_id['20003233']['exportable'])
+        else:
+            self.assertEqual(len(CAT.assets),2996);self.assertEqual(sum(a['exportable'] for a in CAT.assets),2367)
         self.assertTrue(CAT.model_path('20002078').is_file());self.assertFalse(next(a for a in CAT.assets if a['id'].startswith('terrain-'))['exportable'])
         self.assertEqual(CAT.by_id['10009001']['primitive'],'box')
     def test_catalog_portable_library_and_explicit_settings_precedence(self):

@@ -52,7 +52,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       <p>安装后即可在工具箱中使用房屋、植被和场景模型。</p>
       <div class="pack-file">
         <StudioIcon name="folder" />
-        <div><strong>NahidaGIAStudio 模型库 0.4.0</strong><small>2,996 个模型 · 下载约 626.3 MB</small></div>
+        <div><strong>NahidaGIAStudio 模型库 7.3.0-261220</strong><small>3,412 个模型 · 下载约 573.8 MB</small></div>
       </div>
       <p v-if="status" class="pack-path">安装位置 <span>{{ status.directory }}</span></p>
       <div v-if="activeStep" class="pack-progress">

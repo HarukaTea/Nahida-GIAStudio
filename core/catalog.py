@@ -7,23 +7,64 @@ ROOT=Path(__file__).resolve().parents[1]
 PRIMITIVES={10009001:('长方体','box'),10009002:('球体','sphere'),10009003:('平面','plane'),10009004:('三棱柱','prism3'),10009005:('五棱柱','prism5'),10009006:('三棱锥','pyramid3'),10009007:('五棱锥','pyramid5'),10009008:('圆柱','cylinder'),10009009:('圆锥','cone'),10009010:('线框长方体','wirebox'),10009011:('线框圆柱','wirecylinder')}
 TAGS={'建筑':['House','Build','Minju','Huishi','ShenShe','房屋','建筑','塔楼','门楼'],'植被':['Tree','Grass','Flower','Plant','Lvy','灌木','乔木','花丛','树'],'岩石':['Rock','Stone','岩石','石块'],'道路':['Road','Path','道路','地板','楼梯'],'机关':['Prop','交互机关','挑战装置'],'地块':['Tile','地块'],'生物':['Monster','Animal','生物']}
 
+def has_index(root):
+    return (root/'catalog.json').is_file() or (root/'inventory.json').is_file()
+
+
 class Catalog:
     def __init__(self,path=None,*,data_dir=None):
         base=Path(data_dir) if data_dir is not None else ROOT
         config=base/'config.local.json'
         local=json.loads(config.read_text('utf-8-sig')) if config.is_file() else {}
-        bundled='library' if (base/'library'/'inventory.json').is_file() else '../Miliastra-Asset-Library'
+        bundled='library' if has_index(base/'library') else '../Miliastra-Asset-Library'
         configured=path or environment('ASSET_ROOT') or local.get('assetRoot')
         self.root=(base/(configured or bundled)).resolve()
-        self.install_root=self.root if configured or (self.root/'inventory.json').is_file() else base/'library'
+        self.install_root=self.root if configured or has_index(self.root) else base/'library'
         self.path=base/'projects'/'bindings.json';self.path.parent.mkdir(parents=True,exist_ok=True)
         self.bindings=json.loads(self.path.read_text('utf-8')) if self.path.is_file() else {}
         self.assets=[];self.by_id={};self.by_template={};self.lock=threading.RLock();self.available=False
+        self.schema=None
         self.load()
 
+    def _apply_specials(self, a, int_ids):
+        if int_ids and int_ids[0] in PRIMITIVES:
+            a['primitive']=PRIMITIVES[int_ids[0]][1]
+        # Extraction retained a sample instance translation for water.
+        # This correction only affects the external mesh preview;
+        # GIA references the untouched native template and node TRS.
+        water_ids={str(x) for x in int_ids}&{'10005106','10005107','10005108'}
+        if water_ids:
+            offset=14.239 if '10005108' in water_ids else 8.710000038
+            a.update(previewOffset=[offset,0,0],previewMaterial='water',previewNote='原生水体；外部水材质近似，游戏内效果待验证')
+
     def load(self):
+        v2=self.root/'catalog.json'
         inventory=self.root/'inventory.json';master=self.root/'master-verification.json'
-        if inventory.is_file():
+        if v2.is_file():
+            doc=json.loads(v2.read_text('utf-8-sig'))
+            self.schema=doc.get('schema','nahidagia-library/2')
+            for r in doc.get('assets',[]):
+                rel=r.get('file') or r.get('glb')
+                if not rel:continue
+                raw_id=r['id'];ident=str(raw_id)
+                internal=r.get('internalName') or r.get('internal_name') or ident
+                aliases=r.get('aliases') or [dict(id=ident,name=r['name'])]
+                int_ids=[]
+                if isinstance(raw_id,int) and not isinstance(raw_id,bool):int_ids.append(raw_id)
+                for al in aliases:
+                    aid=al.get('id')
+                    if isinstance(aid,int) and not isinstance(aid,bool) and aid not in int_ids:int_ids.append(aid)
+                    elif isinstance(aid,str) and aid.isdecimal() and int(aid) not in int_ids:int_ids.append(int(aid))
+                dims=r.get('dimensions',[1,1,1])
+                searchable=' '.join([internal,str(r.get('name','')),*[str(al.get('name','')) for al in aliases],*[str(x) for x in int_ids]])
+                tags=list(dict.fromkeys([*r.get('tags',[]),*[tag for tag,terms in TAGS.items() if any(t.casefold() in searchable.casefold() for t in terms)]]))
+                mesh=r.get('mesh') or {}
+                a=dict(id=ident,name=r['name'],category=r.get('category','建筑装饰'),internalName=internal,aliases=[dict(id=str(al['id']),name=al['name']) for al in aliases],templateId=int_ids[0] if int_ids else None,tags=tags,dimensions=dims,triangles=mesh.get('triangles',r.get('triangles',0)),modelUrl='/models/'+ident+'.glb',glb=rel,warnings=r.get('warnings',[]),primitive=None)
+                self._apply_specials(a,int_ids)
+                self.assets.append(a)
+            self.available=True
+        elif inventory.is_file():
+            self.schema='nahidagia-library/1'
             rows=json.loads(inventory.read_text('utf-8-sig'))
             stats={x['internal_name']:x for x in json.loads(master.read_text('utf-8-sig'))['assets']} if master.is_file() else {}
             grouped={}
@@ -37,14 +78,7 @@ class Catalog:
                 searchable=' '.join([internal,*[str(x.get('name','')) for x in group],*ids])
                 tags=[tag for tag,terms in TAGS.items() if any(t.casefold() in searchable.casefold() for t in terms)]
                 a=dict(id=ident,name=r['name'],category=r['group'],internalName=internal,aliases=[dict(id=str(x['id']),name=x['name']) for x in group],templateId=int(ids[0]) if ids else None,tags=tags,dimensions=size,triangles=data.get('total_triangles',r.get('triangles',0)),modelUrl='/models/'+ident+'.glb',glb=r['glb'],warnings=r.get('warnings',[]),primitive=None)
-                if ids and int(ids[0]) in PRIMITIVES:a['primitive']=PRIMITIVES[int(ids[0])][1]
-                # Extraction retained a sample instance translation for water.
-                # This correction only affects the external mesh preview;
-                # GIA references the untouched native template and node TRS.
-                water_ids=set(ids)&{'10005106','10005107','10005108'}
-                if water_ids:
-                    offset=14.239 if '10005108' in water_ids else 8.710000038
-                    a.update(previewOffset=[offset,0,0],previewMaterial='water',previewNote='原生水体；外部水材质近似，游戏内效果待验证')
+                self._apply_specials(a,[int(x) for x in ids])
                 self.assets.append(a)
             self.available=True
         for tid,(name,kind) in PRIMITIVES.items():

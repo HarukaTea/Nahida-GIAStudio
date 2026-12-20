@@ -77,7 +77,7 @@ td[data-v-8e2f0d97]:last-child { width: auto; grid-area: 1 / 2 / 3; align-self: 
 }
 }
 
-.pack-setup[data-v-cce9f702] {
+.pack-setup[data-v-d0251575] {
   grid-area: 1 / 1 / -1 / -1;
   display: grid;
   grid-template-rows: auto 1fr;
@@ -86,39 +86,39 @@ td[data-v-8e2f0d97]:last-child { width: auto; grid-area: 1 / 2 / 3; align-self: 
   background-image: linear-gradient(#ffffff04 1px, transparent 1px), linear-gradient(90deg, #ffffff04 1px, transparent 1px);
   background-size: 32px 32px;
 }
-.pack-setup header[data-v-cce9f702] { display: flex; align-items: center; gap: 9px; padding: 16px 24px; font-size: 15px; font-weight: 650;
+.pack-setup header[data-v-d0251575] { display: flex; align-items: center; gap: 9px; padding: 16px 24px; font-size: 15px; font-weight: 650;
 }
-.pack-setup header img[data-v-cce9f702] { width: 24px; height: 24px;
+.pack-setup header img[data-v-d0251575] { width: 24px; height: 24px;
 }
-.pack-content[data-v-cce9f702] { width: min(470px, calc(100% - 40px)); margin: auto; padding: 32px 0 56px;
+.pack-content[data-v-d0251575] { width: min(470px, calc(100% - 40px)); margin: auto; padding: 32px 0 56px;
 }
-.pack-icon[data-v-cce9f702] { width: 48px; height: 48px; color: var(--studio-accent);
+.pack-icon[data-v-d0251575] { width: 48px; height: 48px; color: var(--studio-accent);
 }
-.pack-content h1[data-v-cce9f702] { margin: 16px 0 8px; font-size: clamp(24px, 4vw, 32px); line-height: 1.25;
+.pack-content h1[data-v-d0251575] { margin: 16px 0 8px; font-size: clamp(24px, 4vw, 32px); line-height: 1.25;
 }
-.pack-content p[data-v-cce9f702] { font-size: 14px; line-height: 1.7; color: var(--studio-secondary);
+.pack-content p[data-v-d0251575] { font-size: 14px; line-height: 1.7; color: var(--studio-secondary);
 }
-.pack-file[data-v-cce9f702] { margin-top: 24px; padding: 16px 0; border-block: 1px solid var(--studio-line); display: flex; align-items: center; gap: 12px;
+.pack-file[data-v-d0251575] { margin-top: 24px; padding: 16px 0; border-block: 1px solid var(--studio-line); display: flex; align-items: center; gap: 12px;
 }
-.pack-file svg[data-v-cce9f702] { width: 24px; height: 24px; color: var(--studio-accent);
+.pack-file svg[data-v-d0251575] { width: 24px; height: 24px; color: var(--studio-accent);
 }
-.pack-file strong[data-v-cce9f702], .pack-file small[data-v-cce9f702] { display: block;
+.pack-file strong[data-v-d0251575], .pack-file small[data-v-d0251575] { display: block;
 }
-.pack-file strong[data-v-cce9f702] { font-size: 16px;
+.pack-file strong[data-v-d0251575] { font-size: 16px;
 }
-.pack-file small[data-v-cce9f702] { margin-top: 3px; font-size: 12px;
+.pack-file small[data-v-d0251575] { margin-top: 3px; font-size: 12px;
 }
-.pack-content .pack-path[data-v-cce9f702] { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 12px 0 20px; color: var(--studio-muted); font-size: 12px;
+.pack-content .pack-path[data-v-d0251575] { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 12px 0 20px; color: var(--studio-muted); font-size: 12px;
 }
-.pack-path span[data-v-cce9f702] { overflow-wrap: anywhere;
+.pack-path span[data-v-d0251575] { overflow-wrap: anywhere;
 }
-.pack-actions[data-v-cce9f702] { display: flex; gap: 12px;
+.pack-actions[data-v-d0251575] { display: flex; gap: 12px;
 }
-.pack-actions button[data-v-cce9f702] { min-height: 36px; padding-inline: 14px;
+.pack-actions button[data-v-d0251575] { min-height: 36px; padding-inline: 14px;
 }
-.pack-progress > div[data-v-cce9f702] { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums;
+.pack-progress > div[data-v-d0251575] { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums;
 }
-.pack-progress progress[data-v-cce9f702] { width: 100%; height: 8px; margin-top: 8px;
+.pack-progress progress[data-v-d0251575] { width: 100%; height: 8px; margin-top: 8px;
 }
-.pack-content .pack-error[data-v-cce9f702] { margin-block: 12px; overflow-wrap: anywhere; color: var(--studio-error);
+.pack-content .pack-error[data-v-d0251575] { margin-block: 12px; overflow-wrap: anywhere; color: var(--studio-error);
 }
