@@ -51,6 +51,22 @@ import type { AtmosphereMode } from '../types'
         @change="engine?.refreshShading(false)"
       />轮廓线 Outline</label
     >
+    <label data-for="toon" :hidden="shadingOptions.mode !== 'toon'"
+      ><input
+        type="checkbox"
+        data-option="bloom"
+        :checked="shadingOptions.bloom !== false"
+        @change="shadingOptions.bloom = ($event.target as HTMLInputElement).checked; engine?.refreshShading(false)"
+      />泛光与光束 Bloom</label
+    >
+    <label data-for="toon" :hidden="shadingOptions.mode !== 'toon'"
+      ><input
+        type="checkbox"
+        data-option="wind"
+        :checked="shadingOptions.wind !== false"
+        @change="shadingOptions.wind = ($event.target as HTMLInputElement).checked; engine?.refreshShading(false)"
+      />植被风动 Wind</label
+    >
     <label data-for="rendered" :hidden="!usesSceneLighting(shadingOptions.mode)"
       ><input
         type="checkbox"

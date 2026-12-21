@@ -101,6 +101,7 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
           depthWrite: false,
           side: THREE.DoubleSide,
         })
+      water.userData.water = true
       root.traverse((x) => {
         if (!(x instanceof THREE.Mesh)) return
         for (const m of (Array.isArray(x.material) ? x.material : [x.material]).filter(Boolean))

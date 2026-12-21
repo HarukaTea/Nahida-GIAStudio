@@ -3,7 +3,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import { viewportShading, usesSceneLighting, lampGlow, terrainRenderer } from './scene-effects'
-import { toonOutline } from './toonOutline'
+import { genshinPost, type GenshinPost } from './genshinPost'
+import { genshinLooks } from './genshinSky'
 import { createModelLibrary, applyTransform, readTransform } from './modelLibrary'
 import {
   project,
@@ -56,7 +57,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   lamps.name = 'Lamp glow'
   scene.add(terrainGroup, lamps)
   const shading = viewportShading(renderer, scene, lamps)
-  let outline: ReturnType<typeof toonOutline> | undefined
+  let post: GenshinPost | undefined
   function shadeTerrain(mesh: THREE.Object3D) {
     shading.apply(mesh, shadingOptions.value, { layer: mesh.name }, mesh.name === 'Water')
     shading.invalidateShadow()
@@ -123,15 +124,16 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   })
   resize.observe(viewport)
   function renderFrame() {
-    outline?.begin()
+    post?.begin()
     renderer.render(scene, camera)
     const triangles = renderer.info.render.triangles
-    outline?.finish()
+    post?.finish()
     return triangles
   }
   function animate(now: number) {
     frame = requestAnimationFrame(animate)
     if (!viewMove) orbit.update()
+    shading.frame(camera, orbit.target, now / 1000)
     const triangles = renderFrame()
     updateViewSelector()
     if (now - lastStats > 700) {
@@ -316,7 +318,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
         if (!n.visible || !/灯|lamp|lantern/i.test(n.name + ' ' + (assets.get(n.assetId)?.internalName || '')))
           continue
         const o = objects.get(n.id)
-        const glow = o && lampGlow(o, mode === 'night', lamps.children.length < 4)
+        const glow = o && lampGlow(o, mode === 'night', lamps.children.length < 4, post ? 3 : 1)
         if (glow) lamps.add(glow)
       }
     for (const g of previous) g.userData.dispose()
@@ -332,11 +334,14 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   function updateEnvironment(mode = project.value.settings.atmosphere || 'studio', immediate = false) {
     const bounds = worldBounds()
     shading.illuminate(shadingOptions.value, mode, bounds)
-    if (shadingOptions.value.mode === 'toon' && shadingOptions.value.outline)
-      outline ??= toonOutline(renderer, camera)
-    else if (outline) {
-      outline.dispose()
-      outline = undefined
+    if (shadingOptions.value.mode === 'toon') {
+      post ??= genshinPost(renderer, camera, shading.sky)
+      post.options.outline = shadingOptions.value.outline
+      post.options.bloom = shadingOptions.value.bloom !== false
+      post.setLook(genshinLooks[mode], bounds.isEmpty() ? project.value.settings.groundHeight || 0 : bounds.min.y)
+    } else if (post) {
+      post.dispose()
+      post = undefined
     }
     const job = terrainView.update(project.value.terrain || null, catalog.value)
     if (job !== terrainJob) {
@@ -364,7 +369,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       water.envMapIntensity = rendered && mode === 'studio' ? 0 : rendered && mode === 'night' ? 0.28 : 1
     }
     grid.visible = project.value.settings.grid === true
-    grid.material.depthWrite = !outline
+    grid.material.depthWrite = !(post && shadingOptions.value.outline)
     grid.material.opacity = rendered && mode !== 'studio' ? 0.22 : 0.55
 
     const center = bounds.getCenter(new THREE.Vector3()),
@@ -1049,7 +1054,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       for (const g of lamps.children) g.userData.dispose()
       for (const h of selectionHelpers.values()) h.dispose()
       disposeLibrary()
-      outline?.dispose()
+      post?.dispose()
       shading.dispose()
       orbit.dispose()
       gizmo.dispose()

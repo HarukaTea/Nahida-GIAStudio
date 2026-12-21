@@ -87,7 +87,7 @@ SCREEN_POINT = dict(x=dict(type='number',minimum=0,maximum=1,description='从左
                     y=dict(type='number',minimum=0,maximum=1,description='从上向下，0–1'))
 VIEWPORT_TOOLS = [
     tool('viewport_get','读取可见编辑器的镜头、选中 ID、着色和光照状态。视口工具可传 sceneId 和 revision 锁定活动场景，均不写入工程。',VIEW_TARGET),
-    tool('viewport_set','调整视口和选择。selectIds 传空数组清除选择。可先 frame 再切 view，或单独给 position 和 target 精确取景。toon 为三渲二。',dict(
+    tool('viewport_set','调整视口和选择。selectIds 传空数组清除选择。可先 frame 再切 view，或单独给 position 和 target 精确取景。toon 为原神风格渲染（三渲二光照、风格化天空、空气透视、泛光与风动植被）。',dict(
         **VIEW_TARGET,mode=dict(type='string',enum=['wireframe','solid','material','rendered','toon']),
         shadows=dict(type='boolean'),outline=dict(type='boolean'),
         selectIds=dict(type='array',maxItems=100,items=dict(type='string')),

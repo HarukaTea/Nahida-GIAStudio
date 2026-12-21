@@ -10,4 +10,8 @@ export interface ShadingOptions {
   lookdev: LookDevPreset
   shadows: boolean
   outline: boolean
+  /** Genshin mode: HDR bloom and sun shafts (on unless false). */
+  bloom?: boolean
+  /** Genshin mode: foliage sways in the wind (on unless false). */
+  wind?: boolean
 }

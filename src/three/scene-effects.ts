@@ -11,6 +11,7 @@ import type {
   Vec3,
 } from '../types'
 import { patchRockShader } from './rockMaterials'
+import { applySkyLook, createSkyDome, createSkyUniforms, genshinLooks, SKY_GLSL } from './genshinSky'
 
 // Keep standalone scene-effects.js consumers on the same Three.js instances as the editor.
 export { Scene, Group, Matrix4, Vector3, Mesh, BoxGeometry, MeshBasicMaterial, AgXToneMapping, PCFShadowMap } from 'three'
@@ -179,7 +180,54 @@ export function usesSceneLighting(mode: ShadingMode) {
   return mode === 'rendered' || mode === 'toon'
 }
 
-function toonMaterial(source: THREE.MeshStandardMaterial) {
+// Shared by every Genshin-style variant so a single assignment animates them all.
+const skyUniforms = createSkyUniforms()
+const gsUniforms = {
+  uGsTime: { value: 0 },
+  uGsWind: { value: 1 },
+  uGsRim: { value: new THREE.Color('#d9f0ff') },
+  uGsTerminator: { value: new THREE.Color('#ffad7a') },
+}
+interface FoliageInfo {
+  center: THREE.Vector3
+  minY: number
+  height: number
+  grass: boolean
+}
+const directionalShadowCall =
+  'getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] )'
+const gsLightsBegin = THREE.ShaderChunk.lights_fragment_begin.replace(
+  directionalShadowCall,
+  `gsShadowFade( ${directionalShadowCall}, vDirectionalShadowCoord[ i ] )`,
+)
+
+function isFoliage(m: THREE.MeshStandardMaterial) {
+  return (m.alphaTest > 0 && !!m.map) || /leaf|leaves|foliage|grass|flower|bush|vine/i.test(m.name)
+}
+// Canopy proxy for spherical normals: the bounds of the faces that use this material.
+function foliageInfo(mesh: THREE.Mesh, materialIndex: number | null): FoliageInfo {
+  const geometry = mesh.geometry,
+    position = geometry.getAttribute('position'),
+    index = geometry.index,
+    box = new THREE.Box3(),
+    v = new THREE.Vector3()
+  const groups = materialIndex === null ? [] : geometry.groups.filter((g) => g.materialIndex === materialIndex)
+  if (groups.length && position)
+    for (const g of groups) {
+      const end = Math.min(g.start + g.count, index ? index.count : position.count)
+      for (let i = g.start; i < end; i++) box.expandByPoint(v.fromBufferAttribute(position, index ? index.getX(i) : i))
+    }
+  if (box.isEmpty()) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    box.copy(geometry.boundingBox!)
+  }
+  const size = box.getSize(new THREE.Vector3()),
+    center = box.getCenter(new THREE.Vector3())
+  center.y = box.min.y + size.y * 0.42
+  return { center, minY: box.min.y, height: Math.max(size.y, 1e-3), grass: size.y < 1.6 }
+}
+
+function toonMaterial(source: THREE.MeshStandardMaterial, foliage?: FoliageInfo) {
   const toon = new THREE.MeshToonMaterial({
     color: source.color,
     map: source.map,
@@ -204,37 +252,139 @@ function toonMaterial(source: THREE.MeshStandardMaterial) {
   const smoothness = Math.min(1, Math.max(0, 1 - (source.roughness ?? 0.8)))
   const hasFinish = Boolean(source.userData?.customFinish) || metalness > 0.05 || smoothness > 0.45
   const rock = source.userData?.rockMaterial as RockMaterialSpec | undefined
-  toon.customProgramCacheKey = () => (hasFinish ? 'toon-finish' : 'toon-base') + (rock ? '-rock' : '')
+  const grass = !!foliage?.grass
+  const water = !!source.userData?.water
+  if (water) toon.defines = { ...toon.defines, GS_WATER: '' }
+  if (foliage) toon.defines = { ...toon.defines, GS_FOLIAGE: '', ...(grass ? { GS_GRASS: '' } : {}) }
+  toon.customProgramCacheKey = () =>
+    'genshin-' + (hasFinish ? 'finish' : 'base') + (rock ? '-rock' : '') + (foliage ? (grass ? '-grass' : '-foliage') : '') + (water ? '-water' : '')
   toon.onBeforeCompile = (shader) => {
     if (rock) patchRockShader(shader, rock)
+    Object.assign(shader.uniforms, gsUniforms)
+    if (water) Object.assign(shader.uniforms, skyUniforms)
     shader.uniforms.uMetalness = { value: metalness }
     shader.uniforms.uSmoothness = { value: smoothness }
     shader.uniforms.uHasFinish = { value: hasFinish ? 1.0 : 0.0 }
-    // Keep Three's shadow sampling and lamp attenuation. Soften each band by about one pixel.
+    shader.uniforms.uGsCenter = { value: foliage?.center ?? new THREE.Vector3() }
+    shader.uniforms.uGsSpan = { value: new THREE.Vector2(foliage?.minY ?? 0, foliage?.height ?? 1) }
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        uniform float uGsTime;
+        uniform float uGsWind;
+        #ifdef GS_FOLIAGE
+          uniform vec3 uGsCenter;
+          uniform vec2 uGsSpan;
+          varying vec3 vGsSphereNormal;
+        #endif
+        #ifdef GS_WATER
+          varying vec3 vGsWorldPos;
+        #endif
+      `)
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        #ifdef GS_WATER
+          vec4 gsWp = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            gsWp = instanceMatrix * gsWp;
+          #endif
+          vGsWorldPos = (modelMatrix * gsWp).xyz;
+        #endif
+      `)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        #ifdef GS_FOLIAGE
+          // Genshin trees shade their canopy as one soft volume instead of per card.
+          vec3 gsSphere = normalize(position - uGsCenter + vec3(0.0, 1e-4, 0.0));
+          #ifdef GS_GRASS
+            gsSphere = normalize(mix(vec3(0.0, 1.0, 0.0), gsSphere, 0.3));
+          #endif
+          vGsSphereNormal = normalize(normalMatrix * gsSphere);
+        #endif
+      `)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef GS_FOLIAGE
+          float gsH = clamp((position.y - uGsSpan.x) / uGsSpan.y, 0.0, 1.0);
+          vec3 gsRoot = modelMatrix[3].xyz;
+          float gsPhase = uGsTime * 1.5 + dot(gsRoot.xz, vec2(0.21, 0.17));
+          float gsAmp = uGsWind * min(uGsSpan.y, 12.0) * 0.016 * gsH * gsH;
+          float gsFlutter = sin(uGsTime * 4.1 + dot(position, vec3(2.3, 1.7, 2.9)));
+          transformed.x += (sin(gsPhase) + 0.3 * gsFlutter) * gsAmp;
+          transformed.z += (cos(gsPhase * 0.83) * 0.6 + 0.2 * gsFlutter) * gsAmp;
+        #endif
+      `)
     shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform vec3 uGsRim;
+        uniform vec3 uGsTerminator;
+        #ifdef GS_FOLIAGE
+          varying vec3 vGsSphereNormal;
+        #endif
+        #ifdef GS_WATER
+          varying vec3 vGsWorldPos;
+          ${SKY_GLSL}
+        #endif
+        float gsShadowFade(float shadow, vec4 coord) {
+          vec3 c = coord.xyz / coord.w;
+          vec2 e = min(c.xy, 1.0 - c.xy);
+          float fade = smoothstep(0.0, 0.08, min(e.x, e.y));
+          #ifdef GS_FOLIAGE
+            // Card-on-card self shadowing reads as noise; keep canopies soft like the game.
+            fade *= 0.5;
+          #endif
+          return mix(1.0, shadow, fade);
+        }
+      `)
       .replace('#include <gradientmap_pars_fragment>', `
         uniform float uMetalness;
         uniform float uSmoothness;
         uniform float uHasFinish;
+        // Soft cel terminator with a slight Lambert roll-off on the lit side and a warm
+        // scattering band where light turns into shade.
         vec3 getGradientIrradiance(vec3 normal, vec3 lightDirection) {
           float nl = dot(normal, lightDirection);
-          float w = max(0.018, 0.5 * fwidth(nl));
-          float light = smoothstep(0.06 - w, 0.06 + w, nl);
-          float sun = smoothstep(0.64 - w, 0.64 + w, nl);
-          return vec3(0.54 * light + 0.46 * sun);
+          float w = max(0.015, fwidth(nl));
+          float band = smoothstep(-0.04 - w, 0.14 + w, nl);
+          float form = mix(0.78, 1.0, smoothstep(0.05, 0.85, nl));
+          return vec3(band * form) + uGsTerminator * band * (1.0 - band) * 0.7;
         }
       `)
+      .replace('#include <lights_toon_pars_fragment>', `
+        varying vec3 vViewPosition;
+        struct ToonMaterial { vec3 diffuseColor; };
+        void RE_Direct_Toon(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight) {
+          vec3 ramp = getGradientIrradiance(geometryNormal, directLight.direction);
+          vec3 irradiance = ramp * directLight.color;
+          #ifdef GS_FOLIAGE
+            // Leaves glow when the sun is behind them.
+            float back = pow(saturate(dot(geometryViewDir, -directLight.direction)), 3.0);
+            irradiance += directLight.color * back * 0.22 * (1.0 - 0.6 * ramp.x);
+          #endif
+          reflectedLight.directDiffuse += irradiance * BRDF_Lambert(material.diffuseColor);
+        }
+        void RE_IndirectDiffuse_Toon(const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in ToonMaterial material, inout ReflectedLight reflectedLight) {
+          // Shade keeps its colour: a slightly more saturated albedo under cool sky fill.
+          vec3 c = material.diffuseColor;
+          float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert(max(mix(vec3(l), c, 1.04), 0.0));
+        }
+        #define RE_Direct RE_Direct_Toon
+        #define RE_IndirectDiffuse RE_IndirectDiffuse_Toon
+      `)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        #ifdef GS_FOLIAGE
+          normal = normalize(mix(normal, normalize(vGsSphereNormal), 0.8));
+        #endif
+      `)
+      .replace('#include <lights_fragment_begin>', gsLightsBegin)
       .replace('#include <lights_toon_fragment>', `
         // Lift dark painted textures without washing out the sunlit areas.
         float luma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-        diffuseColor.rgb *= inversesqrt(0.22 + 0.78 * luma);
+        diffuseColor.rgb *= inversesqrt(0.3 + 0.7 * luma);
         #include <lights_toon_fragment>
       `)
       .replace('#include <opaque_fragment>', `
         float facing = abs(dot(normal, geometryViewDir));
         // Keep grazing highlights on rounded contours, off flat ground and roof planes.
-        float rim = (1.0 - smoothstep(0.18, 0.35, facing)) * smoothstep(0.0001, 0.002, length(fwidth(normal)));
-        outgoingLight += rim * reflectedLight.directDiffuse * vec3(0.55, 0.51, 0.42);
+        float rim = (1.0 - smoothstep(0.14, 0.4, facing)) * smoothstep(0.0001, 0.002, length(fwidth(normal)));
+        outgoingLight += rim * (reflectedLight.directDiffuse * 0.4 + uGsRim * diffuseColor.rgb * 0.12);
         if (uHasFinish > 0.5) {
           vec3 N = normalize(normal);
           vec3 V = normalize(geometryViewDir);
@@ -256,6 +406,31 @@ function toonMaterial(source: THREE.MeshStandardMaterial) {
           outgoingLight += envCol * reflTint * (uMetalness * (0.35 + 0.85 * uSmoothness) + (1.0 - uMetalness) * fresnel * uSmoothness * 0.55);
           outgoingLight += mix(vec3(1.0), diffuseColor.rgb, uMetalness * 0.75) * spec * (0.25 + 0.75 * max(uSmoothness, uMetalness));
         }
+        #ifdef GS_WATER
+        {
+          // Genshin water: clear teal body, sky reflection by Fresnel, sharp sun glints.
+          vec3 V = normalize(cameraPosition - vGsWorldPos);
+          vec2 p = vGsWorldPos.xz;
+          float t = uTime;
+          vec2 g = vec2(cos(p.x * 0.9 + t * 1.1), cos(p.y * 0.7 - t * 0.9)) * 0.05;
+          vec2 d1 = vec2(1.7, -1.3), d2 = vec2(-2.9, 2.3), d3 = vec2(4.3, 3.7);
+          g += d1 * cos(dot(p, d1) + t * 1.7) * 0.018;
+          g += d2 * cos(dot(p, d2) + t * 2.3) * 0.008;
+          g += d3 * cos(dot(p, d3) - t * 3.1) * 0.004;
+          vec3 wN = inverseTransformDirection(normal, viewMatrix);
+          float top = smoothstep(0.5, 0.9, abs(wN.y));
+          vec3 N = normalize(wN + vec3(-g.x, 0.0, -g.y) * top);
+          float fres = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+          vec3 R = reflect(-V, N);
+          vec3 sky = gsSkyGradient(normalize(vec3(R.x, max(R.y, 0.03), R.z)));
+          vec3 body = outgoingLight * vec3(0.75, 0.95, 1.0);
+          vec3 col = mix(body, sky, clamp(fres * 0.9 + 0.08, 0.0, 1.0) * mix(0.35, 1.0, top));
+          float glint = (pow(max(dot(R, uSunDir), 0.0), 900.0) * 30.0 + pow(max(dot(R, uSunDir), 0.0), 90.0) * 0.6) * top;
+          col += uSunColor * glint * step(0.0, uSunDir.y);
+          outgoingLight = col;
+          diffuseColor.a = clamp(mix(diffuseColor.a, 1.0, fres) + glint * 0.2, 0.0, 1.0);
+        }
+        #endif
         #include <opaque_fragment>
       `)
   }
@@ -272,6 +447,17 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
   sun.shadow.mapSize.set(2048, 2048)
   sun.shadow.autoUpdate = false
   renderer.shadowMap.type = THREE.PCFShadowMap
+  const skyDome = createSkyDome(skyUniforms)
+  skyDome.visible = false
+  scene.add(skyDome)
+  // Genshin mode fits the shadow map to what the camera sees instead of the whole world.
+  const follow = {
+    active: false,
+    dirty: true,
+    bounds: new THREE.Box3(),
+    light: new THREE.Vector3(0, 1, 0),
+    last: new Float64Array(20),
+  }
   const fog = new THREE.Fog('#323237', 170, 420),
     generator = new THREE.PMREMGenerator(renderer)
   const environments = new Map<string, THREE.WebGLCubeRenderTarget>(),
@@ -314,7 +500,7 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     mesh.castShadow = !water && !line && node?.modelVisible !== false
     mesh.receiveShadow = true
     if (opts.mode === 'material' || opts.mode === 'rendered') return
-    if (opts.mode === 'toon' && (line || water)) return
+    if (opts.mode === 'toon' && line) return
     const material: THREE.Material | THREE.Material[] = mesh.material,
       record = { material, variants: [] as Variant[] }
     originals.set(mesh, record)
@@ -333,9 +519,13 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
       return entry.material
     }
     if (opts.mode === 'toon') {
-      const shade = (m: THREE.Material) =>
-        m instanceof THREE.MeshStandardMaterial ? variant(m.uuid, () => toonMaterial(m)) : m
-      mesh.material = Array.isArray(material) ? material.map(shade) : shade(material)
+      const shade = (m: THREE.Material, index: number | null) => {
+        if (!(m instanceof THREE.MeshStandardMaterial)) return m
+        if (mesh instanceof THREE.Mesh && !(mesh instanceof THREE.SkinnedMesh) && isFoliage(m))
+          return variant(m.uuid + '/' + mesh.geometry.uuid + '/' + index, () => toonMaterial(m, foliageInfo(mesh, index)))
+        return variant(m.uuid, () => toonMaterial(m))
+      }
+      mesh.material = Array.isArray(material) ? material.map((m, i) => shade(m, i)) : shade(material, null)
       return
     }
     if (!matcaps.has(opts.cavity)) matcaps.set(opts.cavity, studioMatcap(opts.cavity))
@@ -401,11 +591,27 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     const p = (toon ? toonPresets : presets)[atmosphere],
       rig = lookdev[opts.lookdev],
       sky = rendered && p.sky ? skyTexture(p, toon) : null
-    scene.background = sky || new THREE.Color(opts.mode === 'wireframe' ? '#2b2b30' : '#323237')
+    const look = genshinLooks[atmosphere]
+    skyDome.visible = toon
+    follow.active = toon && opts.shadows
+    follow.dirty = true
+    follow.bounds.copy(bounds)
+    gsUniforms.uGsWind.value = opts.wind === false ? 0 : 1
+    // Toon keeps a sharper, larger map that tracks the camera; other modes keep the classic fit.
+    const mapSize = toon ? 4096 : 2048
+    if (sun.shadow.mapSize.x !== mapSize) {
+      sun.shadow.map?.dispose()
+      sun.shadow.map = null
+      sun.shadow.mapSize.set(mapSize, mapSize)
+    }
+    sun.shadow.radius = toon ? 1.6 : 1
+    scene.background = toon
+      ? new THREE.Color(look.horizon)
+      : sky || new THREE.Color(opts.mode === 'wireframe' ? '#2b2b30' : '#323237')
     scene.environment = lit ? environment(material ? opts.lookdev : 'studio', sky) : null
     renderer.toneMapping = lit && !toon ? THREE.AgXToneMapping : THREE.NoToneMapping
     renderer.toneMappingExposure = 1
-    scene.fog = rendered ? fog : null
+    scene.fog = rendered && !toon ? fog : null
     lamps.visible = rendered
     hemisphere.visible = sun.visible = lit
     fill.visible = material
@@ -419,9 +625,16 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     sun.color.set(rendered ? p.sun : '#ffffff')
     sun.intensity = rendered ? p.intensity : rig.direct
     if (toon) {
-      // Blue skylight separates the shadow band from the warmer key light.
-      hemisphere.color.set(atmosphere === 'night' ? '#94b3ff' : '#bfdaff')
-      hemisphere.groundColor.set(atmosphere === 'night' ? '#716998' : '#b0a6d9')
+      // Warm key against cool sky fill: the shade side reads lavender-blue, never grey.
+      applySkyLook(skyUniforms, look)
+      hemisphere.color.set(look.skyFill)
+      hemisphere.groundColor.set(look.groundFill)
+      hemisphere.intensity = look.fill
+      sun.color.set(look.sun)
+      sun.intensity = look.sunIntensity
+      gsUniforms.uGsRim.value.set(look.rim)
+      gsUniforms.uGsTerminator.value.set(look.terminator)
+      follow.light.fromArray(look.direction).normalize()
     }
     fill.color.set('#ffffff')
     fill.intensity = rig.direct * 0.45
@@ -439,7 +652,7 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     fog.color.set(p.horizon)
     fog.near = Math.max(170, extent * 2.7)
     fog.far = Math.max(420, extent * 5.5)
-    if (!sun.castShadow) return
+    if (!sun.castShadow || toon) return
     sun.updateMatrixWorld()
     sun.target.updateMatrixWorld()
     sun.shadow.updateMatrices(sun)
@@ -459,15 +672,85 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     sun.shadow.normalBias = Math.min(0.15, Math.max(0.005, extent / 5000))
     sun.shadow.needsUpdate = true
   }
+  const fitBasis = new THREE.Matrix4(),
+    fitInverse = new THREE.Matrix4(),
+    fitForward = new THREE.Vector3(),
+    fitCenter = new THREE.Vector3(),
+    fitCorner = new THREE.Vector3(),
+    origin = new THREE.Vector3()
+  // Stable camera-fitted shadow: bounding sphere of the visible slice, snapped to texels,
+  // depth range from the whole world so off-screen casters still throw shadows.
+  function fitShadow(camera: THREE.PerspectiveCamera, target: THREE.Vector3) {
+    const focus = camera.position.distanceTo(target)
+    const near = camera.near,
+      far = THREE.MathUtils.clamp(focus * 2.4 + 30, 45, 650)
+    const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)),
+      tanX = tanY * camera.aspect
+    const k = tanX * tanX + tanY * tanY
+    // Centre along the view axis that minimises the slice's bounding sphere.
+    const mid = THREE.MathUtils.clamp(((far + near) / 2) * (1 + k), near, far)
+    const radius = Math.ceil(
+      Math.max(Math.hypot(far * tanX, far * tanY, far - mid), Math.hypot(near * tanX, near * tanY, mid - near)),
+    )
+    camera.getWorldDirection(fitForward)
+    fitCenter.copy(camera.position).addScaledVector(fitForward, mid)
+    const size = sun.shadow.mapSize.x,
+      texel = (2 * radius) / size
+    fitBasis.lookAt(follow.light, origin, THREE.Object3D.DEFAULT_UP)
+    fitInverse.copy(fitBasis).transpose()
+    fitCenter.applyMatrix4(fitInverse)
+    fitCenter.x = Math.round(fitCenter.x / texel) * texel
+    fitCenter.y = Math.round(fitCenter.y / texel) * texel
+    fitCenter.applyMatrix4(fitBasis)
+    let tMin = -radius,
+      tMax = radius
+    if (!follow.bounds.isEmpty()) {
+      const { min, max } = follow.bounds
+      for (const x of [min.x, max.x])
+        for (const y of [min.y, max.y])
+          for (const z of [min.z, max.z]) {
+            const t = fitCorner.set(x, y, z).sub(fitCenter).dot(follow.light)
+            tMin = Math.min(tMin, t)
+            tMax = Math.max(tMax, t)
+          }
+    }
+    sun.target.position.copy(fitCenter)
+    sun.position.copy(fitCenter).addScaledVector(follow.light, tMax + 2)
+    const shadowCamera = sun.shadow.camera
+    Object.assign(shadowCamera, { left: -radius, right: radius, bottom: -radius, top: radius, near: 0.5, far: tMax - tMin + 4 })
+    shadowCamera.updateProjectionMatrix()
+    sun.updateMatrixWorld()
+    sun.target.updateMatrixWorld()
+    sun.shadow.bias = -0.00008
+    sun.shadow.normalBias = texel * 1.6
+    sun.shadow.needsUpdate = true
+  }
   return {
     apply,
     restore,
     illuminate,
+    sky: skyUniforms,
+    // Per-frame hook: animate wind and clouds, keep the fitted shadow under the camera.
+    frame(camera: THREE.PerspectiveCamera, target: THREE.Vector3, seconds: number) {
+      gsUniforms.uGsTime.value = seconds
+      skyUniforms.uTime.value = seconds
+      if (!follow.active || !sun.castShadow) return
+      camera.updateMatrixWorld()
+      const state = [...camera.matrixWorld.elements, camera.fov, camera.aspect, target.distanceTo(camera.position), camera.near]
+      let moved = follow.dirty
+      for (let i = 0; i < state.length && !moved; i++) moved = Math.abs(state[i] - follow.last[i]) > 1e-4
+      if (!moved) return
+      follow.last.set(state)
+      follow.dirty = false
+      fitShadow(camera, target)
+    },
     dispose() {
       for (const rt of environments.values()) rt.dispose()
       for (const tex of matcaps.values()) tex.dispose()
       for (const variant of variants.values()) variant.material.dispose()
       for (const m of [...wires, ...wireLines]) m.dispose()
+      skyDome.geometry.dispose()
+      ;(skyDome.material as THREE.Material).dispose()
       sun.shadow.dispose()
       generator.dispose()
     },
@@ -479,7 +762,7 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
 
 let glowTexture: THREE.CanvasTexture | null = null,
   glowUsers = 0
-export function lampGlow(object: THREE.Object3D, night: boolean, point: boolean) {
+export function lampGlow(object: THREE.Object3D, night: boolean, point: boolean, boost = 1) {
   const bounds = new THREE.Box3().setFromObject(object)
   if (bounds.isEmpty()) return null
   if (!glowTexture) {
@@ -507,6 +790,8 @@ export function lampGlow(object: THREE.Object3D, night: boolean, point: boolean)
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   })
+  // HDR pipelines push the core above the bloom threshold.
+  material.color.setScalar(boost)
   const sprite = new THREE.Sprite(material)
   sprite.scale.setScalar(Math.max(0.4, (bounds.max.y - bounds.min.y) * (night ? 0.48 : 0.27)))
   group.add(sprite)
@@ -694,6 +979,7 @@ export function terrainRenderer(
         side: THREE.DoubleSide,
       })
       group.userData.waterMaterial = liquid
+      liquid.userData.water = true
       batch(sheet, liquid, water, new THREE.Matrix4(), 'Water')
       cleanup.push(() => {
         sheet.dispose()

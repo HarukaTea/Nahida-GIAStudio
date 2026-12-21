@@ -33,14 +33,16 @@ export const defaultShading: ShadingOptions = {
   cavity: false,
   lookdev: 'studio',
   shadows: true,
-  outline: true,
+  outline: false,
+  bloom: true,
+  wind: true,
 }
 export const shadingNames = {
   wireframe: '线框 Wireframe',
   solid: '实体 Solid',
   material: '材质预览 Material Preview',
   rendered: '渲染 Rendered',
-  toon: '三渲二 Toon',
+  toon: '原神风格 Genshin',
 }
 export const project = shallowRef<ProjectDocument>({
   schema: 'nahidagia/1',
