@@ -10,8 +10,9 @@ from .math3d import affine
 from .coordinates import native_affine,native_object,reflected_affine
 from .naming import export_label
 from .branding import TOOL,VERSION
+from .workspace import bundle_root
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=bundle_root()
 sys.path.insert(0,str(ROOT/'vendor'/'miliastra_tools'))
 from miliastra_core.export.decoration import build_decorated_gia,DecorationGroup
 from miliastra_core.protobuf import wire as w

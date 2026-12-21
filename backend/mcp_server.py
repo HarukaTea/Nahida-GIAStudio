@@ -16,10 +16,11 @@ _ROOT = str(Path(__file__).resolve().parent)
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from core.branding import TOOL, VERSION, environment
-from core.workspace import discover, HTTP, local_url
+from core.workspace import discover, HTTP, local_url, bundle_root
 from core.workflow import guide as level_design_guide, FIELDS, STAGES
 
 ROOT = Path(__file__).resolve().parent
+BUNDLE = bundle_root(ROOT)
 VERSIONS = ('2024-11-05','2025-03-26','2025-06-18')
 TOOLS=[
  dict(name='level_design_guide',description='新建关卡或重新规划时首先调用：传入已知需求，取得下一轮关键问题、九阶段产出与AI协作规范。先需求分析/概念拆解，再二维平面；用户确认平面后才写入场景。局部修改沿用已有上下文。这是只读指导，不会改工程或自动确认阶段。',inputSchema=dict(type='object',properties=dict(brief=dict(type='object',properties={key:dict(type='string',maxLength=3000,description=label) for key,label,_,_ in FIELDS}),stage=dict(type='string',enum=[s['id'] for s in STAGES],default='brief')))),
@@ -263,7 +264,7 @@ def dispatch(message):
             raise ValueError('未知资源 URI')
         key = uri.rsplit('/',1)[1]
         if key in DOCS:
-            body = (ROOT/'docs'/DOCS[key]).read_text('utf-8')
+            body = (BUNDLE/'docs'/DOCS[key]).read_text('utf-8')
         elif key=='summary':
             status = api('/api/editor/status',tool_name='project/summary')
             body = pretty({**status['projectSummary'],'scenes':status['scenes']})

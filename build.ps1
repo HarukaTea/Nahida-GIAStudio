@@ -84,14 +84,20 @@ try {
     [IO.Directory]::CreateDirectory($dist) | Out-Null
     [IO.Directory]::CreateDirectory($packageBin) | Out-Null
 
-    & npm.cmd run build
-    if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
+    Push-Location -LiteralPath (Join-Path $PSScriptRoot 'frontend')
+    try {
+        & npm.cmd run build
+        if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
+    } finally { Pop-Location }
 
-    dotnet build desktop/NahidaGIAStudio.Patcher -c Release
-    if ($LASTEXITCODE -ne 0) { throw 'Patcher build failed' }
     $published = Join-Path $work 'published'
-    dotnet publish desktop/NahidaGIAStudio.Desktop -c Release --self-contained false -p:DebugType=None -p:DebugSymbols=false -o $published
-    if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
+    Push-Location -LiteralPath (Join-Path $PSScriptRoot 'desktop')
+    try {
+        dotnet build NahidaGIAStudio.Patcher -c Release
+        if ($LASTEXITCODE -ne 0) { throw 'Patcher build failed' }
+        dotnet publish NahidaGIAStudio.Desktop -c Release --self-contained false -p:DebugType=None -p:DebugSymbols=false -o $published
+        if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
+    } finally { Pop-Location }
     Copy-EngineTree $published $packageBin
     $loader = Join-Path $packageBin 'WebView2Loader.dll'
     $duplicate = Join-Path $packageBin 'runtimes/win-x64/native/WebView2Loader.dll'
@@ -100,13 +106,15 @@ try {
         Remove-Item -LiteralPath $duplicate
     }
 
+    $backendRoot = Join-Path $PSScriptRoot 'backend'
     foreach ($name in 'server.py', 'launch.py', 'mcp_server.py') {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $packageBin
+        Copy-Item -LiteralPath (Join-Path $backendRoot $name) -Destination $packageBin
     }
+    Copy-EngineTree (Join-Path $backendRoot 'core') (Join-Path $packageBin 'core')
     foreach ($font in 'DreamHanSansSC-W17.ttf', 'DreamHanSans-OFL.txt') {
         if (![IO.File]::Exists((Join-Path $PSScriptRoot "web/fonts/$font"))) { throw "Missing studio font asset: $font" }
     }
-    foreach ($name in 'core', 'web', 'docs', 'examples', 'vendor', 'licenses') {
+    foreach ($name in 'web', 'docs', 'examples', 'vendor', 'licenses') {
         if ($name -in 'docs', 'examples', 'licenses' -and !(Test-Path -LiteralPath (Join-Path $PSScriptRoot $name))) { continue }
         Copy-EngineTree (Join-Path $PSScriptRoot $name) (Join-Path $packageBin $name)
     }

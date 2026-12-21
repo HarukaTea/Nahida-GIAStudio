@@ -9,11 +9,22 @@ from pathlib import Path
 from .branding import TOOL, environment
 
 
+def bundle_root(engine=None):
+    eng = Path(engine).resolve() if engine is not None else Path(__file__).resolve().parents[1]
+    if (eng / 'web').is_dir() or (eng / 'vendor').is_dir():
+        return eng
+    if (eng.parent / 'web').is_dir() or (eng.parent / 'vendor').is_dir():
+        return eng.parent
+    return eng
+
+
 def client_data_dir(engine):
     override = environment('DATA_DIR')
     if override:
         return Path(override).resolve()
     if engine.name.lower() == 'bin' and (engine.parent / 'NahidaGIAStudio.exe').is_file():
+        return engine.parent
+    if engine.name.lower() == 'backend' and (engine.parent / 'desktop' / 'NahidaGIAStudio.slnx').is_file():
         return engine.parent
     return engine
 
@@ -36,7 +47,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-HINT = '请启动 NahidaGIAStudio.exe 或运行 python launch.py，并保持服务运行。也可指定 NAHIDAGIASTUDIO_URL 或 --data-dir 工作区目录。'
+HINT = '请启动 NahidaGIAStudio.exe 或运行 python backend/launch.py，并保持服务运行。也可指定 NAHIDAGIASTUDIO_URL 或 --data-dir 工作区目录。'
 
 
 def discover(engine, url=None, data_dir=None, tool_name='discovery'):
@@ -71,11 +82,12 @@ def discover(engine, url=None, data_dir=None, tool_name='discovery'):
         except failures as error:
             raise ValueError(f'指定的服务或工作区不可用（{error}）。{HINT}') from error
 
-    candidates = [client_data_dir(engine)]
+    data_dir_candidate = client_data_dir(engine)
+    candidates = [data_dir_candidate]
     if engine.name == 'bin' and engine.parent.parent.name == 'dist':
         candidates.append(engine.parents[2])
     else:
-        candidates.append(engine/'dist/net11.0-windows')
+        candidates.append(data_dir_candidate / 'dist/net11.0-windows')
     for folder in candidates:
         try:
             return record(folder/'.runtime/server.json', folder)

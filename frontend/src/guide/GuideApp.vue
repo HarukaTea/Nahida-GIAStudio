@@ -39,7 +39,7 @@ onMounted(load)
       <details>
         <summary>连接与导出故障排查</summary>
         <ul>
-          <li>桌面发行版的脚本在 bin/mcp_server.py，源码版在仓库根。检查配置中 Python 与脚本的绝对路径。</li>
+          <li>桌面发行版的脚本在 bin/mcp_server.py，源码版在 backend/mcp_server.py。检查配置中 Python 与脚本的绝对路径。</li>
           <li>多工作区启动时，保留配置中的 --data-dir。editor_status 的 dataDir 应与此处相同。</li>
           <li>遇到 409，重新 scene_get，将原意合并到最新节点，再用新 revision 提交。</li>
           <li>遇到 422，查看 blocked 中的资产。核实真实模板编号、隐藏该对象或换用已绑定模型。</li>

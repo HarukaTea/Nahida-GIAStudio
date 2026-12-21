@@ -17,13 +17,14 @@ from urllib.request import Request
 import mcp_server as mcp
 from core.scene import empty, ProjectStore, preflight
 from core.workspace import discover, HTTP, local_url
+REPO = Path(__file__).resolve().parents[1]
 from server import App, Handler, ROOT
 
 
 class MCPTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        scratch = ROOT/'.runtime/tests'
+        scratch = REPO/'.runtime/tests'
         scratch.mkdir(exist_ok=True,parents=True)
         cls.tmp = tempfile.TemporaryDirectory(dir=scratch)
         cls.addClassCleanup(cls.tmp.cleanup)
@@ -240,7 +241,7 @@ class MCPTests(unittest.TestCase):
         with patch.dict(os.environ,{'NAHIDAGIASTUDIO_URL':self.url}):
             original = call('scene_get')
             pond = self.http_json('/api/import/gia',dict(filename='pond.gia',
-                dataBase64=base64.b64encode((ROOT/'tests/fixtures/pond.gia').read_bytes()).decode()))
+                dataBase64=base64.b64encode((REPO/'tests/fixtures/pond.gia').read_bytes()).decode()))
             scene_id = pond['activeSceneId']
             try:
                 node = pond['project']['nodes'][0]['id']

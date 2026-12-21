@@ -2,7 +2,7 @@ import copy,json,math,os,struct,subprocess,sys,tempfile,threading,unittest,urlli
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
-ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
+ROOT=Path(__file__).resolve().parents[1];BACKEND=ROOT/'backend';sys.path.insert(0,str(BACKEND))
 from core.catalog import Catalog
 from core.scene import empty,validate,flatten,ProjectStore
 from core.math3d import rotation,mv,affine,combine,add
@@ -268,7 +268,7 @@ class HttpTests(unittest.TestCase):
             with self.subTest(preferred=key):
                 env.update({k:'http://127.0.0.1:1' for k in keys if k in env})
                 env[key]=self.url
-                result=subprocess.run([sys.executable,str(ROOT/'mcp_server.py')],input='\n'.join(json.dumps(x,ensure_ascii=False) for x in messages)+'\n',text=True,encoding='utf-8',capture_output=True,env=env,timeout=20,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+                result=subprocess.run([sys.executable,str(BACKEND/'mcp_server.py')],input='\n'.join(json.dumps(x,ensure_ascii=False) for x in messages)+'\n',text=True,encoding='utf-8',capture_output=True,env=env,timeout=20,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
                 self.assertEqual(result.returncode,0,result.stderr);rows=[json.loads(x) for x in result.stdout.splitlines()];self.assertEqual(len(rows),4);self.assertEqual(rows[0]['result']['serverInfo']['name'],'NahidaGIAStudio');self.assertIn('level_design_guide',{t['name'] for t in rows[1]['result']['tools']});self.assertIn('二维平面',rows[0]['result']['instructions']);self.assertFalse(rows[2]['result'].get('isError'));self.assertIn('revision',json.loads(rows[3]['result']['content'][0]['text']))
     def test_workflow_http_is_read_only_and_tutorial_files_are_confined(self):
         before=self.server.app.store.get()

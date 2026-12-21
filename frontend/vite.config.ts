@@ -5,7 +5,7 @@ import { resolve, sep, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('./src', import.meta.url))
-const web = resolve(root, '../web')
+const web = resolve(root, '../../web')
 const styles = ['style.css', 'guide.css', 'mcp.css']
 
 function studioFiles(): Plugin {

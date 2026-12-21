@@ -82,7 +82,9 @@ internal sealed class PythonBackend : IDisposable
     // It still answers /api/health but returns 404 for every page.
     internal static bool EngineIntact(string? engine) =>
         !string.IsNullOrEmpty(engine) && File.Exists(Path.Combine(engine, "server.py")) &&
-        File.Exists(Path.Combine(engine, "web", "index.html"));
+        (File.Exists(Path.Combine(engine, "web", "index.html")) ||
+         (Path.GetFileName(HostPaths.Normalize(engine)).Equals("backend", StringComparison.OrdinalIgnoreCase) &&
+          File.Exists(Path.Combine(engine, "..", "web", "index.html"))));
 
     private static void StopOrphan(Uri origin, string dataDir)
     {

@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'backend'))
 from core.coordinates import native_object
 from core.static_gia import build_static_gia, check_static_gia
 from core.gia import check, w

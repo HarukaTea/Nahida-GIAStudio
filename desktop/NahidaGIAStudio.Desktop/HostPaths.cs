@@ -16,7 +16,9 @@ internal sealed record HostPaths(string EngineDir, string DataDir)
         var ancestors = new List<string>();
         for (var dir = new DirectoryInfo(baseDirectory); dir != null; dir = dir.Parent)
             ancestors.Add(dir.FullName);
-        var engine = ancestors.FirstOrDefault(dir => File.Exists(Path.Combine(dir, "server.py")))
+        var engine = ancestors
+            .SelectMany(dir => new[] { dir, Path.Combine(dir, "backend") })
+            .FirstOrDefault(dir => File.Exists(Path.Combine(dir, "server.py")))
             ?? throw new FileNotFoundException("找不到 NahidaGIAStudio 后端 server.py。请完整解压发行包。");
         var data = root;
         if (data == null)
@@ -25,7 +27,8 @@ internal sealed record HostPaths(string EngineDir, string DataDir)
             data = Path.GetFileName(processPath).Equals("NahidaGIAStudio.exe", StringComparison.OrdinalIgnoreCase)
                 ? Path.GetDirectoryName(processPath)!
                 : ancestors.First(dir => File.Exists(Path.Combine(dir, "desktop", "NahidaGIAStudio.slnx")) &&
-                                         File.Exists(Path.Combine(dir, "server.py")));
+                                         (File.Exists(Path.Combine(dir, "server.py")) ||
+                                          File.Exists(Path.Combine(dir, "backend", "server.py"))));
         }
         return new(Normalize(engine), Normalize(data));
     }
@@ -37,7 +40,8 @@ internal sealed record HostPaths(string EngineDir, string DataDir)
             var parent = Directory.GetParent(DataDir);
             var repo = parent?.Parent?.FullName;
             return repo != null && parent!.Name.Equals("dist", StringComparison.OrdinalIgnoreCase)
-                && File.Exists(Path.Combine(repo, "server.py")) ? repo : null;
+                && (File.Exists(Path.Combine(repo, "server.py")) ||
+                    File.Exists(Path.Combine(repo, "backend", "server.py"))) ? repo : null;
         }
     }
 

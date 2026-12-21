@@ -94,8 +94,8 @@ MCP 一共提供了 **14 个工具、6 项资源和 3 个提示词**。AI 可以
 **连不上怎么办？** 可以在终端跑这两条命令排查：
 
 ```sh
-python mcp_server.py --doctor                       # 检查本地服务和连接状态
-python mcp_server.py --print-config --client vscode # 打印适合当前电脑的 MCP 配置
+python backend/mcp_server.py --doctor                       # 检查本地服务和连接状态
+python backend/mcp_server.py --print-config --client vscode # 打印适合当前电脑的 MCP 配置
 ```
 
 > **从旧版升级的用户注意**：请重新复制一份 MCP 配置，确认客户端里的服务名已经更新为 `NahidaGIAStudio`。如果需要手动指定服务地址，环境变量名是 `NAHIDAGIASTUDIO_URL`。
@@ -151,16 +151,15 @@ MyAssetLibrary/
 
 ```text
 NahidaGIAStudio/
-├─ launch.py        启动器：自动挑空闲端口并拉起浏览器
-├─ server.py        本地 HTTP 后端（只监听 127.0.0.1，不对外暴露）
-├─ mcp_server.py    给 AI 客户端用的 MCP 桥接程序（stdio）
 ├─ build.ps1        一键编译打包 Windows 桌面版
-├─ core/            Python 核心逻辑：素材目录、工程校验、GIA 导入导出、坐标换算、防闪烁
-├─ src/             前端源码（Vue 3 + TypeScript），包含编辑器和教程页
-├─ web/             Vite 构建产物和字体（后端直接提供这里的文件）
-├─ desktop/         Windows 桌面外壳（C# / WPF / WebView2）与冒烟测试
+├─ backend/         Python 后端引擎：launch.py、server.py、mcp_server.py 与 core/ 核心模块
+├─ frontend/        前端源码与构建配置（Vue 3 + TypeScript + Vite）
+├─ web/             Vite 构建产物、字体与贴图（后端直接提供这里的文件）
+├─ desktop/         Windows 桌面外壳（C# / WPF / WebView2 / global.json）与冒烟测试
 ├─ tests/           Python 单元测试和浏览器冒烟测试
+├─ tools/           素材库提取、转换与打包工具脚本（library_pipeline）
 ├─ vendor/          固定版本的第三方代码（Miliastra-Tools 的 GIA 编码模块）
+├─ assets/          文档展示图片
 ├─ library/         本地素材库（桌面版首次启动可自动装到这里）
 └─ dist/            构建输出目录
 ```
@@ -173,10 +172,10 @@ Three.js 由 pnpm 从 npm 安装，Vite 把编辑器用到的模块打进前端�
 
 ```powershell
 $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
-pnpm.cmd install --frozen-lockfile       # 安装前端依赖
-pnpm.cmd run build                       # 编译前端到 web/
-.\build.ps1                              # 构建桌面版到 dist/net11.0-windows/
-python -m unittest discover -s tests -v  # 运行 Python 单元测试
+pnpm.cmd --dir frontend install --frozen-lockfile  # 安装前端依赖
+pnpm.cmd --dir frontend run build                  # 编译前端到 web/
+.\build.ps1                                        # 构建桌面版到 dist/net11.0-windows/
+python -m unittest discover -s tests -v            # 运行 Python 单元测试
 ```
 
 ## 开源协议与版权说明

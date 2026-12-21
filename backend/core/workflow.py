@@ -1,8 +1,9 @@
 """Read-only level-design guidance; never writes a scene or approves a stage."""
 import json
 from pathlib import Path
+from .workspace import bundle_root
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = bundle_root()
 FIELDS = [
     ('idea', '一句话想法', '想做什么场景？玩家进来后会做什么？', True),
     ('gameType', '游戏类型', '是探索、解谜、战斗、跑酷、社交展示，还是其他类型？', True),

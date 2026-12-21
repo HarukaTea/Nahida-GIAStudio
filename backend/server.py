@@ -17,14 +17,15 @@ from core.generator import Provider,generate_plan,generate_scene,generate_asset
 from core.gia import export_scene,ExportBlocked
 from core.gia_import import import_gia
 from core.branding import TOOL,DISPLAY_NAME,VERSION
-from core.workspace import client_data_dir, active_record
+from core.workspace import client_data_dir, active_record, bundle_root
 from core.workflow import guide as workflow_guide,review as workflow_review
 
 ROOT=Path(__file__).resolve().parent
+BUNDLE=bundle_root(ROOT)
 class App:
-    data_dir=ROOT
+    data_dir=client_data_dir(ROOT)
     def __init__(self,data_dir=None):
-        self.data_dir=Path(data_dir or ROOT).resolve()
+        self.data_dir=Path(data_dir or client_data_dir(ROOT)).resolve()
         self.pending_view=None
         self.catalog=Catalog(data_dir=self.data_dir);self.store=ProjectStore(self.data_dir/'projects',self.catalog);self.provider=Provider(self.data_dir/'projects');self.exports=self.data_dir/'exports'
         self.model_pack = ModelPack(self.catalog, self.data_dir, self.activate_library)
@@ -122,7 +123,7 @@ class App:
                     catalogStatus=self.catalog_status(),projectSummary=summary,**{k:state[k] for k in ('activeSceneId','workspaceSeq','scenes')})
 
     def mcp_status(self,url):
-        needs = client_data_dir(ROOT)!=self.data_dir or (ROOT.parent if ROOT.name=='bin' else ROOT)!=self.data_dir
+        needs = client_data_dir(ROOT)!=self.data_dir
         args = [str(ROOT/'mcp_server.py')]
         if needs:
             args.extend(['--data-dir',str(self.data_dir)])
@@ -212,7 +213,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith('/tutorial/'):
             name=path[len('/tutorial/'):]
             if name not in ('MCP接入教程.md','使用教程.md','AI地编协作规范.md','四合院示例.md','images/courtyard-plan.svg'):raise FileNotFoundError('教程文件不存在')
-            return self.file(ROOT/'docs'/name)
+            return self.file(BUNDLE/'docs'/name)
         if path.startswith('/models/') and re.fullmatch(r'/models/[\w-]+\.glb',path):return self.file(app.catalog.model_path(path[8:-4]))
         if path.startswith('/thumbs/') and re.fullmatch(r'/thumbs/[\w-]+\.webp',path):return self.file(app.catalog.thumb_path(path[8:-5]))
         if path.startswith('/download/'):
@@ -220,8 +221,8 @@ class Handler(BaseHTTPRequestHandler):
             if not file.is_relative_to(app.exports.resolve()):raise PermissionError('路径无效')
             return self.file(file,True)
         if path.startswith('/api/'):raise FileNotFoundError('接口不存在')
-        file=(ROOT/'web'/('index.html' if path=='/' else 'guide.html' if path=='/guide' else path.lstrip('/'))).resolve()
-        if not file.is_relative_to((ROOT/'web').resolve()):raise PermissionError('路径无效')
+        file=(BUNDLE/'web'/('index.html' if path=='/' else 'guide.html' if path=='/guide' else path.lstrip('/'))).resolve()
+        if not file.is_relative_to((BUNDLE/'web').resolve()):raise PermissionError('路径无效')
         self.file(file)
     def do_GET(self):self.guard(self.get)
     def do_HEAD(self):self.guard(self.get)

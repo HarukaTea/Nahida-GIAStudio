@@ -1,6 +1,7 @@
 /* Render the packaged desktop engine, with no dependency on the authoring tree. */
-const {chromium}=require('playwright');const assert=require('node:assert/strict');
+const assert=require('node:assert/strict');
 const path=require('node:path');
+const {chromium}=require(require.resolve('playwright',{paths:[path.resolve(__dirname,'../frontend')]}));
 let browser;
 (async()=>{
  browser=await chromium.launch({channel:'msedge',headless:true,chromiumSandbox:true,ignoreDefaultArgs:['--unsafely-disable-devtools-self-xss-warnings'],args:['--enable-webgl','--ignore-gpu-blocklist']});

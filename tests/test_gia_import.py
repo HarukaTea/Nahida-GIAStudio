@@ -19,6 +19,7 @@ from core.gia import check, export_scene, w
 from core.gia_import import import_gia, world_trs
 from core.math3d import affine
 from core.scene import ProjectStore, empty, flatten, validate
+REPO = Path(__file__).resolve().parents[1]
 from server import App, Handler, ROOT
 
 POND = Path(__file__).parent / 'fixtures/pond.gia'
@@ -46,7 +47,7 @@ class ImportTests(unittest.TestCase):
         cls.catalog = Catalog()
 
     def setUp(self):
-        scratch = ROOT/'.runtime/tests'
+        scratch = REPO/'.runtime/tests'
         scratch.mkdir(parents=True,exist_ok=True)
         tmp = tempfile.TemporaryDirectory(dir=scratch)
         self.addCleanup(tmp.cleanup)

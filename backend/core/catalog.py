@@ -2,8 +2,9 @@
 import json,os,re,threading
 from pathlib import Path
 from .branding import environment
+from .workspace import client_data_dir
 
-ROOT=Path(__file__).resolve().parents[1]
+ROOT=client_data_dir(Path(__file__).resolve().parents[1])
 _ROCK_MAT_FILE = Path(__file__).resolve().parent / 'rock_materials.json'
 ROCK_MATERIALS = json.loads(_ROCK_MAT_FILE.read_text('utf-8')) if _ROCK_MAT_FILE.is_file() else {}
 _DESC_FILE = Path(__file__).resolve().parent / 'asset_descriptions.json'

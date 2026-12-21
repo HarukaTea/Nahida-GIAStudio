@@ -27,8 +27,9 @@ from .appearance import (
 from .coordinates import native_affine, reflected_affine
 from .math3d import affine
 from .naming import static_entity_label
+from .workspace import bundle_root
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = bundle_root()
 sys.path.insert(0, str(ROOT / 'vendor' / 'miliastra_tools'))
 from miliastra_core.protobuf import wire as w
 

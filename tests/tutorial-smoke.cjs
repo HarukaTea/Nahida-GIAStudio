@@ -1,5 +1,6 @@
 /* Use only an isolated QA editor using the real local stdio bridge. */
-const {chromium}=require('playwright');
+const path=require('node:path');
+const {chromium}=require(require.resolve('playwright',{paths:[path.resolve(__dirname,'../frontend')]}));
 const base=process.env.NAHIDAGIASTUDIO_URL||process.env.NAHIDAGIA_URL;if(!base)throw Error('Set NAHIDAGIASTUDIO_URL to the isolated test editor');
 let browser;
 (async()=>{

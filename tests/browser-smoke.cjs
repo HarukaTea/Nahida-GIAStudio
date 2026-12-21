@@ -1,6 +1,6 @@
 /* Isolated application QA; never attaches to a personal browser/profile. */
-const {chromium}=require('playwright');
 const fs=require('node:fs');const path=require('node:path');
+const {chromium}=require(require.resolve('playwright',{paths:[path.resolve(__dirname,'../frontend')]}));
 const {spawnSync}=require('node:child_process');
 const assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),out=path.join(root,'.runtime','qa');fs.mkdirSync(out,{recursive:true});let browser;
