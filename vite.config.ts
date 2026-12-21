@@ -22,7 +22,7 @@ function studioFiles(): Plugin {
           return
         }
         const css = styles.includes(path.slice(1))
-        if (!css && !/^\/(fonts\/|favicon\.png$)/.test(path)) return next()
+        if (!css && !/^\/(fonts\/|textures\/|favicon\.png$)/.test(path)) return next()
         const base = css ? resolve(root, 'styles') : web
         const file = resolve(base, '.' + path)
         if (!file.startsWith(base + sep) || !existsSync(file)) return next()
@@ -30,6 +30,7 @@ function studioFiles(): Plugin {
           '.css': 'text/css',
           '.ttf': 'font/ttf',
           '.png': 'image/png',
+          '.webp': 'image/webp',
         }
         res.setHeader('Content-Type', mime[extname(file)] || 'application/octet-stream')
         createReadStream(file).on('error', next).pipe(res)
@@ -77,7 +78,7 @@ export default defineConfig({
     preTransformRequests: false,
     // The typed API client lives under the Vite source root at /api/client.ts.
     proxy: Object.fromEntries(
-      ['^/api/(?!client\\.ts(?:\\?|$))', '/models', '/tutorial', '/download'].map((prefix) => [
+      ['^/api/(?!client\\.ts(?:\\?|$))', '/models', '/thumbs', '/tutorial', '/download'].map((prefix) => [
         prefix,
         backend,
       ]),

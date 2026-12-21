@@ -9,8 +9,6 @@ def export_label(scene_name):
     return title or '未命名场景'
 
 
-def static_entity_label(name, export_name):
-    version = re.search(r'(?<![A-Za-z0-9])v\s*(\d+(?:\.\d+)*)', export_name, re.I)
-    prefix = '静' + ('V' + version.group(1) if version else '') + '·'
-    title = re.sub(r'^静(?:V\d+(?:\.\d+)*)?·', '', str(name))
-    return (prefix + title)[:220]
+def static_entity_label(name, export_name=''):
+    title = str(name or '').strip()
+    return (title or '物件')[:220]

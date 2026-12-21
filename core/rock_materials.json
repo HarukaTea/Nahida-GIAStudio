@@ -1,0 +1,1448 @@
+{
+  "Beyd_Object_Rock_A_01_L": {
+    "stoneTint": [
+      0.7679,
+      0.7756,
+      0.7794
+    ]
+  },
+  "Beyd_Object_Rock_A_02_L": {
+    "stoneTint": [
+      0.7679,
+      0.7756,
+      0.7794
+    ]
+  },
+  "Beyd_Object_Rock_A_03_L": {
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_A_04_L": {
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_A_05_S": {
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_B_01_S": {
+    "stoneTint": [
+      0.6016,
+      0.7234,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_Full_01_L": {
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_Full_01_M": {
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_Full_01_S": {
+    "grassST": [
+      3.0,
+      3.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "projOffset": -1.28,
+    "projSoft": 1.0,
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_Full_02_L": {
+    "grassST": [
+      3.0,
+      3.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "projOffset": -1.21,
+    "projSoft": 1.0,
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_Full_02_S": {
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_Full_03_L": {
+    "grassST": [
+      3.0,
+      3.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "projOffset": -1.2,
+    "projSoft": 1.0,
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_Full_03_S": {
+    "grassST": [
+      3.0,
+      3.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "projOffset": -1.17,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Rock_Full_05_L": {
+    "stoneTint": [
+      0.7679,
+      0.7756,
+      0.7794
+    ]
+  },
+  "Beyd_Object_Rock_Full_06_M": {
+    "grassST": [
+      3.0,
+      3.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "projOffset": -1.17,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Rock_Full_09_L": {
+    "grassST": [
+      3.0,
+      3.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Rock_Full_10_L": {
+    "grassST": [
+      3.0,
+      3.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Rock_HuaShi_01": {
+    "stoneTint": [
+      0.8784,
+      0.8636,
+      0.8083
+    ]
+  },
+  "Beyd_Object_Rock_ShiTou_01": {
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Rock_ShiTou_02": {
+    "stoneTint": [
+      0.9412,
+      0.9412,
+      0.9412
+    ]
+  },
+  "Beyd_Object_Stone_A_01_Mi": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 1.0,
+    "medST": [
+      1.3,
+      1.3,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_02_T4_Diffuse.webp",
+    "medTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ],
+    "projOffset": -1.0,
+    "projSoft": 1.0,
+    "stoneTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ]
+  },
+  "Beyd_Object_Stone_A_01_S": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 1.0,
+    "medST": [
+      1.3,
+      1.3,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_02_T4_Diffuse.webp",
+    "medTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ],
+    "projOffset": -1.0,
+    "projSoft": 1.0,
+    "stoneTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ]
+  },
+  "Beyd_Object_Stone_A_02_Mi": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 1.0,
+    "medST": [
+      1.3,
+      1.3,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_02_T4_Diffuse.webp",
+    "medTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ],
+    "projOffset": -1.0,
+    "projSoft": 1.0,
+    "stoneTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ]
+  },
+  "Beyd_Object_Stone_A_03_Mi": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 1.0,
+    "medST": [
+      1.3,
+      1.3,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_02_T4_Diffuse.webp",
+    "medTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ],
+    "projOffset": -1.0,
+    "projSoft": 1.0,
+    "stoneTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ]
+  },
+  "Beyd_Object_Stone_A_04_Mi": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 1.0,
+    "medST": [
+      1.3,
+      1.3,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_02_T4_Diffuse.webp",
+    "medTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ],
+    "projOffset": -1.0,
+    "projSoft": 1.0,
+    "stoneTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ]
+  },
+  "Beyd_Object_Stone_A_05_Mi": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 1.0,
+    "medST": [
+      1.3,
+      1.3,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_02_T4_Diffuse.webp",
+    "medTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ],
+    "projOffset": -1.0,
+    "projSoft": 1.0,
+    "stoneTint": [
+      0.8549,
+      0.8581,
+      0.8676
+    ]
+  },
+  "Beyd_Object_Stone_A_06_Mi": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 1.0,
+    "medST": [
+      1.3,
+      1.3,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Stone_03_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_Full_01_L": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 1.0,
+    "medST": [
+      3.0,
+      4.0,
+      0.77,
+      1.9
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Stone_03_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_Full_01_S": {
+    "grassST": [
+      6.0,
+      6.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 1.0,
+    "medST": [
+      2.0,
+      3.0,
+      0.92,
+      0.82
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Stone_03_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_Full_02_S": {
+    "grassST": [
+      5.0,
+      5.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 1.0,
+    "medST": [
+      1.5,
+      1.5,
+      2.81,
+      0.69
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Stone_03_T4_Diffuse.webp",
+    "projOffset": -0.8,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_Full_03_S": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      2.5,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Common_01_T4_Diffuse.webp",
+    "projOffset": 1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_Full_04_S": {
+    "grassST": [
+      10.0,
+      10.0,
+      10.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Common_01_T4_Diffuse.webp",
+    "projOffset": 1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_Full_05_S": {
+    "grassST": [
+      10.0,
+      10.0,
+      10.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Common_01_T4_Diffuse.webp",
+    "projOffset": 1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_Full_06_S": {
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Medium_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_Full_07_S": {
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Medium_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_JiaShan_01": {
+    "medDarken": 0.8,
+    "medST": [
+      2.0,
+      2.0,
+      0.85,
+      0.52
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Stone_JiaShan_01_02_Diffuse.webp",
+    "medTint": [
+      0.8529,
+      0.8529,
+      0.8529
+    ],
+    "stoneTint": [
+      0.8529,
+      0.8529,
+      0.8529
+    ]
+  },
+  "Beyd_Object_Stone_JiaShan_02": {
+    "medDarken": 0.8,
+    "medST": [
+      1.0,
+      1.0,
+      1.91,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Stone_JiaShan_02_02_Diffuse.webp",
+    "medTint": [
+      0.811,
+      0.8558,
+      0.8824
+    ],
+    "stoneTint": [
+      0.8549,
+      0.8549,
+      0.8549
+    ]
+  },
+  "Beyd_Object_Stone_LjxsCave_01": {
+    "medDarken": 0.5,
+    "medST": [
+      8.0,
+      8.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Ljxs_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_LjxsCave_02": {
+    "medDarken": 0.5,
+    "medST": [
+      12.0,
+      12.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Ljxs_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_LjxsFull_01": {
+    "medDarken": 0.5,
+    "medST": [
+      12.0,
+      12.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Ljxs_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_LjxsFull_02": {
+    "medDarken": 0.5,
+    "medST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Ljxs_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_LjxsGround_01": {
+    "medDarken": 0.498,
+    "medST": [
+      12.0,
+      12.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Ljxs_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_NdklShanShi_01": {
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      0.88,
+      -0.3
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_NdklShanShi_02": {
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      0.88,
+      -0.3
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_NdklShanShi_03": {
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      0.88,
+      -0.3
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_NdklShanShi_04": {
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      0.88,
+      -0.3
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_NdklShanShi_05": {
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      0.88,
+      -0.3
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_NdklShanShi_06": {
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      0.88,
+      -0.3
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_NdklShanShi_07": {
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      0.88,
+      -0.3
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_NdklShanShi_08": {
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      3.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_02_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_NdklShanShi_09": {
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      -0.85,
+      -3.592
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_NdklShanShi_10": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      3.5,
+      3.5,
+      -1.11,
+      0.18
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_NdklShanShi_11": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      3.5,
+      3.5,
+      0.13,
+      0.5
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_NdklShanShi_12": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      0.6,
+      -12.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_NdklShanShi_13": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      -0.79,
+      0.09
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp",
+    "projOffset": -0.46,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_NdklShanShi_15": {
+    "grassST": [
+      3.5,
+      3.5,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_Moss_07_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      2.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp",
+    "projOffset": 5.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_NdklShanShi_16": {
+    "grassST": [
+      5.0,
+      5.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_Moss_07_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      -0.3,
+      0.21
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DLXG_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_01": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_DesertTint_02_T4_Mask.webp",
+    "grassTint": [
+      0.7721,
+      0.5903,
+      0.4031
+    ],
+    "medDarken": 0.0,
+    "medST": [
+      1.6,
+      1.6,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_CWSM_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_02": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_DesertTint_02_T4_Mask.webp",
+    "grassTint": [
+      0.7725,
+      0.5922,
+      0.4039
+    ],
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      2.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_CWSM_01_T4_Diffuse.webp",
+    "projOffset": -0.83,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_03": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_03_T4_Diffuse.webp",
+    "grassTint": [
+      0.2392,
+      0.5686,
+      0.2784
+    ],
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      0.88,
+      0.26
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DCL_01_T4_Diffuse.webp",
+    "projOffset": -0.3,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_04": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_03_T4_Diffuse.webp",
+    "grassTint": [
+      0.2392,
+      0.5686,
+      0.2784
+    ],
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      -0.57,
+      2.58
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DCL_01_T4_Diffuse.webp",
+    "projOffset": -0.3,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_05": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_03_T4_Diffuse.webp",
+    "grassTint": [
+      0.2392,
+      0.5686,
+      0.2784
+    ],
+    "medDarken": 1.0,
+    "medST": [
+      2.5,
+      2.5,
+      -0.06,
+      0.15
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DCL_01_T4_Diffuse.webp",
+    "projOffset": -0.61,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_06": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_03_T4_Diffuse.webp",
+    "grassTint": [
+      0.2392,
+      0.5686,
+      0.2784
+    ],
+    "medDarken": 1.0,
+    "medST": [
+      2.5,
+      2.5,
+      -0.72,
+      0.03
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_DCL_01_T4_Diffuse.webp",
+    "projOffset": -0.2,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_07": {
+    "grassST": [
+      3.0,
+      3.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_03_T4_Diffuse.webp",
+    "grassTint": [
+      0.2392,
+      0.5686,
+      0.2796
+    ],
+    "projOffset": -0.6,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_08": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      5.22,
+      6.92
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_HJC_01_T4_Diffuse.webp",
+    "projOffset": -0.91,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_09": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      3.5,
+      8.4,
+      3.73
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_HJC_01_T4_Diffuse.webp",
+    "projOffset": -1.21,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_10": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      7.84,
+      5.37
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_HJC_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_11": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      6.1,
+      8.47
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_HJC_01_T4_Diffuse.webp",
+    "projOffset": -0.82,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_12": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.5,
+      2.5,
+      8.625,
+      1.22
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_HJC_01_T4_Diffuse.webp",
+    "projOffset": -0.73,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_13": {
+    "grassST": [
+      2.0,
+      2.0,
+      0.03,
+      2.55
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      2.0,
+      0.03,
+      2.55
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_HJCCave_01_T4_Diffuse.webp",
+    "projOffset": -1.4,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_14": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      1.8,
+      -0.05,
+      2.15
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_HJCCave_01_T4_Diffuse.webp",
+    "projOffset": -0.84,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_16": {
+    "grassST": [
+      14.0,
+      14.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      12.11,
+      1.9
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_NtStone_01_T4_Diffuse.webp",
+    "projOffset": -0.53,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_18": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      7.84,
+      5.37
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_NtStone_01_T4_Diffuse.webp",
+    "projOffset": -0.79,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_19": {
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      2.8,
+      8.88,
+      8.29
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_NtStone_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ShanShi_20": {
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.2,
+      5.47,
+      14.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_NtStone_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ShanShi_22": {
+    "grassST": [
+      8.0,
+      8.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      1.5,
+      1.5,
+      3.83,
+      8.11
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_NtStone_01_T4_Diffuse.webp",
+    "projOffset": -0.98,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_23": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      3.5,
+      8.4,
+      3.73
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_NtStone_01_T4_Diffuse.webp",
+    "projOffset": -1.21,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_24": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      1.25,
+      1.5,
+      4.58,
+      6.26
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_NtStone_01_T4_Diffuse.webp",
+    "projOffset": -1.09,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_25": {
+    "grassST": [
+      5.0,
+      5.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_GrassGround_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.0,
+      7.31,
+      4.08
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_NtStone_01_T4_Diffuse.webp",
+    "projOffset": -0.71,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_ShanShi_26": {
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      -0.21,
+      0.5
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Medium_02_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ShanShi_27": {
+    "medDarken": 0.0,
+    "medST": [
+      1.5,
+      1.5,
+      0.46,
+      2.63
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Medium_02_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ShanShi_28": {
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      2.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Medium_02_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ShanShi_30": {
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      0.0,
+      -0.12
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Medium_02_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ShanShi_31": {
+    "medDarken": 0.0,
+    "medST": [
+      4.0,
+      4.0,
+      0.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Medium_02_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_XmShanShi_01": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_Sand_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      2.0,
+      10.42,
+      3.86
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Cave_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_XmShanShi_02": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_Sand_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      7.17,
+      4.78
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Cave_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_XmShanShi_03": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_Sand_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      2.0,
+      13.83,
+      6.57
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Cave_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_XmShanShi_04": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_Sand_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      2.0,
+      1.42,
+      -0.16
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Cave_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_XmShanShi_05": {
+    "grassST": [
+      10.0,
+      10.0,
+      0.0,
+      0.0
+    ],
+    "grassTex": "/textures/rock/Beyd_Object_Tilling_Sand_01_T4_Diffuse.webp",
+    "medDarken": 0.0,
+    "medST": [
+      2.0,
+      2.0,
+      7.86,
+      3.83
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Cave_01_T4_Diffuse.webp",
+    "projOffset": -1.0,
+    "projSoft": 1.0
+  },
+  "Beyd_Object_Stone_XmShanShi_06": {
+    "medDarken": 0.0,
+    "medST": [
+      3.0,
+      3.0,
+      4.56,
+      3.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_Cave_01_T4_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ZDShanShi_01": {
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.0,
+      1.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_ZDShanShi_01_T2_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ZDShanShi_02": {
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.0,
+      1.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_ZDShanShi_01_T2_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ZDShanShi_03": {
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.0,
+      1.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_ZDShanShi_01_T2_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ZDShanShi_04": {
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.0,
+      1.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_ZDShanShi_01_T2_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ZDShanShi_05": {
+    "medDarken": 0.0,
+    "medST": [
+      1.0,
+      1.0,
+      1.0,
+      0.0
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_ZDShanShi_01_T2_Diffuse.webp"
+  },
+  "Beyd_Object_Stone_ZDShanShi_06": {
+    "medDarken": 0.0,
+    "medST": [
+      1.2,
+      1.2,
+      1.2,
+      -0.55
+    ],
+    "medTex": "/textures/rock/Beyd_Object_Tilling_ZDShanShi_01_T2_Diffuse.webp"
+  }
+}

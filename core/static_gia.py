@@ -187,6 +187,13 @@ def _create_asset(template, obj, ident, name, decoration_ids=None):
             w.set_varint(data, 2, 1)
     _change_slot(core, 6, 5, 15, collider)
 
+    def model_visibility(data):
+        data[:] = [field for field in data if field.number not in (1, 501)]
+        if obj.get('model_visible', True):
+            w.set_varint(data, 1, 1)
+        w.set_varint(data, 501, 1)
+    _change_slot(core, 6, 8, 18, model_visibility)
+
     _change_slot(core, 6, 22, 32, lambda data: _write_model_display(data, obj))
     _change_slot(core, 6, 12, 22,
                  lambda data: data.__setitem__(slice(None), [w.varint_field(501, 1)]))
@@ -531,6 +538,10 @@ def check_static_gia(blob, expected_editor=None, *, expected_native=None):
         collision, climb = [_single(collider, key, 0, 0) for key in (1, 2)]
         if collision not in (0, 1) or climb not in (0, 1):
             raise ValueError('静态实体碰撞或攀爬标记错误')
+        vis_slot = _slot(core, 6, 8, 18)
+        model_visible = _single(vis_slot, 1, 0, 0)
+        if model_visible not in (0, 1):
+            raise ValueError('静态实体模型可见性标记错误')
         wanted = expected[index] if expected is not None else None
         display_rec = _check_model_display(_slot(core, 6, 22, 32), wanted)
         if _slot(core, 6, 12, 22) != [(501, 0, 1)]:
@@ -547,6 +558,8 @@ def check_static_gia(blob, expected_editor=None, *, expected_native=None):
             if (bool(collision), bool(climb)) != (bool(wanted.get('collision', True)),
                                                   bool(wanted.get('climb', False))):
                 raise ValueError('静态实体碰撞或攀爬与工程不一致')
+            if bool(model_visible) != bool(wanted.get('model_visible', True)):
+                raise ValueError('静态实体模型可见性与工程不一致')
             max_error = max(max_error, _check_affine_match(decoded, wanted, tid, expected_editor is not None))
 
         wanted_decs = (wanted.get('decorations') or []) if wanted is not None else None
@@ -575,6 +588,7 @@ def check_static_gia(blob, expected_editor=None, *, expected_native=None):
         records.append(dict(index=index + 1, entityId=ident, templateId=tid,
                             name=name, static=True, initialCreation=True,
                             collision=bool(collision), climb=bool(climb),
+                            modelVisible=bool(model_visible),
                             **display_rec, outOfRangeRun=False, outOfRangeDisplay=0,
                             decorations=dec_records, **decoded))
     if claimed_decs != set(dec_map):
@@ -672,13 +686,15 @@ def build_static_gia(objects_native, output_path, name, entity_id_start, *, deco
     for index, obj in enumerate(objects_native):
         template = templates.get(obj['template_id'], templates[10009001])
         entity_id = entity_id_start + index
-        entity_name = static_entity_label(obj.get('name') or f'物件 {index + 1:04d}', name)
+        raw_name = str(obj.get('name') or '').strip()
+        entity_name = static_entity_label(raw_name or f'物件 {index + 1:04d}', name)
         dec_ids = []
         for d_idx, dec in enumerate(obj.get('decorations') or ()):
             did = next_dec_id
             next_dec_id += 1
             dec_ids.append(did)
-            dec_name = str(dec.get('name') or f'装饰物_{d_idx + 1}')[:180]
+            raw_dec_name = str(dec.get('name') or '').strip()
+            dec_name = (raw_dec_name or f'装饰物_{d_idx + 1}')[:180]
             dec_assets.append(w.len_field(2, _create_decoration_asset(
                 dec_template, dec, did, entity_id, dec_name)))
         assets.append(w.len_field(1, _create_asset(

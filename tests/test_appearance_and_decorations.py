@@ -53,13 +53,25 @@ class AppearanceAndDecorationTests(unittest.TestCase):
                 metallic=50,
                 smoothness=50,
             ),
+            dict(
+                id='air_wall',
+                assetId='10009001',
+                name='空气墙',
+                position=[0, 1, 5],
+                collision=True,
+                modelVisible=False,
+            ),
         ]
         result = export_scene(scene, self.catalog, self.root)
         gia_path = self.root / result['giaUrl'].removeprefix('/download/')
         blob = gia_path.read_bytes()
 
         checked = check_static_gia(blob)
-        r0, r1 = checked['records']
+        r0, r1, r2 = checked['records']
+        self.assertTrue(r0['modelVisible'])
+        self.assertTrue(r1['modelVisible'])
+        self.assertFalse(r2['modelVisible'])
+        self.assertTrue(r2['collision'])
         self.assertTrue(r0['customColor'])
         self.assertEqual(r0['color'], 0xffeaa7)
         self.assertAlmostEqual(r0['opacity'], 75.0, places=4)
@@ -83,7 +95,11 @@ class AppearanceAndDecorationTests(unittest.TestCase):
         self.assertAlmostEqual(r1['smoothness'], 50.0, places=4)
 
         imported = import_gia(blob, self.catalog)
-        n0, n1 = imported['nodes']
+        n0, n1, n2 = imported['nodes']
+        self.assertNotIn('modelVisible', n0)
+        self.assertNotIn('modelVisible', n1)
+        self.assertIs(n2['modelVisible'], False)
+        self.assertTrue(n2['collision'])
         self.assertEqual(n0['color'], '#ffeaa7')
         self.assertAlmostEqual(n0['opacity'], 75.0, places=4)
         self.assertEqual(n0['colorMode'], 'multiply')
@@ -214,6 +230,7 @@ class AppearanceAndDecorationTests(unittest.TestCase):
             dict(smoothness=-1),
             dict(fillMaterial=0),
             dict(customMaterialEnabled='yes'),
+            dict(modelVisible='no'),
             dict(decorations=[dict(id='d1', assetId='10009002'), dict(id='d1', assetId='10009002')]),
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):

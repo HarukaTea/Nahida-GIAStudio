@@ -45,6 +45,14 @@ def collect_library_files(library_dir: Path) -> list[tuple[Path, str]]:
         if arcname not in seen:
             seen.add(arcname)
             files.append((p, arcname))
+    thumbs_dir = library_dir / "thumbs"
+    if thumbs_dir.is_dir():
+        for tp in sorted(thumbs_dir.glob("*.webp")):
+            if tp.is_file():
+                arcname = "library/thumbs/" + tp.name
+                if arcname not in seen:
+                    seen.add(arcname)
+                    files.append((tp, arcname))
     return files
 
 
@@ -75,7 +83,20 @@ def compress_xz(tar_path: Path, out_xz: Path, level: int = 6):
         shutil.copyfileobj(src, dst, 1024 * 1024)
 
 
-def verify_stream(xz_path: Path, expected_count: int) -> tuple[int, str]:
+def collect_thumbs_files(library_dir: Path) -> list[tuple[Path, str]]:
+    thumbs_dir = library_dir / "thumbs"
+    if not thumbs_dir.is_dir():
+        raise FileNotFoundError(f"Missing {thumbs_dir}")
+    files: list[tuple[Path, str]] = []
+    for tp in sorted(thumbs_dir.glob("*.webp")):
+        if tp.is_file():
+            files.append((tp, "library/thumbs/" + tp.name))
+    if not files:
+        raise FileNotFoundError(f"No .webp thumbnails found in {thumbs_dir}")
+    return files
+
+
+def verify_stream(xz_path: Path, expected_count: int, *, require_catalog: bool = True) -> tuple[int, str]:
     sha = hashlib.sha256()
     size = 0
     with xz_path.open("rb") as fh:
@@ -93,7 +114,7 @@ def verify_stream(xz_path: Path, expected_count: int) -> tuple[int, str]:
             if rel == Path("catalog.json"):
                 has_catalog = True
             count += 1
-    if not has_catalog or count != expected_count:
+    if (require_catalog and not has_catalog) or count != expected_count:
         raise ValueError(f"Stream verification mismatch: entries={count}, expected={expected_count}, has_catalog={has_catalog}")
     return size, sha.hexdigest()
 
@@ -101,11 +122,15 @@ def verify_stream(xz_path: Path, expected_count: int) -> tuple[int, str]:
 def main():
     parser = argparse.ArgumentParser(description="Pack library/ into a verified .tar.xz distribution archive.")
     parser.add_argument("library_dir", type=Path, default=Path("library"), nargs="?")
-    parser.add_argument("-o", "--output", type=Path, default=Path("dist/NahidaGIAStudio-7.3.0-261220.tar.xz"))
+    parser.add_argument("-o", "--output", type=Path, default=None)
+    parser.add_argument("--thumbs-only", action="store_true", help="Pack only library/thumbs/*.webp into a standalone archive")
     parser.add_argument("--level", type=int, default=6, help="XZ compression level (1-9, default 6)")
     args = parser.parse_args()
 
-    files = collect_library_files(args.library_dir)
+    if args.output is None:
+        args.output = Path("dist/NahidaGIAStudio-thumbs-7.3.0-261221.tar.xz" if args.thumbs_only else "dist/NahidaGIAStudio-7.3.0-261220.tar.xz")
+
+    files = collect_thumbs_files(args.library_dir) if args.thumbs_only else collect_library_files(args.library_dir)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     print(f"Packing {len(files)} files from {args.library_dir} -> {args.output} (level={args.level})...", flush=True)
 
@@ -116,7 +141,7 @@ def main():
         print(f"Uncompressed tar: {tar_size:,} bytes ({tar_size / 1024**2:.1f} MB). Compressing...", flush=True)
         compress_xz(tar_path, args.output, args.level)
 
-    size, digest = verify_stream(args.output, len(files))
+    size, digest = verify_stream(args.output, len(files), require_catalog=not args.thumbs_only)
     result = {
         "output": str(args.output.resolve()),
         "entries": len(files),

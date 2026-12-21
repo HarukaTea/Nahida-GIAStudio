@@ -21,6 +21,7 @@ node_modules/
 .DS_Store
 Thumbs.db
 web/assets/
+web/textures/
 
 # Large model/runtime payloads are distributed in the full release archive.
 library/

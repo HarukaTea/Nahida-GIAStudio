@@ -3,9 +3,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import { unknownProxy } from './scene-effects'
 import { getFillMaterialTextures } from './fillMaterials'
+import { applyRockMaterial } from './rockMaterials'
 import type { SceneNode, DecorationNode, NodeAppearance, CatalogAsset, CustomDefinition, Vec3 } from '../types'
 type Definitions = Record<string, CustomDefinition>
-type Appearance = NodeAppearance & { decorations?: DecorationNode[] }
+type Appearance = NodeAppearance & { decorations?: DecorationNode[]; modelVisible?: boolean }
 interface ModelEntry {
   id: string
   refs: number
@@ -111,6 +112,18 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
         m.dispose()
       }
       textures.forEach((t) => t.dispose())
+    }
+    if (a.rockMaterial) {
+      const seen = new Set<THREE.Material>()
+      root.traverse((x) => {
+        if (!(x instanceof THREE.Mesh)) return
+        for (const m of Array.isArray(x.material) ? x.material : [x.material]) {
+          if (m instanceof THREE.MeshStandardMaterial && !seen.has(m)) {
+            seen.add(m)
+            applyRockMaterial(m, a.rockMaterial!)
+          }
+        }
+      })
     }
     let skinned = false
     root.traverse((x) => {
@@ -267,6 +280,7 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
     return Boolean(
       (!isPrimitive && node.tint) ||
       (node.opacity ?? 100) < 100 ||
+      node.modelVisible === false ||
       node.customMaterialEnabled ||
       node.customFinishEnabled,
     )
@@ -283,6 +297,7 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
         copies.set(original, m)
       }
       if (node.customMaterialEnabled && m instanceof THREE.MeshStandardMaterial) {
+        delete m.userData.rockMaterial
         const fill = node.fillMaterial ?? 6710
         const preset = getFillMaterialTextures(fill)
         if (preset) {
@@ -338,6 +353,14 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
         m.opacity *= node.opacity / 100
         m.transparent = true
         m.depthWrite = false
+      }
+      if (node.modelVisible === false) {
+        m.opacity = Math.min(m.opacity, 0.25)
+        m.transparent = true
+        m.depthWrite = false
+      }
+      if (shared && !node.customMaterialEnabled && m instanceof THREE.MeshStandardMaterial && m.userData.rockMaterial) {
+        applyRockMaterial(m, m.userData.rockMaterial)
       }
       return m
     }

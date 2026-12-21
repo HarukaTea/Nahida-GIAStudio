@@ -96,6 +96,8 @@ def validate(scene,catalog):
         n['visible']=bool(n.get('visible',True));n['locked']=bool(n.get('locked',False));n['layer']=str(n.get('layer','场景'))[:80]
         if type(n.get('collision',True)) is not bool:raise ValueError('碰撞须为布尔值')
         if type(n.get('climb',False)) is not bool:raise ValueError('攀爬须为布尔值')
+        if n.get('modelVisible') is None:n.pop('modelVisible',None)
+        elif type(n['modelVisible']) is not bool:raise ValueError('模型可见须为布尔值')
         validate_appearance(n, is_primitive=bool(catalog.by_id.get(a,{}).get('primitive')))
         if 'decorations' in n and n['decorations'] is not None:
             decs = n['decorations']
@@ -165,7 +167,7 @@ def _flatten_validated(s,catalog):
         if len(out)+len(blocked)>=COMPONENT_BUDGET:raise ValueError(f'展开后的场景超过本工具 {COMPONENT_BUDGET} 组件预算，请分场景导出')
         trs=decompose(transform)
         if not template_id:blocked.append(dict(id=root_id,componentId=n['id'],name=name,assetId=key,position=trs['position']));return
-        item=dict(name=name[:180],template_id=template_id,asset_id=key,source_id=n['id'],**trs,collision=bool(n.get('collision',True)),climb=bool(n.get('climb',False)),**export_appearance_fields(n))
+        item=dict(name=name[:180],template_id=template_id,asset_id=key,source_id=n['id'],**trs,collision=bool(n.get('collision',True)),climb=bool(n.get('climb',False)),model_visible=bool(n.get('modelVisible',True)),**export_appearance_fields(n))
         if n.get('decorations'):
             dec_items=[]
             for d in n['decorations']:
@@ -481,7 +483,7 @@ class ProjectStore:
             def check_fields(data):
                 if not isinstance(data,dict):
                     raise ValueError('物件修改必须是对象')
-                for k in ('visible','locked','collision','climb',*APPEARANCE_BOOL_KEYS):
+                for k in ('visible','locked','collision','climb','modelVisible',*APPEARANCE_BOOL_KEYS):
                     if k in data and data[k] is not None and type(data[k]) is not bool:
                         raise ValueError(k+' 必须为布尔值')
                 for k in ('name','id','layer','assetId'):
@@ -507,7 +509,7 @@ class ProjectStore:
                 n.setdefault('position', [0, scene['settings'].get('groundHeight',0), 0])
                 nodes[key] = n
                 added.append(key)
-            allowed = {'id','name','assetId','position','rotation','scale','visible','locked','layer','collision','climb','decorations',*APPEARANCE_KEYS}
+            allowed = {'id','name','assetId','position','rotation','scale','visible','locked','layer','collision','climb','modelVisible','decorations',*APPEARANCE_KEYS}
             for changes in ops.get('updateNodes', []):
                 check_fields(changes)
                 if changes.keys() - allowed or changes.get('id') not in nodes:

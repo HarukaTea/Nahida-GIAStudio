@@ -1,10 +1,14 @@
 """NahidaGIAStudio local service. Python 3.10+, standard library only."""
 import argparse,base64,json,mimetypes,os,re,secrets,sys,threading,time,traceback,urllib.parse
+mimetypes.add_type('image/webp', '.webp')
 from collections import Counter, deque
 from datetime import datetime, timezone
+from pathlib import Path
+_ROOT = str(Path(__file__).resolve().parent)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 import mcp_server as mcp
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from pathlib import Path
 from core.catalog import Catalog
 from core.model_pack import ModelPack
 from core.updater import AppUpdater
@@ -29,6 +33,7 @@ class App:
     def activate_library(self, root):
         with self.store.lock:
             self.catalog = self.store.catalog = Catalog(root, data_dir=self.data_dir)
+            return self.catalog
     def catalog_status(self):
         c = self.catalog
         return dict(total=len(c.assets), ready=sum(a['exportable'] for a in c.assets),
@@ -209,6 +214,7 @@ class Handler(BaseHTTPRequestHandler):
             if name not in ('MCP接入教程.md','使用教程.md','AI地编协作规范.md','四合院示例.md','images/courtyard-plan.svg'):raise FileNotFoundError('教程文件不存在')
             return self.file(ROOT/'docs'/name)
         if path.startswith('/models/') and re.fullmatch(r'/models/[\w-]+\.glb',path):return self.file(app.catalog.model_path(path[8:-4]))
+        if path.startswith('/thumbs/') and re.fullmatch(r'/thumbs/[\w-]+\.webp',path):return self.file(app.catalog.thumb_path(path[8:-5]))
         if path.startswith('/download/'):
             file=(app.exports/path[10:]).resolve()
             if not file.is_relative_to(app.exports.resolve()):raise PermissionError('路径无效')
@@ -299,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
                 k = str(ident)
                 asset = app.catalog.by_id.get(k) or (app.catalog.by_template.get(int(k)) if k.isdecimal() else None)
                 if asset:
-                    assets.append({**{f:asset[f] for f in fields},'previewOffset':asset.get('previewOffset',[0,0,0]),'previewNote':asset.get('previewNote','')})
+                    assets.append({**{f:asset[f] for f in fields},'desc':asset.get('desc',''),'previewOffset':asset.get('previewOffset',[0,0,0]),'previewNote':asset.get('previewNote','')})
                 else:
                     missing.append(ident)
             return self.json(dict(assets=assets,notFound=missing))

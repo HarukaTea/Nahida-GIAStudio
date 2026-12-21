@@ -12,6 +12,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+_ROOT = str(Path(__file__).resolve().parent)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 from core.branding import TOOL, VERSION, environment
 from core.workspace import discover, HTTP, local_url
 from core.workflow import guide as level_design_guide, FIELDS, STAGES
@@ -20,7 +23,7 @@ ROOT = Path(__file__).resolve().parent
 VERSIONS = ('2024-11-05','2025-03-26','2025-06-18')
 TOOLS=[
  dict(name='level_design_guide',description='新建关卡或重新规划时首先调用：传入已知需求，取得下一轮关键问题、九阶段产出与AI协作规范。先需求分析/概念拆解，再二维平面；用户确认平面后才写入场景。局部修改沿用已有上下文。这是只读指导，不会改工程或自动确认阶段。',inputSchema=dict(type='object',properties=dict(brief=dict(type='object',properties={key:dict(type='string',maxLength=3000,description=label) for key,label,_,_ in FIELDS}),stage=dict(type='string',enum=[s['id'] for s in STAGES],default='brief')))),
- dict(name='catalog_search',description='搜索本机千星模型；ready=true 仅返回已绑定模板编号的资产。优先选择 primitive 为空的现成完整原生模型，保留原材质。',inputSchema=dict(type='object',properties=dict(query=dict(type='string'),category=dict(type='string'),ready=dict(type='boolean',default=True),limit=dict(type='integer',minimum=1,maximum=100,default=30)))),
+ dict(name='catalog_search',description='搜索本机千星模型（支持按名称、外观与用途描述 desc、标签和编号检索）；ready=true 仅返回已绑定模板编号的资产。优先选择 primitive 为空的现成完整原生模型，保留原材质。',inputSchema=dict(type='object',properties=dict(query=dict(type='string'),category=dict(type='string'),ready=dict(type='boolean',default=True),limit=dict(type='integer',minimum=1,maximum=100,default=30)))),
  dict(name='scene_get',description='读取当前网页工程和 revision。坐标 Y-UP，角度制，Rz*Ry*Rx。',inputSchema=dict(type='object',properties={})),
  dict(name='scene_replace',description='把完整 nahidagia/1 工程写入网页；必须带上 scene_get 的 revision 防止覆盖其他端修改。只放置目录中的资产，默认使用现成完整原生模型；没有匹配资源时记录缺项，不得自动白模兜底。definitions 是工程编辑分组，GIA 导出时展开为独立静态单位，不创建动态父实体。',inputSchema=dict(type='object',properties=dict(project=dict(type='object',required=['schema','nodes'],properties=dict(schema=dict(type='string',enum=['nahidagia/1']),nodes=dict(type='array'))),revision=dict(type='integer'),sceneId=dict(type='string')),required=['project','revision'])),
  dict(name='scene_export',description='严格检查并导出当前固定布景 GIA，默认每个原生模型为独立静态单位，无动态父实体和父级缩放补偿。返回本机 ZIP 下载地址。未绑定模板编号的物件将报错，游戏实际导入和负载需在千星编辑器确认。',inputSchema=dict(type='object',properties=dict(antiZFight=dict(type='boolean',default=False,description='拼模防闪烁，仅调整基元拼模的导出副本。大场景建议保持关闭。')))),
@@ -59,6 +62,7 @@ NODE_FIELDS = dict(
     position=VEC3,rotation=VEC3,scale=VEC3,visible=dict(type='boolean'),
     locked=dict(type='boolean'),layer=dict(type='string'),
     collision=dict(type='boolean'),climb=dict(type='boolean'),
+    modelVisible=dict(type=['boolean','null'],description='游戏内模型是否可见（false=隐形但保留实体与碰撞，如空气墙）'),
     **APPEARANCE_FIELDS,
     decorations=dict(
         type=['array','null'],maxItems=999,

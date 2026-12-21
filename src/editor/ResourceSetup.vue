@@ -4,7 +4,7 @@ import { api, messageOf } from '../api/client'
 import StudioIcon from '../components/StudioIcon.vue'
 import EditorApp from './EditorApp.vue'
 
-type Phase = 'missing' | 'outdated' | 'cleanup' | 'download' | 'verify' | 'extract' | 'ready' | 'error'
+type Phase = 'missing' | 'outdated' | 'thumbs_missing' | 'cleanup' | 'download' | 'verify' | 'extract' | 'ready' | 'error'
 interface PackStatus {
   phase: Phase
   directory: string
@@ -12,7 +12,10 @@ interface PackStatus {
   total: number
   error: string
   packVersion?: string
+  thumbsVersion?: string
   size?: number
+  thumbsOnly?: boolean
+  currentItem?: 'models' | 'thumbs'
   legacyDetected?: boolean
 }
 const status = ref<PackStatus>()
@@ -20,13 +23,20 @@ const requestError = ref('')
 const pending = ref(false)
 const skipped = ref(false)
 const autoUpgradeTriggered = ref(false)
-const steps = { cleanup: '清理旧版模型库', download: '下载资源包', verify: '校验文件', extract: '解压模型' }
+const stepLabel = computed(() => {
+  const phase = activeStep.value
+  if (!phase) return ''
+  if (status.value?.currentItem === 'thumbs') {
+    return { cleanup: '清理旧版文件', download: '下载缩略图包', verify: '校验缩略图包', extract: '解压缩略图' }[phase]
+  }
+  return { cleanup: '清理旧版模型库', download: '下载模型资源包', verify: '校验模型资源包', extract: '解压模型' }[phase]
+})
 const activeStep = computed(() => {
   const phase = status.value?.phase
   return phase === 'cleanup' || phase === 'download' || phase === 'verify' || phase === 'extract' ? phase : null
 })
 const sizeMB = computed(() =>
-  status.value?.size ? (status.value.size / (1024 * 1024)).toFixed(1) : '704.9',
+  status.value?.size ? (status.value.size / (1024 * 1024)).toFixed(1) : '719.5',
 )
 const progress = computed(() => status.value?.total ? 100 * status.value.done / status.value.total : 0)
 const error = computed(() => requestError.value || status.value?.error)
@@ -59,32 +69,44 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
     <header><img src="/favicon.png" alt="" />NahidaGIAStudio</header>
     <section aria-labelledby="pack-title" class="pack-content">
       <StudioIcon name="meshpart" class="pack-icon" />
-      <h1 id="pack-title">{{ status?.legacyDetected ? '更新模型资源包' : '安装模型资源包' }}</h1>
+      <h1 id="pack-title">{{
+        status?.legacyDetected ? '更新模型资源包' : status?.thumbsOnly ? '补充安装缩略图包' : '安装模型资源包'
+      }}</h1>
       <p>
         {{
           status?.legacyDetected
-            ? '检测到旧版模型库，将自动删除旧版文件并下载新版模型资源包（工程文件与自定义绑定不受影响）。'
-            : '安装后即可在工具箱中使用房屋、植被和场景模型。'
+            ? '检测到旧版模型库，将自动删除旧版文件并下载新版模型库与缩略图包（工程文件与自定义绑定不受影响）。'
+            : status?.thumbsOnly
+              ? '主模型库已就绪，仅需补充下载独立缩略图包即可加速工具箱浏览（无需重下 704.9 MB 主模型包）。'
+              : '安装模型库与缩略图包后，即可在工具箱中快速浏览并使用房屋、植被和场景模型。'
         }}
       </p>
       <div class="pack-file">
         <StudioIcon name="folder" />
         <div>
-          <strong>NahidaGIAStudio 模型库 {{ status?.packVersion || '7.3.0-261220' }}</strong>
-          <small>3,412 个模型 · 下载约 {{ sizeMB }} MB</small>
+          <strong>{{
+            status?.thumbsOnly
+              ? `NahidaGIAStudio 缩略图包 ${status?.packVersion || '7.3.0-261221'}`
+              : `NahidaGIAStudio 模型库 ${status?.packVersion || '7.3.0-261220'}`
+          }}</strong>
+          <small>{{
+            status?.thumbsOnly
+              ? `2,877 张官方缩略图 · 下载约 ${sizeMB} MB`
+              : `3,412 个模型 + 2,877 张缩略图 · 下载约 ${sizeMB} MB`
+          }}</small>
         </div>
       </div>
       <p v-if="status" class="pack-path">安装位置 <span>{{ status.directory }}</span></p>
       <div v-if="activeStep" class="pack-progress">
-        <div><b role="status">{{ steps[activeStep] }}</b><span>{{ Math.floor(progress) }}%</span></div>
-        <progress :value="progress" max="100" :aria-label="steps[activeStep]" />
+        <div><b role="status">{{ stepLabel }}</b><span>{{ Math.floor(progress) }}%</span></div>
+        <progress :value="progress" max="100" :aria-label="stepLabel" />
       </div>
       <p v-if="error" class="pack-error" role="alert">{{ error }}</p>
       <p v-else-if="!status" role="status">正在检查本机模型库…</p>
       <div v-if="(!activeStep && status) || error" class="pack-actions">
         <button class="primary" :disabled="pending" @click="refresh(!requestError)">
           <StudioIcon name="download" />{{
-            requestError ? '重新连接' : error ? '重试安装' : status?.legacyDetected ? '删除旧版并下载新版' : '下载并安装'
+            requestError ? '重新连接' : error ? '重试安装' : status?.legacyDetected ? '删除旧版并下载新版' : status?.thumbsOnly ? '下载缩略图包' : '下载并安装'
           }}
         </button>
         <button :disabled="pending" @click="skipped = true">暂时跳过</button>

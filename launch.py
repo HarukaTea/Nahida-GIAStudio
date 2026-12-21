@@ -1,6 +1,9 @@
 """Find or start this checkout's local server, then open the editor."""
 import argparse,json,os,socket,subprocess,sys,time,urllib.error,urllib.request,webbrowser
 from pathlib import Path
+_ROOT = str(Path(__file__).resolve().parent)
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 from core.branding import TOOL
 from core.workspace import client_data_dir, HTTP, local_url
 ROOT=Path(__file__).resolve().parent

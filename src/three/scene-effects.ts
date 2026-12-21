@@ -3,12 +3,14 @@ import type {
   AtmosphereMode,
   CatalogAsset,
   LookDevPreset,
+  RockMaterialSpec,
   SceneNode,
   ShadingMode,
   ShadingOptions,
   TerrainData,
   Vec3,
 } from '../types'
+import { patchRockShader } from './rockMaterials'
 
 // Keep standalone scene-effects.js consumers on the same Three.js instances as the editor.
 export { Scene, Group, Matrix4, Vector3, Mesh, BoxGeometry, MeshBasicMaterial, AgXToneMapping, PCFShadowMap } from 'three'
@@ -16,7 +18,7 @@ export { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 export { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 
 type Surface = THREE.Mesh | THREE.LineSegments
-type Appearance = Partial<Pick<SceneNode, 'color' | 'tint' | 'assetId' | 'layer' | 'opacity'>>
+type Appearance = Partial<Pick<SceneNode, 'color' | 'tint' | 'assetId' | 'layer' | 'opacity' | 'modelVisible'>>
 type Variant = { key: string; material: THREE.Material; refs: number }
 interface SkyPreset {
   sky?: string
@@ -201,8 +203,10 @@ function toonMaterial(source: THREE.MeshStandardMaterial) {
   const metalness = Math.min(1, Math.max(0, source.metalness ?? 0))
   const smoothness = Math.min(1, Math.max(0, 1 - (source.roughness ?? 0.8)))
   const hasFinish = Boolean(source.userData?.customFinish) || metalness > 0.05 || smoothness > 0.45
-  toon.customProgramCacheKey = () => (hasFinish ? 'toon-finish' : 'toon-base')
+  const rock = source.userData?.rockMaterial as RockMaterialSpec | undefined
+  toon.customProgramCacheKey = () => (hasFinish ? 'toon-finish' : 'toon-base') + (rock ? '-rock' : '')
   toon.onBeforeCompile = (shader) => {
+    if (rock) patchRockShader(shader, rock)
     shader.uniforms.uMetalness = { value: metalness }
     shader.uniforms.uSmoothness = { value: smoothness }
     shader.uniforms.uHasFinish = { value: hasFinish ? 1.0 : 0.0 }
@@ -307,7 +311,7 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     const line = mesh instanceof THREE.LineSegments
     if (!(mesh instanceof THREE.Mesh) && !line) return
     restore(mesh)
-    mesh.castShadow = !water && !line
+    mesh.castShadow = !water && !line && node?.modelVisible !== false
     mesh.receiveShadow = true
     if (opts.mode === 'material' || opts.mode === 'rendered') return
     if (opts.mode === 'toon' && (line || water)) return
@@ -342,7 +346,8 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
         : line
           ? '#aeb1b9'
           : '#ffffff'
-    const opacity = (node?.opacity ?? 100) / 100
+    const baseOpacity = (node?.opacity ?? 100) / 100
+    const opacity = node?.modelVisible === false ? Math.min(0.25, baseOpacity) : baseOpacity
     function override(pbr: THREE.Material) {
       const mask = pbr.alphaTest > 0 && 'map' in pbr && pbr.map instanceof THREE.Texture ? pbr.map : null
       const key = [

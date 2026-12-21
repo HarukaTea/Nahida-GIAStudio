@@ -194,6 +194,7 @@ const panel = computed(() => {
                 : '待绑定',
       ),
     )
+    if (a?.desc) data.push(info('用途说明 Description', a.desc))
     if (a?.previewNote) data.push(info('预览说明', a.previewNote))
     if (custom) {
       const c = composition(n.assetId)
@@ -210,6 +211,10 @@ const panel = computed(() => {
       behavior.push(
         toggle('碰撞 Collision', n.collision !== false, (v) => (n.collision = v)),
         toggle('攀爬 Climb', Boolean(n.climb), (v) => (n.climb = v)),
+        toggle('模型可见 ModelVisible', n.modelVisible !== false, (v) => {
+          if (v) delete n.modelVisible
+          else n.modelVisible = false
+        }),
       )
       const isPrim = Boolean(a?.primitive)
       const colorEnabled = Boolean(n.color || n.tint || (n.opacity ?? 100) !== 100)

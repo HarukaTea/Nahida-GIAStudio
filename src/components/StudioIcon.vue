@@ -14,8 +14,12 @@ defineProps<{ name: IconName }>()
   >
     <path
       :d="strokes[name]"
-      :fill="name === 'folder' || name === 'folderOpen' ? 'currentColor' : undefined"
-      :fill-opacity="name === 'folder' || name === 'folderOpen' ? 0.14 : undefined"
+      :fill="
+        name === 'starFilled' || name === 'folder' || name === 'folderOpen' ? 'currentColor' : undefined
+      "
+      :fill-opacity="
+        name === 'starFilled' ? 0.9 : name === 'folder' || name === 'folderOpen' ? 0.14 : undefined
+      "
     />
   </svg>
 </template>

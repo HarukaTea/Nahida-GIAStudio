@@ -4,6 +4,23 @@ from pathlib import Path
 from .branding import environment
 
 ROOT=Path(__file__).resolve().parents[1]
+_ROCK_MAT_FILE = Path(__file__).resolve().parent / 'rock_materials.json'
+ROCK_MATERIALS = json.loads(_ROCK_MAT_FILE.read_text('utf-8')) if _ROCK_MAT_FILE.is_file() else {}
+_DESC_FILE = Path(__file__).resolve().parent / 'asset_descriptions.json'
+ASSET_DESCRIPTIONS = json.loads(_DESC_FILE.read_text('utf-8')) if _DESC_FILE.is_file() else {}
+PRIMITIVE_DESCS = {
+    10009001: '可自由缩放调色的实心基础长方体，适合拼装建筑结构、平台或关闭模型可见作空气墙。',
+    10009002: '可调色的基础实心球体，适合拼接圆顶、装饰球、灯球或抽象几何造型。',
+    10009003: '可调色的基础单面薄片平面，适合铺设地面、水面示意面、海报牌或薄板隔断。',
+    10009004: '可调色的三棱柱几何体，适合拼装斜屋顶、三角坡道、楔形装饰或折角结构。',
+    10009005: '可调色的五棱柱几何体，适合搭建多边形立柱、塔基或装饰性棱柱构件。',
+    10009006: '可调色的三棱锥几何体，适合拼装尖顶、尖刺障碍或装饰性角锥结构。',
+    10009007: '可调色的五棱锥几何体，适合拼装多面尖顶塔帽、晶体尖端或装饰尖角。',
+    10009008: '可调色的基础实心圆柱体，适合拼装立柱、圆台、管道或圆形基座。',
+    10009009: '可调色的基础实心圆锥体，适合拼装圆锥屋顶、锥形路障、灯罩或尖塔顶。',
+    10009010: '镂空线框长方体，仅显示边缘框架，适合作为范围示意框、辅助参考体或科幻线框装饰。',
+    10009011: '镂空线框圆柱体，仅显示柱形边缘轮廓，适合作为触发范围参考或线框装饰结构。',
+}
 PRIMITIVES={10009001:('长方体','box'),10009002:('球体','sphere'),10009003:('平面','plane'),10009004:('三棱柱','prism3'),10009005:('五棱柱','prism5'),10009006:('三棱锥','pyramid3'),10009007:('五棱锥','pyramid5'),10009008:('圆柱','cylinder'),10009009:('圆锥','cone'),10009010:('线框长方体','wirebox'),10009011:('线框圆柱','wirecylinder')}
 TAGS={'建筑':['House','Build','Minju','Huishi','ShenShe','房屋','建筑','塔楼','门楼'],'植被':['Tree','Grass','Flower','Plant','Lvy','灌木','乔木','花丛','树'],'岩石':['Rock','Stone','岩石','石块'],'道路':['Road','Path','道路','地板','楼梯'],'机关':['Prop','交互机关','挑战装置'],'地块':['Tile','地块'],'生物':['Monster','Animal','生物']}
 
@@ -36,6 +53,10 @@ class Catalog:
         if water_ids:
             offset=14.239 if '10005108' in water_ids else 8.710000038
             a.update(previewOffset=[offset,0,0],previewMaterial='water',previewNote='原生水体；外部水材质近似，游戏内效果待验证')
+        rock_key=(a.get('internalName') or '').replace('Beyd_Gadget_','Beyd_Object_',1)
+        rock_mat=ROCK_MATERIALS.get(rock_key)
+        if rock_mat:
+            a['rockMaterial']=rock_mat
 
     def _model_url(self, ident, rel, sha256=''):
         ver = (sha256 or '')[:12]
@@ -50,6 +71,8 @@ class Catalog:
     def load(self):
         v2=self.root/'catalog.json'
         inventory=self.root/'inventory.json';master=self.root/'master-verification.json'
+        thumbs_dir=self.root/'thumbs'
+        thumb_files={p.name for p in thumbs_dir.iterdir() if p.is_file()} if thumbs_dir.is_dir() else set()
         if v2.is_file():
             doc=json.loads(v2.read_text('utf-8-sig'))
             self.schema=doc.get('schema','nahidagia-library/2')
@@ -70,7 +93,7 @@ class Catalog:
                 searchable=' '.join([internal,str(r.get('name','')),*[str(al.get('name','')) for al in aliases],*[str(x) for x in int_ids]])
                 tags=list(dict.fromkeys([*r.get('tags',[]),*[tag for tag,terms in TAGS.items() if any(t.casefold() in searchable.casefold() for t in terms)]]))
                 mesh=r.get('mesh') or {}
-                a=dict(id=ident,name=r['name'],category=r.get('category','建筑装饰'),internalName=internal,aliases=[dict(id=str(al['id']),name=al['name']) for al in aliases],templateId=int_ids[0] if int_ids else None,tags=tags,dimensions=dims,triangles=mesh.get('triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,rel,mesh.get('sha256','')),glb=rel,warnings=r.get('warnings',[]),primitive=None)
+                a=dict(id=ident,name=r['name'],desc=r.get('desc',''),category=r.get('category','建筑装饰'),internalName=internal,aliases=[dict(id=str(al['id']),name=al['name']) for al in aliases],templateId=int_ids[0] if int_ids else None,tags=tags,dimensions=dims,triangles=mesh.get('triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,rel,mesh.get('sha256','')),glb=rel,warnings=r.get('warnings',[]),primitive=None)
                 self._apply_specials(a,int_ids)
                 self.assets.append(a)
             self.available=True
@@ -93,15 +116,23 @@ class Catalog:
                 self.assets.append(a)
             self.available=True
         for tid,(name,kind) in PRIMITIVES.items():
-            if not any(a['id']==str(tid) for a in self.assets):self.assets.append(dict(id=str(tid),name=name,category='几何体',internalName='primitive_'+kind,aliases=[],templateId=tid,tags=['基元'],dimensions=[1,1,1],triangles=0,modelUrl=None,glb=None,warnings=[],primitive=kind))
+            if not any(a['id']==str(tid) for a in self.assets):self.assets.append(dict(id=str(tid),name=name,desc=PRIMITIVE_DESCS.get(tid,''),category='几何体',internalName='primitive_'+kind,aliases=[],templateId=tid,tags=['基元'],dimensions=[1,1,1],triangles=0,modelUrl=None,glb=None,warnings=[],primitive=kind))
         self.assets.sort(key=lambda a:(a['category'],a['name'],a['id']))
         for a in self.assets:
             if a['id'] in self.bindings:a['templateId']=int(self.bindings[a['id']]);a['userBinding']=True
+            desc = ASSET_DESCRIPTIONS.get(a['internalName']) or a.get('desc') or ''
+            if desc:
+                a['desc'] = desc
+            elif 'desc' in a and not a['desc']:
+                a.pop('desc', None)
+            if thumb_files and f"{a['internalName']}.webp" in thumb_files:
+                a['thumb']=f"thumbs/{a['internalName']}.webp"
+                a['thumbUrl']=f"/thumbs/{a['id']}.webp"
             a['exportable']=bool(a['templateId']);self.by_id[a['id']]=a
             for alias in a['aliases']:self.by_id.setdefault(alias['id'],a)
             if a['templateId']:self.by_template.setdefault(a['templateId'],a)
 
-    def public(self,a):return {k:v for k,v in a.items() if k not in ('glb',)}
+    def public(self,a):return {k:v for k,v in a.items() if k not in ('glb','thumb')}
     def all(self):return [self.public(a) for a in self.assets]
     def search(self,query='',category='',ready=False,limit=60):
         tokens=[x.casefold() for x in re.split(r'[\s,，]+',query.strip()) if x]
@@ -109,8 +140,8 @@ class Catalog:
         for a in self.assets:
             if category and category not in (a['category'],*a['tags']):continue
             if ready and not a['exportable']:continue
-            text=' '.join([a['id'],a['name'],a['internalName'],a['category'],*a['tags'],*[x['name'] for x in a['aliases']]]).casefold()
-            score=sum(4 if t in a['name'].casefold() else 1 for t in tokens if t in text)
+            text=' '.join([a['id'],a['name'],a.get('desc',''),a['internalName'],a['category'],*a['tags'],*[x['name'] for x in a['aliases']]]).casefold()
+            score=sum(4 if t in a['name'].casefold() else (2 if t in a.get('desc','').casefold() else 1) for t in tokens if t in text)
             if tokens and not score:continue
             ranked.append((score,a))
         ranked.sort(key=lambda v:-v[0])
@@ -120,6 +151,12 @@ class Catalog:
         if not a or not a.get('glb'):raise FileNotFoundError('模型文件不存在')
         p=(self.root/a['glb']).resolve()
         if not p.is_relative_to(self.root) or not p.is_file():raise FileNotFoundError('模型路径无效')
+        return p
+    def thumb_path(self,ident):
+        a=self.by_id.get(str(ident))
+        if not a or not a.get('thumb'):raise FileNotFoundError('缩略图文件不存在')
+        p=(self.root/a['thumb']).resolve()
+        if not p.is_relative_to(self.root) or not p.is_file():raise FileNotFoundError('缩略图路径无效')
         return p
     def bind(self,ident,tid):
         if str(ident) not in self.by_id:raise ValueError('未找到这个模型')

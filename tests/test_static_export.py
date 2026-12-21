@@ -129,7 +129,7 @@ def fixture():
              collision=True, climb=True),
         dict(name='原生木屋二', template_id=20002219, position=[1, 5, 20],
              rotation=[24, -90, 73], scale=[1, 1, 1],
-             custom_color_enabled=False, collision=True, climb=False),
+             custom_color_enabled=False, collision=True, climb=False, model_visible=False),
     ]
 
 
@@ -170,6 +170,8 @@ class StaticExportTests(unittest.TestCase):
             for reference in (field(ref, 1, 0), field(core, 8, 0), field(wrapper, 4, 0)):
                 self.assertEqual(reference, wanted['template_id'])
             self.assertEqual(field(ref, 2, 0), 1)
+            self.assertEqual(field(asset, 3, 2).decode('utf-8'), wanted['name'])
+            self.assertEqual(field(typed(core, 5, 1, 11), 1, 2).decode('utf-8'), wanted['name'])
             self.assertEqual(field(typed(core, 5, 1, 11), 2, 0), 1, 'Static entity')
             self.assertFalse(typed(core, 5, 40, 50), 'No decoration children')
             self.assertEqual(field(typed(core, 6, 4, 14), 1, 0), 1, 'Created initially')
@@ -217,6 +219,9 @@ class StaticExportTests(unittest.TestCase):
             collision = typed(core, 6, 5, 15)
             self.assertEqual(bool(field(collision, 1, 0, 0)), wanted['collision'])
             self.assertEqual(bool(field(collision, 2, 0, 0)), wanted['climb'])
+            vis = typed(core, 6, 8, 18)
+            self.assertEqual(bool(field(vis, 1, 0, 0)), wanted.get('model_visible', True))
+            self.assertEqual(field(vis, 501, 0), 1)
             color = typed(core, 6, 22, 32)
             if wanted['custom_color_enabled']:
                 self.assertEqual(field(color, 1, 0), 1)
@@ -267,6 +272,7 @@ class StaticExportTests(unittest.TestCase):
             ('primitive_color_changed', 1, lambda a, e, c: mutate_component(c, 6, 22, 32, lambda p: w.set_varint(p, 5, 0x123456))),
             ('collision_changed', 0, lambda a, e, c: mutate_component(c, 6, 5, 15, lambda p: w.set_varint(p, 1, 1))),
             ('climb_changed', 1, lambda a, e, c: mutate_component(c, 6, 5, 15, lambda p: w.set_varint(p, 2, 0))),
+            ('model_visible_changed', 2, lambda a, e, c: mutate_component(c, 6, 8, 18, lambda p: w.set_varint(p, 1, 1))),
         ]
         for title, index, change in changes:
             with self.subTest(corruption=title), self.assertRaises(ValueError):

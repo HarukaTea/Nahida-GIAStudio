@@ -47,6 +47,7 @@ export interface SceneNode extends NodeAppearance {
   layer: string
   collision?: boolean
   climb?: boolean
+  modelVisible?: boolean
   decorations?: DecorationNode[]
 }
 export interface CustomDefinition {

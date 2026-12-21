@@ -1,6 +1,9 @@
 ﻿[CmdletBinding()]
 param(
-    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,48}$')][string]$ReleaseFolder
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,48}$')][string]$ReleaseFolder,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$PythonVersion = '3.14.10',
+    [string]$PythonSha256 = '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159',
+    [switch]$NoPythonRuntime
 )
 
 $ErrorActionPreference = 'Stop'
@@ -111,6 +114,43 @@ try {
         if (![IO.File]::Exists((Join-Path $packageBin $name))) { throw "Missing package asset: $name" }
     }
 
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (!$NoPythonRuntime) {
+        $pythonRuntime = Join-Path $PSScriptRoot 'runtime/python'
+        $pythonExe = Join-Path $pythonRuntime 'python.exe'
+        if (![IO.File]::Exists($pythonExe)) {
+            $pyZipName = "python-$PythonVersion-embed-amd64.zip"
+            $pyZip = Join-Path $packaging $pyZipName
+            if (![IO.File]::Exists($pyZip)) {
+                $pyUrl = "https://www.python.org/ftp/python/$PythonVersion/$pyZipName"
+                $pyPart = "$pyZip.part"
+                if ([IO.File]::Exists($pyPart)) { Remove-Item -LiteralPath $pyPart -Force }
+                Write-Host "Downloading Python $PythonVersion embeddable runtime..."
+                if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+                    & curl.exe -fSL --connect-timeout 15 --max-time 180 -o $pyPart $pyUrl
+                    if ($LASTEXITCODE -ne 0) { throw "Failed to download $pyUrl" }
+                } else {
+                    Invoke-WebRequest -Uri $pyUrl -OutFile $pyPart -UseBasicParsing
+                }
+                Move-Item -LiteralPath $pyPart -Destination $pyZip -Force
+            }
+            if ($PythonVersion -eq '3.14.10' -and $PythonSha256) {
+                $actualHash = (Get-FileHash -LiteralPath $pyZip -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($actualHash -ne $PythonSha256.ToLowerInvariant()) {
+                    throw "Python embeddable runtime SHA256 mismatch: $actualHash"
+                }
+            }
+            if ([IO.Directory]::Exists($pythonRuntime)) { Remove-Item -LiteralPath $pythonRuntime -Recurse -Force }
+            [IO.Directory]::CreateDirectory($pythonRuntime) | Out-Null
+            [IO.Compression.ZipFile]::ExtractToDirectory($pyZip, $pythonRuntime)
+        }
+        Copy-EngineTree $pythonRuntime (Join-Path $package 'runtime/python')
+        $bundledPython = Join-Path $package 'runtime/python/python.exe'
+        if (![IO.File]::Exists($bundledPython)) { throw 'Missing bundled runtime/python/python.exe' }
+        & $bundledPython -B (Join-Path $packageBin 'server.py') --help | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Bundled Python runtime failed server.py import check' }
+    }
+
     $launcher = Join-Path $package 'NahidaGIAStudio.exe'
     Move-Item -LiteralPath (Join-Path $packageBin 'NahidaGIAStudio.Desktop.exe') -Destination $launcher
     & (Join-Path $PSScriptRoot 'desktop/NahidaGIAStudio.Patcher/bin/Release/net11.0/NahidaGIAStudio.Patcher.exe') $launcher -d bin
@@ -122,7 +162,6 @@ try {
     $readme = $readme -replace '<p align="center">\s*<img src="assets/(?:nahida-chips\.gif|mondstadt-floating-island\.png)"[^>]*>\s*</p>\s*', ''
     [IO.File]::WriteAllText((Join-Path $package 'README.md'), $readme)
 
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($package, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
     if ([IO.Directory]::Exists($output)) {
         if (Get-ChildItem -LiteralPath $output -Force -Recurse -Attributes ReparsePoint | Select-Object -First 1) {

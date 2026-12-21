@@ -215,6 +215,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
         n.color,
         n.tint,
         n.opacity,
+        n.modelVisible,
         n.colorOverrideDecorations,
         n.colorMode,
         n.customMaterialEnabled,

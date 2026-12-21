@@ -39,6 +39,11 @@
 - **改动说明**：基于 dnSpy 的 AppHostPatcher，沿用了 AnimeStudio-HarukaFork 里“允许重复执行且不会改坏文件”的幂等改法，并把目标启动器名称改成了 `NahidaGIAStudio`。
 - **许可协议**：GPL-3.0。
 
+### CPython 3.14.10 Windows 嵌入式运行时（可选内嵌）
+- **项目主页**：<https://www.python.org/>
+- **许可协议**：Python Software Foundation License Version 2（PSF-2.0），完整协议文本保留在发行包的 `runtime/python/LICENSE.txt`。
+- **使用方式**：桌面发行包内嵌官方 64 位 Windows Embeddable Package，用于本地运行纯标准库后端，用户无需单独安装系统 Python。
+
 ---
 
 ## 三、界面字体

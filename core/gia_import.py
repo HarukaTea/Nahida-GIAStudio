@@ -105,6 +105,12 @@ def appearance(core, field, defaults=None):
     collider = slot(core, field, 5, 15)
     if collider is not None:
         result.update(collision=bool(w.first_varint(collider, 1)), climb=bool(w.first_varint(collider, 2)))
+    vis = slot(core, field, 8, 18)
+    if vis is not None:
+        if w.first_varint(vis, 1) == 1:
+            result.pop('modelVisible', None)
+        else:
+            result['modelVisible'] = False
     return result
 
 

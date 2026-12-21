@@ -58,9 +58,10 @@ class SceneTests(unittest.TestCase):
             self.assertFalse(missing.available);self.assertEqual(len(missing.assets),11)
             self.assertTrue(all(asset['primitive'] for asset in missing.assets))
     def test_export_uses_scene_name(self):
-        from core.naming import export_label
+        from core.naming import export_label, static_entity_label
         for name in ('未命名场景','NahidaGIAStudio V2 庭院','静态庭院 · 动态灯光 v1.2'):
             self.assertEqual(export_label(name),name)
+            self.assertEqual(static_entity_label('原生木屋', name), '原生木屋')
 
     def test_rotation_contract_and_reject_shear(self):
         self.assertAlmostEqual(mv(rotation([0,90,0]),[1,0,0])[2],-1)
