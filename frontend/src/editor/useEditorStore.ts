@@ -452,7 +452,8 @@ export function saveFile(doc = project.value) {
 let workspaceSeq = -1,
   pending = 0,
   queue = Promise.resolve(),
-  pollTimer: number | undefined
+  pollTimer: number | undefined,
+  syncStopped = false
 let hasNameDraft: (() => boolean) | undefined
 let commitField: (() => void) | undefined
 export function registerNameCommit(commit?: () => void, hasDraft?: () => boolean) {
@@ -561,10 +562,10 @@ function showDocument(id: string, state?: WorkspacePayload, initial = false) {
   } else if (state && state.revision > t.revision) {
     if (t.dirty) t.conflict = true
     else {
+      t.history = [...t.history.slice(-59), JSON.stringify(t.doc)]
+      t.future = []
       t.doc = state.project
       t.revision = state.revision
-      t.history = []
-      t.future = []
     }
   }
   ui.activeId = id
@@ -696,8 +697,9 @@ export async function boot() {
         : '未找到素材库，请检查素材库目录 ' + data.catalogStatus.assetRoot, true)
     let eventSeq = 0,
       polling = false
-    async function sync() {
-      if (polling) return
+    syncStopped = false
+    async function sync(waitSec = 0) {
+      if (polling || syncStopped) return
       polling = true
       const id = ui.activeId,
         revision = current()?.revision
@@ -709,7 +711,14 @@ export async function boot() {
         ui.projectNameEditing ||
         hasNameDraft?.()
       try {
-        const state = await api<SyncPayload>('/api/sync?since=' + eventSeq)
+        const qs = new URLSearchParams({
+          since: String(eventSeq),
+          wait: String(waitSec),
+          workspaceSeq: String(workspaceSeq),
+          revision: String(revision ?? -1),
+        })
+        const state = await api<SyncPayload>('/api/sync?' + qs.toString())
+        if (syncStopped) return
         telemetry.value = state.mcp
         eventSeq = state.mcp.lastEventSeq
         ui.offline = false
@@ -718,22 +727,53 @@ export async function boot() {
           if (state.workspaceSeq !== workspaceSeq) syncTabList(state)
           const request = state.viewportPending
           const view = engine.value
-          const ready = () => !document.hidden && !busy() && !current()?.dirty && !current()?.saving &&
-            !current()?.conflict && view?.viewportReady()
-          if (request && view && ready()) {
-            const { command } = await api<{ command?: ViewportCommand }>('/api/viewport/claim', {
-              id: request, sceneId: id, revision,
-            })
-            if (command) {
-              let result
-              try {
-                if (!ready() || Date.now() >= command.expiresAt) throw new Error('视口已变化，请重试')
-                result = view.viewportCommand(command)
-                if (busy() || current()?.dirty) throw new Error('视口已变化，请重试')
-              } catch (e) {
-                result = { error: messageOf(e) }
+          if (request && view) {
+            if (document.hidden) {
+              await api('/api/viewport/reject', {
+                id: request,
+                error: '编辑器窗口当前处于隐藏或最小化状态，请切回前台后重试',
+              })
+              return
+            }
+            if (current()?.dirty || current()?.saving) {
+              await saveTab(id)
+              if (current()?.dirty || current()?.conflict) {
+                await api('/api/viewport/reject', {
+                  id: request,
+                  error: '编辑器存在未保存的本地修改，请等待保存完成后重试',
+                })
+                return
               }
-              await api('/api/viewport/result', { id: request, result })
+            }
+            const blocker = view.viewportBlocker()
+            if (blocker) {
+              await api('/api/viewport/reject', { id: request, error: blocker })
+              return
+            }
+            const ready = () =>
+              !document.hidden &&
+              !busy() &&
+              !current()?.dirty &&
+              !current()?.saving &&
+              !current()?.conflict &&
+              view.viewportReady()
+            if (ready()) {
+              const { command } = await api<{ command?: ViewportCommand }>('/api/viewport/claim', {
+                id: request,
+                sceneId: id,
+                revision: current()?.revision ?? revision,
+              })
+              if (command) {
+                let result
+                try {
+                  if (!ready() || Date.now() >= command.expiresAt) throw new Error('视口已变化，请重试')
+                  result = view.viewportCommand(command)
+                  if (busy() || current()?.dirty) throw new Error('视口已变化，请重试')
+                } catch (e) {
+                  result = { error: messageOf(e) }
+                }
+                await api('/api/viewport/result', { id: request, result })
+              }
             }
           }
           return
@@ -743,7 +783,7 @@ export async function boot() {
         const r = await api<WorkspacePayload>('/api/project')
         if (!busy()) {
           receive(r)
-          if (r.source === 'mcp') notify('外部 MCP 的工程修改已同步')
+          if (r.source === 'mcp') notify('外部 MCP 的工程修改已同步（可 Ctrl+Z 撤销）')
         }
       } catch {
         ui.offline = true
@@ -751,8 +791,18 @@ export async function boot() {
         polling = false
       }
     }
-    void sync()
-    pollTimer = window.setInterval(sync, 1200)
+    async function syncLoop() {
+      await sync(0)
+      while (!syncStopped) {
+        if (ui.offline) {
+          await new Promise((r) => (pollTimer = window.setTimeout(r, 1200)))
+        } else {
+          await sync(document.hidden ? 1 : 5)
+          if (!syncStopped) await new Promise((r) => (pollTimer = window.setTimeout(r, 40)))
+        }
+      }
+    }
+    void syncLoop()
     document.addEventListener('visibilitychange', visibility)
     window.addEventListener('beforeunload', beforeUnload)
     window.addEventListener('pagehide', flushLeave)
@@ -769,7 +819,8 @@ export async function boot() {
   }
 }
 export function stop() {
-  clearInterval(pollTimer)
+  syncStopped = true
+  clearTimeout(pollTimer)
   document.removeEventListener('visibilitychange', visibility)
   window.removeEventListener('beforeunload', beforeUnload)
   window.removeEventListener('pagehide', flushLeave)

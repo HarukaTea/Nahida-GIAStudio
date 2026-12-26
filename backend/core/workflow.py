@@ -42,8 +42,77 @@ def normalize_brief(value):
         result[key] = text.strip()
     return result
 
+BUILTIN_DOCS = {
+    'AI地编协作规范.md': '''# NahidaGIAStudio AI 地编协作规范
+
+## 核心流程
+1. 调用 editor_status 与 level_design_guide，读取已有工程与已知需求。
+2. 沿用用户已给信息，每轮仅补齐 2-3 个关键问题，不重复追问已回答项。
+3. 先完成需求分析与概念拆解，再给出包含尺寸，入口，分区，动线与视线的二维平面方案。
+4. 用户确认平面后，再用 catalog_search 和 catalog_inspect 核对完整原生模型，尺寸与 footOffsetY。
+5. 使用 scene_get 或 scene_query 读取当前 revision，再按分区用 scene_patch 增量提交。支持在 addNodes 中开启 alignToGround=true 自动对齐地面。
+6. 发生 409 版本冲突时重新读取最新工程并合并修改。如误操作可使用 scene_rollback 回退。
+7. 视觉核对可使用 viewport_capture（支持直接传入机位，视角，着色模式与临时试光一次完成取景截图）。
+8. 搭建完成后执行 scene_validate 检查未绑定资产，悬空，沉地，穿插与组件预算，确认 exportReady 为真后再调用 scene_export。
+
+## 资产与坐标系规范
+- 优先选用目录中已绑定模板编号的完整原生模型，保留原材质，不得用白模或基元静默替代缺失建筑。
+- 工程采用右手 Y-UP 坐标系，角度制，旋转顺序 Rz*Ry*Rx，导出 GIA 时自动转换至游戏左手系。
+- 地形雕刻，游戏内真实灯光，节点图与交互逻辑需在千星编辑器中完成与实机验收。
+''',
+    'MCP接入教程.md': '''# NahidaGIAStudio MCP 接入教程
+
+## 接入方式
+1. 启动 NahidaGIAStudio.exe 并保持运行，打开顶栏的 MCP 接入窗口。
+2. 支持两种接入模式：
+   - 本机 Streamable HTTP（推荐，不依赖目录路径）：直接连接当前本机服务的 /mcp 端点。
+   - 标准 stdio 模式：选择对应客户端（Codex，Claude Code，Cursor，Antigravity，Windsurf，VS Code）复制配置并重启客户端。
+3. 在弹窗中点击运行连接自检，确认工具，资源与提示词正常注册。
+
+## 常用工作流工具
+- editor_status：检查本机服务，素材库与当前场景摘要。
+- catalog_search / catalog_inspect：按风格，尺寸与关键词检索模型，并支持附带官方缩略图查看外观。
+- scene_get / scene_query / scene_manage：读取工程，按图层或区域分页检索节点，管理多标签场景。
+- scene_patch / scene_transform / scene_rollback：带 revision 原子增删改节点与装饰物，批量阵列与整体变换，支持快照回退。
+- viewport_get / viewport_set / viewport_capture / viewport_pick：取景，昼夜试光截图与屏幕坐标拾取。
+- scene_validate / scene_export：几何与绑定预检，导出独立静态 GIA 场景包。
+''',
+    '使用教程.md': '''# NahidaGIAStudio 使用教程
+
+## 基本操作
+- 规划流程：建议先确认需求卡与二维平面，再在三维编辑器中分区域搭建主体与细节。
+- 工具箱：支持虚拟滚动浏览全部模型，按用途，官方分类，地区风格与关键词筛选，双击或拖拽即可放入场景并自动对齐脚底。
+- 视口操作：左键选择，右键旋转视角，滚轮缩放，Shift 多选，W/E/R 切换移动/旋转/缩放，F 聚焦所选，G 视角移动，Z 切换视图着色模式。
+- 属性与装饰物：右侧属性面板可编辑坐标，碰撞，攀爬，模型可见性，自定义颜色，填充材质与材质质感，也可管理实体挂接的子装饰物。
+- 导出 GIA：点击顶栏导出 GIA，确认可见物件均已绑定游戏模板编号后保存文件，放入原神 Beyond_Local_Export 目录并在千星编辑器中载入。
+''',
+    '四合院示例.md': '''# 四合院关卡规划示例
+
+## 需求概要
+- 类型：单人游览展示，无战斗与解谜。
+- 镜头：第三人称自由视角，转角与门洞预留相机空间。
+- 规模：初始占地约 32x40 米，待千星实机复核尺度。
+
+## 空间分区与动线
+1. 东侧入口与门楼：建立进入仪式感。
+2. 影壁转折区：遮挡直视线，引导绕行进入主院。
+3. 院心留白区：保持通透视线与主游览动线，避免杂物堵塞。
+4. 北侧正房与东西厢房：确立主地标与对称围合结构。
+''',
+}
+
+
+def read_doc(name):
+    path = ROOT / 'docs' / name
+    if path.is_file():
+        return path.read_text('utf-8')
+    if name in BUILTIN_DOCS:
+        return BUILTIN_DOCS[name]
+    raise FileNotFoundError('教程文件不存在')
+
+
 def instructions():
-    return (ROOT / 'docs/AI地编协作规范.md').read_text('utf-8')
+    return read_doc('AI地编协作规范.md')
 
 def guide(brief=None, stage='brief'):
     brief = normalize_brief(brief or {})

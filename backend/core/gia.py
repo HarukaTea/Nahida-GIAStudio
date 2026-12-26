@@ -208,4 +208,4 @@ def export_scene(scene,catalog,directory,*,mode='static_entities',anti_z_fight=F
     archive=root/(token+'.zip')
     with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
         for p in folder.iterdir():z.write(p,p.name)
-    return dict(url='/download/'+archive.name,filename=name+'.zip',giaUrl='/download/'+token+'/'+gia.name,report=report)
+    return dict(url='/download/'+archive.name,filename=name+'.zip',giaUrl='/download/'+token+'/'+gia.name,giaPath=str(gia.resolve()),zipPath=str(archive.resolve()),report=report)

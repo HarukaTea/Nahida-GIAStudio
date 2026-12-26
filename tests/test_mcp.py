@@ -155,7 +155,7 @@ class MCPTests(unittest.TestCase):
             self.assertFalse(result.get('isError'),str(result))
             return json.loads(result['content'][0]['text'])
         with patch.dict(os.environ,{'NAHIDAGIASTUDIO_URL':self.url}):
-            self.assertEqual(len(mcp.dispatch({'method':'tools/list'})['tools']),14)
+            self.assertEqual(len(mcp.dispatch({'method':'tools/list'})['tools']),len(mcp.TOOLS))
             status=call('editor_status')
             self.assertEqual(status['dataDir'],str(self.workspace))
             self.assertNotIn('nodes',status['projectSummary'])
@@ -197,7 +197,7 @@ class MCPTests(unittest.TestCase):
             self.assertIn('--data-dir',snippet)
         test=self.http_json('/api/mcp/selftest',{})
         self.assertTrue(test['ok'],test)
-        self.assertEqual((test['toolCount'],test['resourceCount'],test['promptCount']),(14,6,3))
+        self.assertEqual((test['toolCount'],test['resourceCount'],test['promptCount']),(len(mcp.TOOLS),6,3))
         with HTTP.open(self.url+'/tutorial/'+quote('MCP接入教程.md')) as res:
             self.assertIn('scene_patch',res.read().decode())
 
@@ -273,4 +273,117 @@ class MCPTests(unittest.TestCase):
                 self.assertIn('asset',call('asset_recipes',idea='木桥',allowPrimitives=True))
             finally:
                 self.http_json('/api/scenes/close',{'sceneId':scene_id})
+
+    def test_upgraded_mcp_tools_streamable_http_and_diagnostics(self):
+        import threading
+        def call_http_mcp(method, params=None, ident=1):
+            req = Request(self.url + '/mcp', data=json.dumps(dict(jsonrpc='2.0', id=ident, method=method, params=params or {})).encode(),
+                          headers={'Content-Type': 'application/json'})
+            with HTTP.open(req) as res:
+                return json.load(res)['result']
+
+        def call(_tool, **args):
+            res = call_http_mcp('tools/call', dict(name=_tool, arguments=args))
+            self.assertFalse(res.get('isError'), res)
+            return json.loads(res['content'][0]['text'])
+
+        # 1. Streamable HTTP GET + initialize + tools/list
+        with HTTP.open(self.url + '/mcp') as res:
+            meta = json.load(res)
+            self.assertEqual(meta['protocol'], 'mcp-streamable-http')
+            self.assertEqual(meta['tools'], len(mcp.TOOLS))
+        init = call_http_mcp('initialize', {'protocolVersion': mcp.VERSIONS[-1]})
+        self.assertEqual(init['serverInfo']['name'], 'NahidaGIAStudio')
+
+        # 2. scene_manage: open draft tab, activate, query, alignToGround, patchDecorations, transform, rollback
+        opened = call('scene_manage', action='open', name='MCP测试草稿', activate=True)
+        draft_id = opened['activeSceneId']
+        try:
+            rev = opened['revision']
+            # Inspect primitive boundsCenter & footOffsetY
+            insp = call('catalog_inspect', assetId=10009001)['assets'][0]
+            self.assertEqual(insp['footOffsetY'], 0.5)
+
+            # Add node with alignToGround=True (1x1x1 cube scaled x2 on Y -> center should land at y=1.0)
+            p1 = call('scene_patch', sceneId=draft_id, revision=rev, ops=dict(
+                addNodes=[
+                    dict(id='box_ground', assetId='10009001', name='贴地箱', position=[0, 5, 0], scale=[2, 2, 2], alignToGround=True, layer='建筑'),
+                    dict(id='box_float', assetId='10009001', name='悬空箱', position=[10, 6, 0], scale=[1, 1, 1], layer='测试'),
+                    dict(id='box_buried', assetId='10009001', name='沉地箱', position=[-10, -2, 0], scale=[1, 1, 1], layer='测试'),
+                    dict(id='box_hit_a', assetId='10009001', name='穿插甲', position=[20, 1.5, 0], scale=[3, 3, 3], layer='测试'),
+                    dict(id='box_hit_b', assetId='10009001', name='穿插乙', position=[20.5, 1.5, 0], scale=[3, 3, 3], layer='测试'),
+                ]
+            ))
+            # Lightweight scene_get without nodes
+            lite = call('scene_get', sceneId=draft_id, includeNodes=False, includeDefinitions=False)
+            self.assertTrue(lite.get('nodesOmitted'))
+            self.assertEqual(lite['project']['nodes'], [])
+
+            # scene_query by bounds and layer
+            q_ground = call('scene_query', sceneId=draft_id, layer='建筑')
+            self.assertEqual(q_ground['totalMatched'], 1)
+            self.assertAlmostEqual(q_ground['nodes'][0]['position'][1], 1.0, places=3)
+            q_bounds = call('scene_query', sceneId=draft_id, bounds=dict(min=[8, 0, -2], max=[12, 10, 2]))
+            self.assertEqual([n['id'] for n in q_bounds['nodes']], ['box_float'])
+
+            # patchDecorations incremental add/update/remove
+            p2 = call('scene_patch', sceneId=draft_id, revision=p1['revision'], ops=dict(
+                patchDecorations=[dict(nodeId='box_ground', add=[dict(id='d1', assetId='10009002', name='球饰')])]
+            ))
+            p3 = call('scene_patch', sceneId=draft_id, revision=p2['revision'], ops=dict(
+                patchDecorations=[dict(nodeId='box_ground', update=[dict(id='d1', name='金球饰', color='#ffd700')])]
+            ))
+            full_box = call('scene_query', sceneId=draft_id, query='box_ground', fields='full')['nodes'][0]
+            self.assertEqual(full_box['decorations'][0]['name'], '金球饰')
+            self.assertEqual(full_box['decorations'][0]['color'], '#ffd700')
+
+            # scene_validate AABB diagnostics
+            val = call('scene_validate')
+            self.assertTrue(val['exportReady'])
+            diag = val['diagnostics']
+            self.assertIn('box_float', [x['id'] for x in diag['floating']])
+            self.assertIn('box_buried', [x['id'] for x in diag['buried']])
+            self.assertTrue(any({'box_hit_a', 'box_hit_b'} == {x['aId'], x['bId']} for x in diag['intersections']))
+
+            # scene_transform array clone + translate
+            tr = call('scene_transform', sceneId=draft_id, revision=p3['revision'],
+                      nodeIds=['box_ground'], array=dict(count=2, stepPosition=[4, 0, 0]))
+            self.assertEqual(len(tr['addedIds']), 2)
+            self.assertEqual(tr['nodeCount'], 7)
+
+            # scene_rollback back to p3
+            rb = call('scene_rollback', sceneId=draft_id, steps=1)
+            self.assertEqual(rb['restoredFromRevision'], p3['revision'])
+            self.assertEqual(rb['nodeCount'], 5)
+
+            # catalog_search pagination & excludePrimitives
+            s_res = call('catalog_search', query='长方体', ready=True, limit=5, offset=0)
+            self.assertGreaterEqual(s_res['totalMatched'], 1)
+            s_no_prim = call('catalog_search', query='长方体', ready=True, excludePrimitives=True, limit=5)
+            self.assertTrue(all(not a.get('primitive') for a in s_no_prim['assets']))
+
+            # Viewport fail-fast reject + long-poll wakeup
+            cur_sync = self.http_json('/api/sync?since=0')
+            sync_qs = (f"/api/sync?since={cur_sync['mcp']['lastEventSeq']}&wait=5"
+                       f"&workspaceSeq={cur_sync['workspaceSeq']}&revision={cur_sync['revision']}")
+            sync_box = {}
+            def poll_and_reject():
+                st = self.http_json(sync_qs)
+                if st.get('viewportPending'):
+                    self.http_json('/api/viewport/reject', dict(id=st['viewportPending'], error='窗口已最小化'))
+                    sync_box['rejected'] = True
+            t = threading.Thread(target=poll_and_reject, daemon=True)
+            t.start()
+            import time
+            time.sleep(0.05)
+            t0 = time.perf_counter()
+            cap_res = call_http_mcp('tools/call', dict(name='viewport_capture', arguments=dict(view='top', frame='all')))
+            elapsed = time.perf_counter() - t0
+            t.join(timeout=3)
+            self.assertTrue(cap_res.get('isError'))
+            self.assertIn('窗口已最小化', cap_res['content'][0]['text'])
+            self.assertTrue(sync_box.get('rejected'))
+            self.assertLess(elapsed, 2.0)
+        finally:
+            call('scene_manage', action='close', sceneId=draft_id)
 

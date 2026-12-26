@@ -6,11 +6,12 @@ import type { ConfigFormat, McpStatusPayload, McpSelftestReport } from '../types
 const props = defineProps<{
   guide?: boolean
   notify: (text: string, error?: boolean) => void
+  onLocateNodes?: (ids: string[]) => void
 }>()
 const status = shallowRef<McpStatusPayload>(),
   report = shallowRef<McpSelftestReport>()
 const client = ref<keyof typeof clients>('codex'),
-  format = ref<ConfigFormat>('codexCli'),
+  format = ref<ConfigFormat>('mcpServersHttpJson'),
   testing = ref(false),
   loadError = ref(''),
   error = ref('')
@@ -20,15 +21,24 @@ const names = {
   json: 'Cursor / Claude Desktop / Antigravity / Windsurf',
   vscode: 'VS Code Copilot',
 }
-const formats = {
-  codexCli: { label: 'Codex CLI', file: 'codex-mcp.txt' },
-  codexToml: { label: 'Codex - ~/.codex/config.toml', file: 'config.toml' },
-  claudeCodeCli: { label: 'Claude Code CLI', file: 'claude-mcp.txt' },
-  mcpServersJson: { label: 'Cursor / Claude / Antigravity / Windsurf - JSON', file: 'mcp-config.json' },
-  vscodeMcpJson: { label: 'VS Code - .vscode/mcp.json', file: 'mcp.json' },
+const formats: Record<ConfigFormat, { label: string; file: string }> = {
+  mcpServersHttpJson: { label: 'Streamable HTTP (推荐，免路径配置) - JSON', file: 'mcp-http-config.json' },
+  vscodeHttpJson: { label: 'VS Code Streamable HTTP - .vscode/mcp.json', file: 'mcp.json' },
+  codexCli: { label: 'Codex CLI (stdio)', file: 'codex-mcp.txt' },
+  codexToml: { label: 'Codex - ~/.codex/config.toml (stdio)', file: 'config.toml' },
+  claudeCodeCli: { label: 'Claude Code CLI (stdio)', file: 'claude-mcp.txt' },
+  mcpServersJson: { label: 'Cursor / Claude / Antigravity / Windsurf - JSON (stdio)', file: 'mcp-config.json' },
+  vscodeMcpJson: { label: 'VS Code - .vscode/mcp.json (stdio)', file: 'mcp.json' },
 }
-const snippet = computed(() => status.value?.config[format.value] || '')
+const snippet = computed(() => {
+  const s = status.value
+  if (!s) return ''
+  if (format.value === 'mcpServersHttpJson') return s.httpConfig?.mcpServersHttpJson || ''
+  if (format.value === 'vscodeHttpJson') return s.httpConfig?.vscodeHttpJson || ''
+  return s.config[format.value] || ''
+})
 const info = computed(() => status.value?.telemetry)
+const recentEvents = computed(() => [...(info.value?.events || [])].reverse().slice(0, 15))
 const checks = computed(() => report.value?.checks.filter((c) => props.guide || !c.ok))
 const facts = computed(() => {
   const d = status.value
@@ -36,6 +46,7 @@ const facts = computed(() => {
   const c = d.catalogStatus
   return {
     服务地址: d.url,
+    HTTP端点: d.httpEndpoint || d.url + '/mcp',
     工作区目录: d.dataDir,
     模型库: c.libraryAvailable ? c.ready + ' / ' + c.total + ' 已绑定' : '仅内置基元',
     已注册: d.tools.length + ' 工具 | ' + d.resources.length + ' 资源 | ' + d.prompts.length + ' 提示词',
@@ -164,6 +175,24 @@ defineExpose({ test, refresh })
       <template v-else>失败 </template>{{ c.name }} | {{ c.durationMs }} ms{{ c.error ? ' | ' + c.error : '' }}
     </li>
   </ul>
+  <div v-if="recentEvents.length" class="mcp-activity">
+    <h4>最近 MCP 活动记录 ({{ info?.callCount || recentEvents.length }})</h4>
+    <ul>
+      <li v-for="ev in recentEvents" :key="ev.seq" :class="{ error: ev.ok === false }">
+        <span class="ev-time">{{ new Date(ev.time).toLocaleTimeString() }}</span>
+        <strong class="ev-tool">{{ ev.tool }}</strong>
+        <span class="ev-summary">{{ ev.summary }}</span>
+        <button
+          v-if="onLocateNodes && ev.nodeIds?.length"
+          type="button"
+          class="ev-locate"
+          @click="onLocateNodes(ev.nodeIds)"
+        >
+          定位物件 ({{ ev.nodeIds.length }})
+        </button>
+      </li>
+    </ul>
+  </div>
   <Teleport v-if="guide" defer to="#mcp-tools"
     ><template v-for="t in tables" :key="t.id"
       ><h3>{{ t.label }}</h3>
@@ -183,3 +212,58 @@ defineExpose({ test, refresh })
     </button>
   </div>
 </template>
+
+<style scoped>
+.mcp-activity {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--studio-line);
+}
+.mcp-activity h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--studio-secondary);
+}
+.mcp-activity ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow: auto;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.mcp-activity li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--studio-bg);
+}
+.mcp-activity li.error {
+  color: var(--studio-error);
+}
+.ev-time {
+  color: var(--studio-muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.ev-tool {
+  flex: none;
+}
+.ev-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--studio-secondary);
+}
+.ev-locate {
+  flex: none;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+</style>

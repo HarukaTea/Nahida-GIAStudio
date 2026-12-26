@@ -18,7 +18,7 @@ from core.gia import export_scene,ExportBlocked
 from core.gia_import import import_gia
 from core.branding import TOOL,DISPLAY_NAME,VERSION
 from core.workspace import client_data_dir, active_record, bundle_root
-from core.workflow import guide as workflow_guide,review as workflow_review
+from core.workflow import guide as workflow_guide, review as workflow_review, read_doc as workflow_read_doc
 
 ROOT=Path(__file__).resolve().parent
 BUNDLE=bundle_root(ROOT)
@@ -27,9 +27,21 @@ class App:
     def __init__(self,data_dir=None):
         self.data_dir=Path(data_dir or client_data_dir(ROOT)).resolve()
         self.pending_view=None
+        self.shutting_down=False
         self.catalog=Catalog(data_dir=self.data_dir);self.store=ProjectStore(self.data_dir/'projects',self.catalog);self.provider=Provider(self.data_dir/'projects');self.exports=self.data_dir/'exports'
+        self.sync_cond=threading.Condition(self.store.lock)
         self.model_pack = ModelPack(self.catalog, self.data_dir, self.activate_library)
         self.updater = AppUpdater(self.data_dir)
+
+    def _sync_cond(self):
+        cond = getattr(self, 'sync_cond', None)
+        if cond is None:
+            cond = self.sync_cond = threading.Condition(self.store.lock)
+        return cond
+
+    def notify_sync(self):
+        with self.store.lock:
+            self._sync_cond().notify_all()
 
     def activate_library(self, root):
         with self.store.lock:
@@ -47,17 +59,33 @@ class App:
                 self.callCount = 0
             if event:
                 self.callCount += 1
-                tool, summary, revision = event
+                tool, summary, revision, ok, node_ids = event
                 self.recentEvents.append(dict(seq=self.callCount,time=datetime.now(timezone.utc).isoformat(),
-                                              tool=tool,summary=summary,revision=self.store.rev if revision is None else revision))
+                                              tool=tool,summary=summary,revision=self.store.rev if revision is None else revision,
+                                              ok=ok,nodeIds=node_ids))
+                self._sync_cond().notify_all()
             if since>self.callCount:
                 since=0
             last = self.recentEvents[-1] if self.recentEvents else {}
             return dict(ready=True,callCount=self.callCount,lastSeenAt=last.get('time'),lastTool=last.get('tool'),
                         lastEventSeq=self.callCount,events=[e for e in self.recentEvents if e['seq']>since])
 
-    def sync(self,since):
+    def sync(self,since,wait=0.0,client_seq=None,client_rev=None):
         with self.store.lock:
+            if wait > 0 and not getattr(self, 'shutting_down', False):
+                cond = self._sync_cond()
+                deadline = time.monotonic() + min(10.0, float(wait))
+                while not getattr(self, 'shutting_down', False):
+                    has_view = bool(self.pending_view and not self.pending_view['claimed'])
+                    has_events = getattr(self, 'callCount', 0) > since
+                    seq_changed = client_seq is not None and self.store.workspace_seq != client_seq
+                    rev_changed = client_rev is not None and self.store.rev != client_rev
+                    if has_view or has_events or seq_changed or rev_changed:
+                        break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    cond.wait(timeout=remaining)
             scene = self.store.scene
             job = self.pending_view
             return dict(revision=self.store.rev, source=self.store.source,projectName=scene['name'],
@@ -76,6 +104,7 @@ class App:
             job = self.pending_view = dict(id=secrets.token_hex(12),target=target,claimed=False,
                                            command=dict(tool=tool,args=args,expiresAt=int(time.time()*1000)+12000),
                                            done=threading.Event())
+            self._sync_cond().notify_all()
         try:
             if not job['done'].wait(12):
                 raise ValueError('视口未响应，请保持编辑器可见，等待模型加载和工程保存完成后重试')
@@ -94,6 +123,10 @@ class App:
         with self.store.lock:
             job = self.pending_view
             if not job or job['id']!=data.get('id') or job['done'].is_set():
+                return {}
+            if action=='reject' and not job['claimed']:
+                job['result'] = dict(error=str(data.get('error') or '编辑器视口当前不可用'))
+                job['done'].set()
                 return {}
             if action=='claim' and not job['claimed']:
                 if data.get('sceneId')!=self.store.active_id or data.get('revision')!=self.store.rev:
@@ -120,7 +153,9 @@ class App:
                        layers=dict(Counter(n.get('layer','场景') for n in scene['nodes'])),settings=scene['settings'],
                        unboundVisibleCount=len(check['blocked']),exportReady=check['exportReady'])
         return dict(connected=True,url=url,dataDir=str(self.data_dir),
-                    catalogStatus=self.catalog_status(),projectSummary=summary,**{k:state[k] for k in ('activeSceneId','workspaceSeq','scenes')})
+                    catalogStatus=self.catalog_status(),projectSummary=summary,
+                    recentRevisions=self.store.recent_revisions(state['activeSceneId']),
+                    **{k:state[k] for k in ('activeSceneId','workspaceSeq','scenes')})
 
     def mcp_status(self,url):
         needs = client_data_dir(ROOT)!=self.data_dir
@@ -129,7 +164,8 @@ class App:
             args.extend(['--data-dir',str(self.data_dir)])
         return dict(**self.editor_status(url),engineDir=str(ROOT),pythonExecutable=sys.executable,
                     mcpServerPath=args[0],needsDataDirArg=needs,recommendedArgs=args,tools=mcp.TOOLS,
-                    resources=mcp.RESOURCES,prompts=mcp.PROMPTS,telemetry=self.telemetry(),config=mcp.config(args))
+                    resources=mcp.RESOURCES,prompts=mcp.PROMPTS,telemetry=self.telemetry(),
+                    config=mcp.config(args),httpEndpoint=url.rstrip('/')+'/mcp',httpConfig=mcp.http_config(url))
 
     def boot(self):
         c=self.catalog
@@ -154,9 +190,13 @@ class Handler(BaseHTTPRequestHandler):
                 and self.path!='/api/health'):
             tool = self.headers.get('X-NahidaGIAStudio-Tool','mcp')[:100]
             summary = value.get('error') or f'{self.command} {self.path.split("?")[0]} | {status}'
+            node_ids = []
             if 'addedIds' in value:
                 summary = f'添加 {len(value["addedIds"])} | 更新 {len(value["updatedIds"])} | 移除 {len(value["removedIds"])}'
-            self.server.app.telemetry(event=(tool,summary,value.get('revision')))
+                node_ids = [*(value.get('addedIds') or []), *(value.get('updatedIds') or [])][:200]
+            elif 'restoredFromRevision' in value:
+                summary = f'回退至版本 {value["restoredFromRevision"]}'
+            self.server.app.telemetry(event=(tool,summary,value.get('revision'),status<400,node_ids))
         b=json.dumps(value,ensure_ascii=False,allow_nan=False).encode();self.headers_out(status,'application/json; charset=utf-8',len(b),{'Cache-Control':'no-store'})
         if self.command!='HEAD':self.wfile.write(b)
     def file(self,path,download=False):
@@ -192,13 +232,23 @@ class Handler(BaseHTTPRequestHandler):
     def get(self):
         self.same_origin();u=urllib.parse.urlsplit(self.path);path=urllib.parse.unquote(u.path);qs=urllib.parse.parse_qs(u.query);app=self.server.app
         url=f'http://127.0.0.1:{self.server.server_port}'
+        if path=='/mcp':
+            return self.json(dict(protocol='mcp-streamable-http',server=TOOL,version=VERSION,
+                                  endpoint=url+'/mcp',tools=len(mcp.TOOLS),resources=len(mcp.RESOURCES),prompts=len(mcp.PROMPTS)))
         if path=='/api/sync':
             try:
                 since = int(qs.get('since',[0])[0])
             except ValueError:
                 raise ValueError('since 必须是非负整数') from None
             if since < 0:raise ValueError('since 必须是非负整数')
-            return self.json(app.sync(since))
+            try:
+                wait = float(qs.get('wait',[0])[0])
+                c_seq = int(qs['workspaceSeq'][0]) if 'workspaceSeq' in qs else None
+                c_rev = int(qs['revision'][0]) if 'revision' in qs else None
+            except ValueError:
+                raise ValueError('wait 参数无效') from None
+            if wait < 0 or wait > 10:raise ValueError('wait 须在 0-10 之间')
+            return self.json(app.sync(since,wait=wait,client_seq=c_seq,client_rev=c_rev))
         if path=='/api/mcp/status':return self.json(app.mcp_status(url))
         if path=='/api/editor/status':return self.json(app.editor_status(url))
         if path=='/api/health':return self.json(dict(tool=TOOL,displayName=DISPLAY_NAME,root=str(app.data_dir),pid=os.getpid(),version=VERSION))
@@ -206,14 +256,46 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/model-pack':return self.json(app.model_pack.status())
         if path=='/api/update':return self.json(app.updater.status())
         if path=='/api/scenes':return self.json(app.store.list_scenes())
-        if path=='/api/project':return self.json(app.store.workspace())
-        if path=='/api/catalog':return self.json(dict(assets=app.catalog.search(qs.get('q',[''])[0],qs.get('category',[''])[0],qs.get('ready',[''])[0]=='true',qs.get('limit',[60])[0])))
+        if path=='/api/project':
+            scene_id = qs.get('sceneId',[None])[0]
+            state = app.store.workspace() if not scene_id else {**app.store.get(scene_id), **app.store.list_scenes()}
+            if qs.get('includeNodes',['true'])[0].lower() == 'false':
+                state['project']['nodes'] = []
+                state['nodesOmitted'] = True
+            if qs.get('includeDefinitions',['true'])[0].lower() == 'false':
+                state['project']['definitions'] = {}
+                state['definitionsOmitted'] = True
+            return self.json(state)
+        if path=='/api/catalog':
+            def _opt_float(key):
+                if key not in qs or not qs[key][0]: return None
+                return float(qs[key][0])
+            return self.json(app.catalog.search_page(
+                query=qs.get('q',[''])[0],
+                category=qs.get('category',[''])[0],
+                ready=qs.get('ready',[''])[0]=='true',
+                limit=qs.get('limit',[60])[0],
+                offset=qs.get('offset',[0])[0],
+                style=qs.get('style',[''])[0],
+                exclude_primitives=qs.get('excludePrimitives',[''])[0]=='true',
+                min_size=_opt_float('minSize'),
+                max_size=_opt_float('maxSize'),
+                sort=qs.get('sort',['relevance'])[0],
+            ))
         if path=='/api/provider':return self.json(app.provider.status())
         if path=='/api/workflow':return self.json(workflow_guide())
         if path.startswith('/tutorial/'):
             name=path[len('/tutorial/'):]
             if name not in ('MCP接入教程.md','使用教程.md','AI地编协作规范.md','四合院示例.md','images/courtyard-plan.svg'):raise FileNotFoundError('教程文件不存在')
-            return self.file(BUNDLE/'docs'/name)
+            disk = BUNDLE/'docs'/name
+            if disk.is_file():
+                return self.file(disk)
+            if name.endswith('.md'):
+                body = workflow_read_doc(name).encode('utf-8')
+                self.headers_out(200,'text/plain; charset=utf-8',len(body),{'Cache-Control':'no-cache'})
+                if self.command!='HEAD':self.wfile.write(body)
+                return
+            raise FileNotFoundError('教程文件不存在')
         if path.startswith('/models/') and re.fullmatch(r'/models/[\w-]+\.glb',path):return self.file(app.catalog.model_path(path[8:-4]))
         if path.startswith('/thumbs/') and re.fullmatch(r'/thumbs/[\w-]+\.webp',path):return self.file(app.catalog.thumb_path(path[8:-5]))
         if path.startswith('/download/'):
@@ -230,11 +312,31 @@ class Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):self.guard(lambda:(_ for _ in ()).throw(PermissionError('不开放跨站接口')))
     def post(self):
         self.same_origin()
+        path=urllib.parse.urlsplit(self.path).path
+        if path=='/mcp':
+            if self.headers.get_content_type()!='application/json':
+                raise ValueError('MCP HTTP 请求必须使用 application/json')
+            try:length=int(self.headers.get('Content-Length','0'))
+            except ValueError:raise ValueError('请求长度错误')
+            if not 0<length<=16_000_000:raise ValueError('请求内容超过限制')
+            try:
+                payload=json.loads(self.rfile.read(length))
+            except (ValueError,RecursionError) as exc:
+                return self.json(mcp.error_response(None,-32700,'Parse error'),400)
+            local_base=f'http://127.0.0.1:{self.server.server_port}'
+            mcp.set_thread_url(local_base)
+            try:
+                out=mcp.response(payload)
+            finally:
+                mcp.set_thread_url(None)
+            if out is None:
+                self.headers_out(202,'application/json; charset=utf-8',0,{'Cache-Control':'no-store'})
+                return
+            return self.json(out,200)
         client=self.headers.get('X-NahidaGIAStudio')=='1'
         if not client or self.headers.get_content_type()!='application/json':raise PermissionError('请求须来自 NahidaGIAStudio 编辑器或其 MCP 客户端')
         try:length=int(self.headers.get('Content-Length','0'))
         except ValueError:raise ValueError('请求长度错误')
-        path=urllib.parse.urlsplit(self.path).path
         limit = 32*1024**2 if path=='/api/import/gia' else 12_000_000
         if not 0<length<=limit:raise ValueError('请求内容超过接口大小限制')
         try:
@@ -259,13 +361,17 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/scenes/open':
             if 'project' in data and not isinstance(data['project'],dict):
                 raise ValueError('工程必须是 JSON 对象')
-            return self.json(app.store.open_scene(data.get('project'),data.get('name'),data.get('activate',True),data.get('source','web-new')))
+            res = app.store.open_scene(data.get('project'),data.get('name'),data.get('activate',True),data.get('source','web-new'))
+            app.notify_sync()
+            return self.json(res)
         if path in ('/api/scenes/activate','/api/scenes/close'):
             scene_id = data.get('sceneId')
             if not isinstance(scene_id,str) or not scene_id:
                 raise ValueError('请提供有效的场景窗口编号 sceneId')
             action = app.store.activate_scene if path.endswith('/activate') else app.store.close_scene
-            return self.json(action(scene_id))
+            res = action(scene_id)
+            app.notify_sync()
+            return self.json(res)
         if path=='/api/import/gia':
             encoded = data.get('dataBase64')
             if not isinstance(encoded,str) or not encoded:
@@ -278,21 +384,61 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('场景文件的 Base64 编码无效') from exc
             project = import_gia(blob,app.catalog,data.get('filename'))
             state = app.store.open_scene(project,activate=data.get('activate',True),source='gia-import')
+            app.notify_sync()
             summary = project.get('giaSource') or dict(name=project['name'],nodeCount=len(project['nodes']))
             return self.json(dict(**state,summary=summary))
         if path=='/api/mcp/selftest':
             return self.json(mcp.selftest(f'http://127.0.0.1:{self.server.server_port}'))
         if path.startswith('/api/viewport/'):
             action=path.removeprefix('/api/viewport/')
-            if action in ('claim','result'):
+            if action in ('claim','result','reject'):
                 return self.json(app.viewport_reply(action,data))
             if action in mcp.VIEWPORT_NAMES:
                 return self.json(app.viewport(action,data))
+        if path=='/api/project/query':
+            return self.json(app.store.query_nodes(
+                scene_id=data.get('sceneId'),
+                query=data.get('query',''),
+                layer=data.get('layer',''),
+                asset_id=data.get('assetId',''),
+                visible_only=bool(data.get('visibleOnly',False)),
+                bounds=data.get('bounds'),
+                limit=data.get('limit',50),
+                offset=data.get('offset',0),
+                fields=data.get('fields','summary'),
+            ))
+        if path=='/api/project/transform':
+            res = app.store.transform_nodes(
+                node_ids=data.get('nodeIds'),
+                revision=data.get('revision'),
+                scene_id=data.get('sceneId'),
+                translate=data.get('translate'),
+                rotate=data.get('rotate'),
+                scale=data.get('scale'),
+                pivot=data.get('pivot'),
+                align_to_ground=bool(data.get('alignToGround',False)),
+                ground_y=data.get('groundY'),
+                array=data.get('array'),
+                source='mcp',
+            )
+            app.notify_sync()
+            return self.json(res)
+        if path=='/api/project/rollback':
+            res = app.store.rollback(
+                target_revision=data.get('targetRevision'),
+                steps=data.get('steps',1),
+                scene_id=data.get('sceneId'),
+                source='mcp',
+            )
+            app.notify_sync()
+            return self.json(res)
         if path=='/api/project/patch':
             if 'ops' in data and data.keys()-{'ops','revision','sceneId'}:
                 raise ValueError('使用 ops 时，补丁字段须全部放入 ops')
             ops = data['ops'] if 'ops' in data else {k:v for k,v in data.items() if k not in ('revision','sceneId')}
-            return self.json(app.store.patch(ops,data.get('revision'),scene_id=data.get('sceneId')))
+            res = app.store.patch(ops,data.get('revision'),scene_id=data.get('sceneId'))
+            app.notify_sync()
+            return self.json(res)
         if path=='/api/project/validate':
             scene = data['project'] if 'project' in data else app.store.get()['project']
             return self.json(preflight(scene,app.catalog))
@@ -300,17 +446,28 @@ class Handler(BaseHTTPRequestHandler):
             ids = data.get('assetIds',[data.get('assetId')])
             if not isinstance(ids,list) or not 1<=len(ids)<=50 or any(type(k) not in (int,str) for k in ids):
                 raise ValueError('请提供 1-50 个资产或模板编号')
-            fields = ('id','name','internalName','category','tags','templateId','exportable','primitive','dimensions','triangles')
-            assets, missing = [], []
+            include_thumbs = bool(data.get('includeThumbnails',False))
+            fields = ('id','name','internalName','category','tags','templateId','exportable','primitive','dimensions','boundsCenter','footOffsetY','triangles')
+            assets, missing, thumbs = [], [], []
             for ident in ids:
                 k = str(ident)
                 asset = app.catalog.by_id.get(k) or (app.catalog.by_template.get(int(k)) if k.isdecimal() else None)
                 if asset:
-                    assets.append({**{f:asset[f] for f in fields},'desc':asset.get('desc',''),'previewOffset':asset.get('previewOffset',[0,0,0]),'previewNote':asset.get('previewNote','')})
+                    assets.append({**{f:asset[f] for f in fields if f in asset},'desc':asset.get('desc',''),'previewOffset':asset.get('previewOffset',[0,0,0]),'previewNote':asset.get('previewNote','')})
+                    if include_thumbs and len(thumbs) < 6:
+                        b64 = app.catalog.read_thumbnail_b64(asset['id'])
+                        if b64:
+                            thumbs.append(dict(id=asset['id'],name=asset['name'],webp=b64))
                 else:
                     missing.append(ident)
-            return self.json(dict(assets=assets,notFound=missing))
-        if path=='/api/project':return self.json(app.store.put(data.get('project'),data.get('revision'),data.get('source','web'),data.get('sceneId')))
+            out = dict(assets=assets,notFound=missing)
+            if include_thumbs:
+                out['thumbnails'] = thumbs
+            return self.json(out)
+        if path=='/api/project':
+            res = app.store.put(data.get('project'),data.get('revision'),data.get('source','web'),data.get('sceneId'))
+            app.notify_sync()
+            return self.json(res)
         if path=='/api/bindings':return self.json(app.catalog.bind(data.get('assetId'),data.get('templateId')))
         if path=='/api/provider':return self.json(app.provider.configure(data))
         if path=='/api/workflow/guide':return self.json(workflow_guide(data.get('brief',{}),data.get('stage','brief')))
@@ -324,6 +481,8 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/ai/scene':return self.json(dict(project=generate_scene(data.get('plan'),data.get('mode','offline'),app.catalog,app.provider)))
         if path=='/api/ai/asset':return self.json(dict(asset=generate_asset(data.get('idea',''),data.get('mode','offline'),app.provider,app.catalog,data.get('allowPrimitives',False))))
         if path=='/api/shutdown':
+            app.shutting_down=True
+            app.notify_sync()
             self.json({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
         raise FileNotFoundError('接口不存在')
     def guard(self,fn):

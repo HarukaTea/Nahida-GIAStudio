@@ -1,5 +1,5 @@
 """Index the configured library, including a bundled portable installation."""
-import json,os,re,threading
+import base64,json,os,re,threading
 from pathlib import Path
 from .branding import environment
 from .workspace import client_data_dir
@@ -91,10 +91,13 @@ class Catalog:
                     if isinstance(aid,int) and not isinstance(aid,bool) and aid not in int_ids:int_ids.append(aid)
                     elif isinstance(aid,str) and aid.isdecimal() and int(aid) not in int_ids:int_ids.append(int(aid))
                 dims=r.get('dimensions',[1,1,1])
+                raw_bc=r.get('boundsCenter')
+                bc=list(raw_bc) if isinstance(raw_bc,(list,tuple)) and len(raw_bc)==3 else [0.0,dims[1]/2.0,0.0]
+                foot_offset=0.0 if dims[1]<=1e-5 else round(dims[1]/2.0-bc[1],4)
                 searchable=' '.join([internal,str(r.get('name','')),*[str(al.get('name','')) for al in aliases],*[str(x) for x in int_ids]])
                 tags=list(dict.fromkeys([*r.get('tags',[]),*[tag for tag,terms in TAGS.items() if any(t.casefold() in searchable.casefold() for t in terms)]]))
                 mesh=r.get('mesh') or {}
-                a=dict(id=ident,name=r['name'],desc=r.get('desc',''),category=r.get('category','建筑装饰'),internalName=internal,aliases=[dict(id=str(al['id']),name=al['name']) for al in aliases],templateId=int_ids[0] if int_ids else None,tags=tags,dimensions=dims,triangles=mesh.get('triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,rel,mesh.get('sha256','')),glb=rel,warnings=r.get('warnings',[]),primitive=None)
+                a=dict(id=ident,name=r['name'],desc=r.get('desc',''),category=r.get('category','建筑装饰'),internalName=internal,aliases=[dict(id=str(al['id']),name=al['name']) for al in aliases],templateId=int_ids[0] if int_ids else None,tags=tags,dimensions=dims,boundsCenter=bc,footOffsetY=foot_offset,triangles=mesh.get('triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,rel,mesh.get('sha256','')),glb=rel,warnings=r.get('warnings',[]),primitive=None)
                 self._apply_specials(a,int_ids)
                 self.assets.append(a)
             self.available=True
@@ -110,14 +113,18 @@ class Catalog:
                 r=group[0];ident=str(r['id']);data=stats.get(internal,{})
                 ids=[str(x['id']) for x in group if isinstance(x.get('id'),int)]
                 size=data.get('dimensions_in_blender',[1,1,1]);size=[size[0],size[2],size[1]]
+                bc=[0.0,size[1]/2.0,0.0]
                 searchable=' '.join([internal,*[str(x.get('name','')) for x in group],*ids])
                 tags=[tag for tag,terms in TAGS.items() if any(t.casefold() in searchable.casefold() for t in terms)]
-                a=dict(id=ident,name=r['name'],category=r['group'],internalName=internal,aliases=[dict(id=str(x['id']),name=x['name']) for x in group],templateId=int(ids[0]) if ids else None,tags=tags,dimensions=size,triangles=data.get('total_triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,r['glb']),glb=r['glb'],warnings=r.get('warnings',[]),primitive=None)
+                a=dict(id=ident,name=r['name'],category=r['group'],internalName=internal,aliases=[dict(id=str(x['id']),name=x['name']) for x in group],templateId=int(ids[0]) if ids else None,tags=tags,dimensions=size,boundsCenter=bc,footOffsetY=0.0,triangles=data.get('total_triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,r['glb']),glb=r['glb'],warnings=r.get('warnings',[]),primitive=None)
                 self._apply_specials(a,[int(x) for x in ids])
                 self.assets.append(a)
             self.available=True
         for tid,(name,kind) in PRIMITIVES.items():
-            if not any(a['id']==str(tid) for a in self.assets):self.assets.append(dict(id=str(tid),name=name,desc=PRIMITIVE_DESCS.get(tid,''),category='几何体',internalName='primitive_'+kind,aliases=[],templateId=tid,tags=['基元'],dimensions=[1,1,1],triangles=0,modelUrl=None,glb=None,warnings=[],primitive=kind))
+            if not any(a['id']==str(tid) for a in self.assets):
+                pdims=[1,0,1] if kind=='plane' else [1,1,1]
+                pfoot=0.0 if kind=='plane' else 0.5
+                self.assets.append(dict(id=str(tid),name=name,desc=PRIMITIVE_DESCS.get(tid,''),category='几何体',internalName='primitive_'+kind,aliases=[],templateId=tid,tags=['基元'],dimensions=pdims,boundsCenter=[0.0,0.0,0.0],footOffsetY=pfoot,triangles=0,modelUrl=None,glb=None,warnings=[],primitive=kind))
         self.assets.sort(key=lambda a:(a['category'],a['name'],a['id']))
         for a in self.assets:
             if a['id'] in self.bindings:a['templateId']=int(self.bindings[a['id']]);a['userBinding']=True
@@ -135,18 +142,73 @@ class Catalog:
 
     def public(self,a):return {k:v for k,v in a.items() if k not in ('glb','thumb')}
     def all(self):return [self.public(a) for a in self.assets]
-    def search(self,query='',category='',ready=False,limit=60):
-        tokens=[x.casefold() for x in re.split(r'[\s,，]+',query.strip()) if x]
-        ranked=[]
+    def search_page(self,query='',category='',ready=False,limit=60,offset=0,style='',exclude_primitives=False,min_size=None,max_size=None,sort='relevance'):
+        q_clean=str(query or '').strip()
+        q_low=q_clean.casefold()
+        tokens=[x.casefold() for x in re.split(r'[\s,，]+',q_clean) if x]
+        style_low=str(style or '').strip().casefold()
+        all_hits=[]
+        partial_hits=[]
         for a in self.assets:
             if category and category not in (a['category'],*a['tags']):continue
             if ready and not a['exportable']:continue
-            text=' '.join([a['id'],a['name'],a.get('desc',''),a['internalName'],a['category'],*a['tags'],*[x['name'] for x in a['aliases']]]).casefold()
-            score=sum(4 if t in a['name'].casefold() else (2 if t in a.get('desc','').casefold() else 1) for t in tokens if t in text)
-            if tokens and not score:continue
-            ranked.append((score,a))
-        ranked.sort(key=lambda v:-v[0])
-        return [self.public(a) for _,a in ranked[:max(1,min(500,int(limit)))]]
+            if exclude_primitives and a.get('primitive'):continue
+            if style_low:
+                style_blob=' '.join([a['name'],a.get('desc',''),a['internalName'],*a['tags']]).casefold()
+                if style_low not in style_blob:continue
+            dims=a.get('dimensions') or [1,1,1]
+            max_dim=max(dims)
+            if min_size is not None and max_dim < float(min_size):continue
+            if max_size is not None and max_dim > float(max_size):continue
+            name_low=a['name'].casefold()
+            desc_low=a.get('desc','').casefold()
+            tag_low=' '.join([a['category'],*a['tags']]).casefold()
+            alias_low=' '.join([a['id'],a['internalName'],*[x['name'] for x in a['aliases']]]).casefold()
+            full_text=f'{name_low} {desc_low} {tag_low} {alias_low}'
+            if tokens:
+                matched=0
+                score=0
+                for t in tokens:
+                    if t not in full_text:continue
+                    matched+=1
+                    if t in name_low:score+=8
+                    elif t in tag_low:score+=5
+                    elif t in desc_low:score+=3
+                    else:score+=2
+                if not matched:continue
+                if q_low and q_low in name_low:score+=50
+                elif q_low and q_low in desc_low:score+=20
+                if matched==len(tokens):
+                    score+=100
+                    all_hits.append((score,max_dim,a))
+                else:
+                    partial_hits.append((score,max_dim,a))
+            else:
+                all_hits.append((0,max_dim,a))
+        ranked=all_hits if (all_hits or not tokens) else partial_hits
+        if sort=='size_desc':
+            ranked.sort(key=lambda v:(-v[1],-v[0],v[2]['name']))
+        elif sort=='size_asc':
+            ranked.sort(key=lambda v:(v[1],-v[0],v[2]['name']))
+        elif sort=='name':
+            ranked.sort(key=lambda v:(v[2]['name'],v[2]['id']))
+        else:
+            ranked.sort(key=lambda v:(-v[0],v[2]['name']))
+        total=len(ranked)
+        lim=max(1,min(500,int(limit)))
+        off=max(0,int(offset))
+        page=[self.public(a) for _,_,a in ranked[off:off+lim]]
+        return dict(assets=page,totalMatched=total,offset=off,limit=lim)
+
+    def search(self,query='',category='',ready=False,limit=60,offset=0,style='',exclude_primitives=False,min_size=None,max_size=None,sort='relevance'):
+        return self.search_page(query=query,category=category,ready=ready,limit=limit,offset=offset,style=style,exclude_primitives=exclude_primitives,min_size=min_size,max_size=max_size,sort=sort)['assets']
+
+    def read_thumbnail_b64(self,ident):
+        try:
+            path=self.thumb_path(ident)
+            return base64.b64encode(path.read_bytes()).decode('ascii')
+        except FileNotFoundError:
+            return None
     def model_path(self,ident):
         a=self.by_id.get(str(ident))
         if not a or not a.get('glb'):raise FileNotFoundError('模型文件不存在')

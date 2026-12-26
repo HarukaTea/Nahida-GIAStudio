@@ -819,7 +819,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   }
   function viewportCommand(command: ViewportCommand) {
     const shading = shadingOptions.value
-    if (command.tool === 'viewport_set') {
+    if (command.tool === 'viewport_set' || command.tool === 'viewport_capture') {
       const { mode, outline, shadows, view, frame, position, target, selectIds } = command.args
       const missing = selectIds?.find((id) => !nodeMap.has(id))
       if (missing) throw new Error('找不到节点 ' + missing)
@@ -1025,6 +1025,16 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     cameraState,
     viewportCommand,
     viewportReady: () => !loads.size && !terrainLoading && !lampFrame && !pointerDown,
+    viewportBlocker: () =>
+      loads.size
+        ? `仍有 ${loads.size} 个模型正在加载，请稍后重试`
+        : terrainLoading
+          ? '地形网格正在加载，请稍后重试'
+          : pointerDown
+            ? '用户正在操作视口，请稍后重试'
+            : lampFrame
+              ? '正在刷新场景光源，请稍后重试'
+              : '',
     busy: () => !!viewMove || dragging,
     finishDrag() {
       if (dragging) gizmo.pointerUp(null)

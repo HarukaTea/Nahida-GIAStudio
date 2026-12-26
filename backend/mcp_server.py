@@ -1,6 +1,7 @@
 """Dependency-free stdio bridge for NahidaGIAStudio."""
 import argparse
 import codecs
+import http.client
 import json
 import os
 import shlex
@@ -17,17 +18,56 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from core.branding import TOOL, VERSION, environment
 from core.workspace import discover, HTTP, local_url, bundle_root
-from core.workflow import guide as level_design_guide, FIELDS, STAGES
+from core.workflow import guide as level_design_guide, read_doc, FIELDS, STAGES
 
 ROOT = Path(__file__).resolve().parent
 BUNDLE = bundle_root(ROOT)
 VERSIONS = ('2024-11-05','2025-03-26','2025-06-18')
+_THREAD_LOCAL = threading.local()
+_CONN_LOCK = threading.Lock()
+_CACHED_URL = None
+_CACHED_ENV_KEY = None
+_HTTP_CONN = None
+
+
+def set_thread_url(url):
+    _THREAD_LOCAL.url = url
+
+
+def reset_connection_cache():
+    global _CACHED_URL, _CACHED_ENV_KEY, _HTTP_CONN
+    with _CONN_LOCK:
+        _CACHED_URL = None
+        _CACHED_ENV_KEY = None
+        if _HTTP_CONN is not None:
+            try:
+                _HTTP_CONN.close()
+            except OSError:
+                pass
+            _HTTP_CONN = None
+
+
 TOOLS=[
  dict(name='level_design_guide',description='新建关卡或重新规划时首先调用：传入已知需求，取得下一轮关键问题，九阶段产出与AI协作规范。先需求分析/概念拆解，再二维平面，用户确认平面后才写入场景。局部修改沿用已有上下文。这是只读指导，不会改工程或自动确认阶段。',inputSchema=dict(type='object',properties=dict(brief=dict(type='object',properties={key:dict(type='string',maxLength=3000,description=label) for key,label,_,_ in FIELDS}),stage=dict(type='string',enum=[s['id'] for s in STAGES],default='brief')))),
- dict(name='catalog_search',description='搜索本机千星模型（支持按名称，外观与用途描述 desc，标签和编号检索），ready=true 仅返回已绑定模板编号的资产。优先选择 primitive 为空的现成完整原生模型，保留原材质。',inputSchema=dict(type='object',properties=dict(query=dict(type='string'),category=dict(type='string'),ready=dict(type='boolean',default=True),limit=dict(type='integer',minimum=1,maximum=100,default=30)))),
- dict(name='scene_get',description='读取当前网页工程和 revision。坐标 Y-UP，角度制，Rz*Ry*Rx。',inputSchema=dict(type='object',properties={})),
+ dict(name='catalog_search',description='搜索本机千星模型（多词优先 AND 精确匹配，支持按名称，描述 desc，地区风格，尺寸区间与分类筛选，返回 totalMatched 支持分页），ready=true 仅返回已绑定模板编号的资产。优先选择 primitive 为空的现成完整原生模型，保留原材质。',inputSchema=dict(type='object',properties=dict(
+     query=dict(type='string',description='关键词，多词空格分隔优先全匹配'),
+     category=dict(type='string',description='官方分类或标签'),
+     style=dict(type='string',description='地区或主题风格，如蒙德，璃月，稻妻，须弥，枫丹，纳塔'),
+     ready=dict(type='boolean',default=True),
+     excludePrimitives=dict(type='boolean',default=False,description='为 true 时排除基础几何体基元'),
+     minSize=dict(type='number',minimum=0,maximum=10000,description='模型最大边长下限（米）'),
+     maxSize=dict(type='number',minimum=0,maximum=10000,description='模型最大边长上限（米）'),
+     sort=dict(type='string',enum=['relevance','size_desc','size_asc','name'],default='relevance'),
+     limit=dict(type='integer',minimum=1,maximum=100,default=30),
+     offset=dict(type='integer',minimum=0,maximum=10000,default=0),
+ ))),
+ dict(name='scene_get',description='读取工程和 revision。大场景建议传 includeNodes=false 仅取元信息，再用 scene_query 按区域/图层分页检索节点。坐标 Y-UP，角度制，Rz*Ry*Rx。',inputSchema=dict(type='object',properties=dict(
+     sceneId=dict(type='string',description='指定场景标签 ID，省略则读当前活动标签'),
+     includeNodes=dict(type='boolean',default=True,description='为 false 时省略 nodes 列表以节省上下文'),
+     includeDefinitions=dict(type='boolean',default=True,description='为 false 时省略 definitions 以节省上下文'),
+ ))),
  dict(name='scene_replace',description='把完整 nahidagia/1 工程写入网页，必须带上 scene_get 的 revision 防止覆盖其他端修改。只放置目录中的资产，默认使用现成完整原生模型，没有匹配资源时记录缺项，不得自动白模兜底。definitions 是工程编辑分组，GIA 导出时展开为独立静态单位，不创建动态父实体。',inputSchema=dict(type='object',properties=dict(project=dict(type='object',required=['schema','nodes'],properties=dict(schema=dict(type='string',enum=['nahidagia/1']),nodes=dict(type='array'))),revision=dict(type='integer'),sceneId=dict(type='string')),required=['project','revision'])),
- dict(name='scene_export',description='严格检查并导出当前固定布景 GIA，默认每个原生模型为独立静态单位，无动态父实体和父级缩放补偿。返回本机 ZIP 下载地址。未绑定模板编号的物件将报错，游戏实际导入和负载需在千星编辑器确认。',inputSchema=dict(type='object',properties=dict(antiZFight=dict(type='boolean',default=False,description='拼模防闪烁，仅调整基元拼模的导出副本。大场景建议保持关闭。')))),
+ dict(name='scene_export',description='严格检查并导出当前固定布景 GIA，默认每个原生模型为独立静态单位，无动态父实体和父级缩放补偿。返回本机 ZIP 与 GIA 路径。未绑定模板编号的物件将报错，游戏实际导入和负载需在千星编辑器确认。',inputSchema=dict(type='object',properties=dict(antiZFight=dict(type='boolean',default=False,description='拼模防闪烁，仅调整基元拼模的导出副本。大场景建议保持关闭。')))),
  dict(name='asset_recipes',description='先查找现成完整原生模型，返回 asset.nativeModel=true 时直接引用 asset.id。仅无匹配资源且用户明确允许基元补充时，才传 allowPrimitives=true 返回组合定义。组件数不是游戏官方负载值。',inputSchema=dict(type='object',properties=dict(idea=dict(type='string'),allowPrimitives=dict(type='boolean',default=False)),required=['idea'])),
 ]
 WORKFLOW_INSTRUCTIONS='新建关卡或重新规划时，首先调用 level_design_guide 并读取已有工程。沿用用户已给信息，每轮只问2-3个关键问题：游戏类型，玩家视角，主题，核心交互/目标，人数/时长/规模，再补参考图，氛围，设备和预算。需求未齐先问，不要直接生成坐标。先需求分析与概念拆解，再提供有尺寸/分区/动线/视线的二维平面，用户确认平面后才搭主体，随后地形，程序规则，远中近造景，氛围，性能实机。参考图需实际能看图才分析。已批准方案内常规布景连续执行，不逐物件追问。地形雕刻，游戏灯光，节点图与交互实现不是当前 NahidaGIAStudio 能力，应给出千星内待办。局部修改从当前阶段继续，不重问完整需求。'
@@ -64,11 +104,24 @@ NODE_FIELDS = dict(
     locked=dict(type='boolean'),layer=dict(type='string'),
     collision=dict(type='boolean'),climb=dict(type='boolean'),
     modelVisible=dict(type=['boolean','null'],description='游戏内模型是否可见（false=隐形但保留实体与碰撞，如空气墙）'),
+    alignToGround=dict(type='boolean',description='为 true 时根据模型包围盒脚底偏移自动将底部对齐到地面高度（不持久化）'),
+    groundY=dict(type='number',minimum=-1000000,maximum=1000000,description='配合 alignToGround 使用的目标地面高度，省略则取工程 groundHeight'),
     **APPEARANCE_FIELDS,
     decorations=dict(
         type=['array','null'],maxItems=999,
         description='挂接在该实体下的原生装饰物列表（局部 TRS + 独立外观，传 [] 或 null 清除）',
         items=dict(type='object',properties=DECORATION_FIELDS,required=['id','assetId'],additionalProperties=False),
+    ),
+)
+PATCH_DECORATION_ITEM = dict(
+    type='object',
+    required=['nodeId'],
+    additionalProperties=False,
+    properties=dict(
+        nodeId=dict(type='string',description='宿主节点 ID'),
+        add=dict(type='array',items=dict(type='object',properties=DECORATION_FIELDS,required=['assetId'],additionalProperties=False)),
+        update=dict(type='array',items=dict(type='object',properties=DECORATION_FIELDS,required=['id'],additionalProperties=False)),
+        remove=dict(type='array',items=dict(type='string')),
     ),
 )
 PATCH_FIELDS = dict(
@@ -82,32 +135,76 @@ PATCH_FIELDS = dict(
         properties=dict(components=dict(type='array',minItems=1,maxItems=999,items=dict(type='object',required=['id','assetId'],properties=NODE_FIELDS))))),
     removeDefinitions=dict(type='array',items=dict(type='string')),removeNodes=dict(type='array',items=dict(type='string')),
     addNodes=dict(type='array',items=dict(type='object',properties=NODE_FIELDS,required=['assetId'])),
-    updateNodes=dict(type='array',items=dict(type='object',properties=NODE_FIELDS,required=['id'],additionalProperties=False)))
+    updateNodes=dict(type='array',items=dict(type='object',properties=NODE_FIELDS,required=['id'],additionalProperties=False)),
+    patchDecorations=dict(type='array',items=PATCH_DECORATION_ITEM,description='对指定节点的装饰物进行增量增删改，无需重写整个 decorations 数组'))
 VIEW_TARGET = dict(sceneId=dict(type='string'),revision=dict(type='integer'))
+VIEW_FRAMING = dict(
+    mode=dict(type='string',enum=['wireframe','solid','material','rendered','toon']),
+    shadows=dict(type='boolean'),outline=dict(type='boolean'),
+    selectIds=dict(type='array',maxItems=100,items=dict(type='string')),
+    frame=dict(type='string',enum=['all','selection']),
+    view=dict(type='string',enum=['top','bottom','front','back','left','right','iso']),
+    position=VEC3,target=VEC3,
+)
 SCREEN_POINT = dict(x=dict(type='number',minimum=0,maximum=1,description='从左向右，0-1'),
                     y=dict(type='number',minimum=0,maximum=1,description='从上向下，0-1'))
 VIEWPORT_TOOLS = [
     tool('viewport_get','读取可见编辑器的镜头，选中 ID，着色和光照状态。视口工具可传 sceneId 和 revision 锁定活动场景，均不写入工程。',VIEW_TARGET),
-    tool('viewport_set','调整视口和选择。selectIds 传空数组清除选择。可先 frame 再切 view，或单独给 position 和 target 精确取景。toon 为原神风格渲染（三渲二光照，风格化天空，空气透视，泛光与风动植被）。',dict(
-        **VIEW_TARGET,mode=dict(type='string',enum=['wireframe','solid','material','rendered','toon']),
-        shadows=dict(type='boolean'),outline=dict(type='boolean'),
-        selectIds=dict(type='array',maxItems=100,items=dict(type='string')),
-        frame=dict(type='string',enum=['all','selection']),
-        view=dict(type='string',enum=['top','bottom','front','back','left','right','iso']),
-        position=VEC3,target=VEC3)),
-    tool('viewport_capture','获取当前三维画面 JPEG 和镜头信息。仅截取画布，不含桌面和面板。rendered 或 toon 可传 atmosphere 临时试光，仅该张图生效。',dict(
-        **VIEW_TARGET,atmosphere=PATCH_FIELDS['settings']['properties']['atmosphere'],
+    tool('viewport_set','调整视口和选择。selectIds 传空数组清除选择。可先 frame 再切 view，或单独给 position 和 target 精确取景。toon 为原神风格渲染（三渲二光照，风格化天空，空气透视，泛光与风动植被）。',dict(**VIEW_TARGET,**VIEW_FRAMING)),
+    tool('viewport_capture','获取当前三维画面 JPEG 和镜头信息。支持直接传入 view/frame/position/target/mode/selectIds 一次完成取景与截图。rendered 或 toon 可传 atmosphere 临时试光，仅该张图生效。',dict(
+        **VIEW_TARGET,**VIEW_FRAMING,atmosphere=PATCH_FIELDS['settings']['properties']['atmosphere'],
         maxEdge=dict(type='integer',minimum=256,maximum=1600,default=1280))),
     tool('viewport_pick','按截图归一化坐标拾取可见场景，返回节点，世界坐标，表面法线和能否站立。忽略辅助线，未命中模型时尝试地平面。',dict(**VIEW_TARGET,**SCREEN_POINT),['x','y']),
 ]
 VIEWPORT_NAMES = {entry['name'] for entry in VIEWPORT_TOOLS}
 TOOLS.extend([
-    tool('editor_status','检查服务，素材库和工程摘要，服务离线时返回启动提示。',{}),
-    tool('catalog_inspect','按资产或模板编号核对原生模型的尺寸，材质类型，三角面和预览修正。',
-         dict(assetIds=dict(type='array', minItems=1, maxItems=50, items=dict(type=['integer','string'])), assetId=dict(type=['string','integer']))),
-    tool('scene_patch','使用 scene_get 的 revision，原子地增删改节点，组合，设置和工程需求。修改字段全部放在 ops 内，或全部放在顶层。',
+    tool('editor_status','检查服务，素材库，最近历史版本和工程摘要，服务离线时返回启动提示。',{}),
+    tool('catalog_inspect','按资产或模板编号核对原生模型的尺寸，boundsCenter，footOffsetY，材质类型，三角面与预览修正。传 includeThumbnails=true 可附带官方缩略图（最多 6 张）。',
+         dict(assetIds=dict(type='array', minItems=1, maxItems=50, items=dict(type=['integer','string'])),
+              assetId=dict(type=['string','integer']),
+              includeThumbnails=dict(type='boolean',default=False,description='为 true 时附带官方 WebP 缩略图供多模态 AI 直接查看'))),
+    tool('scene_query','按图层，名称，assetId 或空间包围盒分页查询场景节点，适合大场景低上下文开销检索。',dict(
+        sceneId=dict(type='string'),
+        query=dict(type='string',description='按节点 ID，名称，assetId 或图层模糊筛选'),
+        layer=dict(type='string'),
+        assetId=dict(type='string'),
+        visibleOnly=dict(type='boolean',default=False),
+        bounds=dict(type='object',required=['min','max'],additionalProperties=False,
+                    properties=dict(min=VEC3,max=VEC3),description='空间范围筛选（节点坐标落在 min 到 max 内）'),
+        fields=dict(type='string',enum=['summary','full'],default='summary'),
+        limit=dict(type='integer',minimum=1,maximum=200,default=50),
+        offset=dict(type='integer',minimum=0,maximum=100000,default=0),
+    )),
+    tool('scene_manage','管理多标签场景工作区：列出标签，新建草稿标签，切换活动标签或关闭标签。',dict(
+        action=dict(type='string',enum=['list','open','activate','close']),
+        sceneId=dict(type='string',description='activate 或 close 时的目标场景 ID'),
+        name=dict(type='string',description='open 时的新场景名称'),
+        activate=dict(type='boolean',default=True,description='open 时是否立即激活该标签'),
+    ),['action']),
+    tool('scene_patch','使用 scene_get 的 revision，原子地增删改节点，装饰物，组合，设置和工程需求。addNodes/updateNodes 支持 alignToGround=true 自动对齐地面。修改字段全部放在 ops 内，或全部放在顶层。',
          dict(revision=dict(type='integer'), sceneId=dict(type='string'), ops=dict(type='object',properties=PATCH_FIELDS,minProperties=1,additionalProperties=False), **PATCH_FIELDS), ['revision']),
-    tool('scene_validate','对当前工程或传入工程展开组合，检查静态单位，剪切，预算，重叠与未绑定编号。',dict(project=dict(type='object')))
+    tool('scene_transform','对一组节点执行原子批量变换或阵列复制：平移，绕枢轴整体旋转，缩放，贴地对齐，以及等距/旋转阵列克隆。',dict(
+        revision=dict(type='integer'),
+        sceneId=dict(type='string'),
+        nodeIds=dict(type='array',minItems=1,maxItems=500,items=dict(type='string')),
+        translate=VEC3,
+        rotate=VEC3,
+        scale=dict(type=['number','array'],description='统一缩放系数或 [sx, sy, sz]'),
+        pivot=VEC3,
+        alignToGround=dict(type='boolean',default=False),
+        groundY=dict(type='number',minimum=-1000000,maximum=1000000),
+        array=dict(type='object',additionalProperties=False,properties=dict(
+            count=dict(type='integer',minimum=1,maximum=100,default=1),
+            stepPosition=VEC3,
+            stepRotation=VEC3,
+        )),
+    ),['revision','nodeIds']),
+    tool('scene_rollback','将场景回退到最近的历史快照版本（作为新 revision 提交，确保界面同步且不丢失后续编辑能力）。',dict(
+        sceneId=dict(type='string'),
+        targetRevision=dict(type='integer',description='目标历史 revision（优先于 steps）'),
+        steps=dict(type='integer',minimum=1,maximum=20,default=1,description='向前回退步数，默认 1'),
+    )),
+    tool('scene_validate','对当前工程或传入工程展开组合，检查静态单位，剪切，预算，未绑定编号以及 AABB 悬空，沉地与重度穿插诊断。',dict(project=dict(type='object')))
 ])
 TOOLS.extend(VIEWPORT_TOOLS)
 for entry in TOOLS:
@@ -152,20 +249,82 @@ def config(args,command=None):
                 vscodeMcpJson=pretty({'servers':{TOOL:{'type':'stdio',**entry}}}))
 
 
-def api(path,data=None,tool_name='editor_status'):
-    url,_ = discover(ROOT,tool_name=tool_name)
-    request = urllib.request.Request(url+path, data=None if data is None else json.dumps(data).encode(),
-        headers={'Content-Type':'application/json','X-NahidaGIAStudio':'1','X-NahidaGIAStudio-Client':'mcp','X-NahidaGIAStudio-Tool':tool_name})
-    try:
-        with HTTP.open(request,timeout=180) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as error:
-        with error:
+def http_config(url):
+    endpoint = url.rstrip('/') + '/mcp'
+    return dict(
+        endpoint=endpoint,
+        mcpServersHttpJson=pretty({'mcpServers': {TOOL: {'url': endpoint}}}),
+        vscodeHttpJson=pretty({'servers': {TOOL: {'type': 'http', 'url': endpoint}}}),
+    )
+
+
+def _send_http(url, path, data=None, tool_name='editor_status'):
+    global _HTTP_CONN
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or '127.0.0.1'
+    port = parsed.port or 80
+    body = None if data is None else json.dumps(data).encode('utf-8')
+    headers = {
+        'Host': f'{host}:{port}',
+        'X-NahidaGIAStudio': '1',
+        'X-NahidaGIAStudio-Client': 'mcp',
+        'X-NahidaGIAStudio-Tool': tool_name,
+        'Connection': 'keep-alive',
+    }
+    if body is not None:
+        headers['Content-Type'] = 'application/json'
+    method = 'GET' if body is None else 'POST'
+    with _CONN_LOCK:
+        for attempt in range(2):
+            if _HTTP_CONN is None or _HTTP_CONN.host != host or _HTTP_CONN.port != port:
+                if _HTTP_CONN is not None:
+                    try:
+                        _HTTP_CONN.close()
+                    except OSError:
+                        pass
+                _HTTP_CONN = http.client.HTTPConnection(host, port, timeout=180)
             try:
-                message = json.load(error)['error']
-            except (KeyError, ValueError):
-                message = error.reason
-        raise ValueError(f'HTTP {error.code} - {message}') from error
+                _HTTP_CONN.request(method, path, body=body, headers=headers)
+                resp = _HTTP_CONN.getresponse()
+                raw = resp.read()
+                status = resp.status
+                reason = resp.reason
+                break
+            except (http.client.HTTPException, OSError):
+                try:
+                    _HTTP_CONN.close()
+                except OSError:
+                    pass
+                _HTTP_CONN = None
+                if attempt == 1:
+                    raise
+    if status >= 400:
+        try:
+            message = json.loads(raw)['error']
+        except (KeyError, ValueError):
+            message = reason
+        raise ValueError(f'HTTP {status} - {message}')
+    return json.loads(raw)
+
+
+def api(path,data=None,tool_name='editor_status'):
+    global _CACHED_URL, _CACHED_ENV_KEY
+    pinned = getattr(_THREAD_LOCAL, 'url', None)
+    if pinned:
+        return _send_http(pinned, path, data, tool_name)
+    env_key = (environment('URL'), environment('DATA_DIR'))
+    with _CONN_LOCK:
+        cached = _CACHED_URL if _CACHED_ENV_KEY == env_key else None
+    if cached:
+        try:
+            return _send_http(cached, path, data, tool_name)
+        except (http.client.HTTPException, OSError):
+            reset_connection_cache()
+    url, _ = discover(ROOT, tool_name=tool_name)
+    with _CONN_LOCK:
+        _CACHED_URL = url
+        _CACHED_ENV_KEY = env_key
+    return _send_http(url, path, data, tool_name)
 
 
 def invoke(name,args):
@@ -179,17 +338,49 @@ def invoke(name,args):
         except (ValueError,OSError) as error:
             return dict(connected=False,hint=str(error))
     if name=='catalog_search':
-        query = urllib.parse.urlencode(dict(q=args.get('query',''),category=args.get('category',''),ready=str(args.get('ready',True)).lower(),limit=min(100,args.get('limit',30))))
-        return api('/api/catalog?'+query,tool_name=name)
+        params = dict(q=args.get('query',''),category=args.get('category',''),
+                      ready=str(args.get('ready',True)).lower(),
+                      limit=min(100,args.get('limit',30)),
+                      offset=max(0,args.get('offset',0)),
+                      style=args.get('style',''),
+                      excludePrimitives=str(args.get('excludePrimitives',False)).lower(),
+                      sort=args.get('sort','relevance'))
+        if 'minSize' in args: params['minSize'] = str(args['minSize'])
+        if 'maxSize' in args: params['maxSize'] = str(args['maxSize'])
+        return api('/api/catalog?'+urllib.parse.urlencode(params),tool_name=name)
     if name=='scene_get':
-        return api('/api/project',tool_name=name)
+        params = {}
+        if args.get('sceneId'): params['sceneId'] = args['sceneId']
+        if args.get('includeNodes') is False: params['includeNodes'] = 'false'
+        if args.get('includeDefinitions') is False: params['includeDefinitions'] = 'false'
+        suffix = ('?' + urllib.parse.urlencode(params)) if params else ''
+        return api('/api/project'+suffix,tool_name=name)
+    if name=='scene_manage':
+        action = args['action']
+        if action=='list':
+            return api('/api/scenes',tool_name=name)
+        if action=='open':
+            payload = dict(source='mcp-open', activate=args.get('activate', True))
+            if args.get('name'): payload['name'] = args['name']
+            return api('/api/scenes/open', payload, name)
+        if action=='activate':
+            return api('/api/scenes/activate', dict(sceneId=args['sceneId']), name)
+        if action=='close':
+            return api('/api/scenes/close', dict(sceneId=args['sceneId']), name)
     if name=='scene_replace':
         return api('/api/project',dict(**args,source='mcp'),name)
     if name=='scene_export':
         return api('/api/export',args,name)
     if name=='asset_recipes':
         return api('/api/ai/asset',dict(idea=args['idea'],mode='offline',allowPrimitives=args.get('allowPrimitives',False)),name)
-    routes = {'scene_patch':'/api/project/patch','scene_validate':'/api/project/validate','catalog_inspect':'/api/catalog/inspect'}
+    routes = {
+        'scene_patch':'/api/project/patch',
+        'scene_query':'/api/project/query',
+        'scene_transform':'/api/project/transform',
+        'scene_rollback':'/api/project/rollback',
+        'scene_validate':'/api/project/validate',
+        'catalog_inspect':'/api/catalog/inspect',
+    }
     return api(routes[name],args,name)
 
 
@@ -213,11 +404,16 @@ def validate_tool(name,args):
         if 'minimum' in prop and not prop['minimum'] <= v <= prop['maximum']:
             raise ValueError('工具参数超出范围：'+k)
     if name=='catalog_inspect':
+        if 'assetIds' not in args and 'assetId' not in args:
+            raise ValueError('请提供 assetId 或 assetIds')
         ids=args.get('assetIds',[args.get('assetId')])
         if not 1<=len(ids)<=50 or any(type(i) not in (int,str) for i in ids):
             raise ValueError('请提供 1-50 个资产或模板编号')
-    if name=='viewport_set':
-        if not args.keys()-VIEW_TARGET.keys():
+    if name=='scene_manage':
+        if args['action'] in ('activate','close') and not args.get('sceneId'):
+            raise ValueError(f"{args['action']} 需要提供 sceneId")
+    if name in ('viewport_set','viewport_capture'):
+        if name=='viewport_set' and not args.keys()-VIEW_TARGET.keys():
             raise ValueError('请指定视口设置')
         ids = args.get('selectIds',[])
         if len(ids)>100 or any(not isinstance(i,str) or not i for i in ids):
@@ -264,7 +460,7 @@ def dispatch(message):
             raise ValueError('未知资源 URI')
         key = uri.rsplit('/',1)[1]
         if key in DOCS:
-            body = (BUNDLE/'docs'/DOCS[key]).read_text('utf-8')
+            body = read_doc(DOCS[key])
         elif key=='summary':
             status = api('/api/editor/status',tool_name='project/summary')
             body = pretty({**status['projectSummary'],'scenes':status['scenes']})
@@ -285,10 +481,15 @@ def dispatch(message):
         validate_tool(name,args)
         try:
             result = invoke(name,args)
-            image = result.pop('jpeg') if name=='viewport_capture' else None
+            image = result.pop('jpeg', None) if name=='viewport_capture' else None
+            thumbs = result.pop('thumbnails', None) if name=='catalog_inspect' else None
             content = [dict(type='text',text=json.dumps(result,ensure_ascii=False))]
             if image:
                 content.append(dict(type='image',mimeType='image/jpeg',data=image))
+            if thumbs:
+                for t in thumbs:
+                    content.append(dict(type='text',text=f"缩略图 {t['id']} ({t['name']})"))
+                    content.append(dict(type='image',mimeType='image/webp',data=t['webp']))
             return dict(content=content)
         except (ValueError,KeyError,OSError) as error:
             return dict(isError=True,content=[dict(type='text',text=str(error))])
@@ -459,7 +660,7 @@ def main():
         checks['editor_status'] = status['connected']
         report['protocolVersion'] = dispatch(dict(method='initialize'))['protocolVersion']
         checks['initialize'] = report['protocolVersion'] in VERSIONS
-        for key, count in [('tools',14),('resources',6),('prompts',3)]:
+        for key, count in [('tools',len(TOOLS)),('resources',len(RESOURCES)),('prompts',len(PROMPTS))]:
             size = len(dispatch(dict(method=key+'/list'))[key])
             report[key[:-1]+'Count'] = size
             checks[key] = size==count
