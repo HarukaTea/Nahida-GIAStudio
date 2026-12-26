@@ -48,7 +48,7 @@ onBeforeUnmount(() => {
         ><span>{{ ui.loadingDetail }}</span>
       </div>
       <div id="view-move-help" role="status" :hidden="!ui.moving">
-        视角移动 · 鼠标平移 · 滚轮推拉 · 左键确认 · Esc 取消
+        视角移动 | 鼠标平移 | 滚轮推拉 | 左键确认 | Esc 取消
       </div>
       <div id="selection-toolbar" :hidden="!selectedNodes.length || ui.moving">
         <span data-icon="cursor"><StudioIcon name="cursor" /></span

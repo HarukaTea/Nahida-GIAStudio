@@ -153,9 +153,9 @@ class Handler(BaseHTTPRequestHandler):
         if (self.headers.get('X-NahidaGIAStudio-Client')=='mcp' and self.headers.get('X-NahidaGIAStudio')=='1'
                 and self.path!='/api/health'):
             tool = self.headers.get('X-NahidaGIAStudio-Tool','mcp')[:100]
-            summary = value.get('error') or f'{self.command} {self.path.split("?")[0]} · {status}'
+            summary = value.get('error') or f'{self.command} {self.path.split("?")[0]} | {status}'
             if 'addedIds' in value:
-                summary = f'添加 {len(value["addedIds"])} · 更新 {len(value["updatedIds"])} · 移除 {len(value["removedIds"])}'
+                summary = f'添加 {len(value["addedIds"])} | 更新 {len(value["updatedIds"])} | 移除 {len(value["removedIds"])}'
             self.server.app.telemetry(event=(tool,summary,value.get('revision')))
         b=json.dumps(value,ensure_ascii=False,allow_nan=False).encode();self.headers_out(status,'application/json; charset=utf-8',len(b),{'Cache-Control':'no-store'})
         if self.command!='HEAD':self.wfile.write(b)
@@ -299,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/catalog/inspect':
             ids = data.get('assetIds',[data.get('assetId')])
             if not isinstance(ids,list) or not 1<=len(ids)<=50 or any(type(k) not in (int,str) for k in ids):
-                raise ValueError('请提供 1–50 个资产或模板编号')
+                raise ValueError('请提供 1-50 个资产或模板编号')
             fields = ('id','name','internalName','category','tags','templateId','exportable','primitive','dimensions','triangles')
             assets, missing = [], []
             for ident in ids:

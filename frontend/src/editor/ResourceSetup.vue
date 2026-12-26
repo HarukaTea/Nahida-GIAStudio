@@ -78,7 +78,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
             ? '检测到旧版模型库，将自动删除旧版文件并下载新版模型库与缩略图包（工程文件与自定义绑定不受影响）。'
             : status?.thumbsOnly
               ? '主模型库已就绪，仅需补充下载独立缩略图包即可加速工具箱浏览（无需重下 704.9 MB 主模型包）。'
-              : '安装模型库与缩略图包后，即可在工具箱中快速浏览并使用房屋、植被和场景模型。'
+              : '安装模型库与缩略图包后，即可在工具箱中快速浏览并使用房屋，植被和场景模型。'
         }}
       </p>
       <div class="pack-file">
@@ -91,8 +91,8 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
           }}</strong>
           <small>{{
             status?.thumbsOnly
-              ? `2,877 张官方缩略图 · 下载约 ${sizeMB} MB`
-              : `3,412 个模型 + 2,877 张缩略图 · 下载约 ${sizeMB} MB`
+              ? `2,877 张官方缩略图 | 下载约 ${sizeMB} MB`
+              : `3,412 个模型 + 2,877 张缩略图 | 下载约 ${sizeMB} MB`
           }}</small>
         </div>
       </div>
@@ -102,7 +102,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
         <progress :value="progress" max="100" :aria-label="stepLabel" />
       </div>
       <p v-if="error" class="pack-error" role="alert">{{ error }}</p>
-      <p v-else-if="!status" role="status">正在检查本机模型库…</p>
+      <p v-else-if="!status" role="status">正在检查本机模型库...</p>
       <div v-if="(!activeStep && status) || error" class="pack-actions">
         <button class="primary" :disabled="pending" @click="refresh(!requestError)">
           <StudioIcon name="download" />{{

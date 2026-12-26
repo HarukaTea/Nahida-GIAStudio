@@ -219,7 +219,7 @@ function snap(e: Event, key: string) {
               min="1"
               max="180"
               aria-label="旋转吸附步长"
-            /><small>°</small
+            /><small>度</small
             ><label
               ><input
                 id="snap-toggle"
@@ -247,7 +247,7 @@ function snap(e: Event, key: string) {
             </datalist>
           </div>
         </div>
-        <span class="group-label">对齐网格 · Snap to Grid</span>
+        <span class="group-label">对齐网格</span>
       </div>
       <div class="ribbon-group">
         <div class="commands">
@@ -270,7 +270,7 @@ function snap(e: Event, key: string) {
       <div class="ribbon-group">
         <div class="commands">
           <button data-part="10009001" @click="placeAsset('10009001')" data-icon="part">
-            <StudioIcon name="part" />块 Part
+            <StudioIcon name="part" />长方体
           </button>
           <button data-part="10009002" @click="placeAsset('10009002')" data-icon="sphere">
             <StudioIcon name="sphere" />球体

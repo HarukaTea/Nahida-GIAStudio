@@ -58,7 +58,7 @@ APPEARANCE_BOOL_KEYS = (
 
 def _check_percent(value, label):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 100:
-        raise ValueError(f'{label}须在 0–100 之间')
+        raise ValueError(f'{label}须在 0-100 之间')
     return float(value) if isinstance(value, float) else value
 
 

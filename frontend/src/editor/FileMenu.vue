@@ -15,10 +15,10 @@ import { closeScene, ui } from './useEditorStore'
       @click="command('open-project')"
       data-icon="folderOpen"
     >
-      <StudioIcon name="folderOpen" />打开工程 / GIA…
+      <StudioIcon name="folderOpen" />打开工程 / GIA
     </button>
     <button role="menuitem" data-command="import-gia" @click="command('import-gia')" data-icon="import">
-      <StudioIcon name="import" />导入千星 GIA…
+      <StudioIcon name="import" />导入千星 GIA
     </button>
     <button role="menuitem" data-command="save-project" @click="command('save-project')" data-icon="save">
       <StudioIcon name="save" />保存工程文件 (Ctrl+S)
@@ -28,17 +28,17 @@ import { closeScene, ui } from './useEditorStore'
     </button>
     <hr />
     <button role="menuitem" data-command="export" @click="command('export')" data-icon="download">
-      <StudioIcon name="download" />导出千星 GIA…
+      <StudioIcon name="download" />导出千星 GIA
     </button>
     <button role="menuitem" data-command="export-glb" @click="command('export-glb')" data-icon="export">
-      <StudioIcon name="export" />导出场景 GLB…
+      <StudioIcon name="export" />导出场景 GLB
     </button>
     <hr />
     <button role="menuitem" data-command="mcp-help" @click="command('mcp-help')" data-icon="link">
-      <StudioIcon name="link" />MCP 接入与自检…
+      <StudioIcon name="link" />MCP 接入与自检
     </button>
     <button role="menuitem" data-command="check-update" @click="command('check-update')" data-icon="download">
-      <StudioIcon name="download" />检查更新…
+      <StudioIcon name="download" />检查更新
     </button>
     <button role="menuitem" data-command="about" @click="command('about')" data-icon="info">
       <StudioIcon name="info" />关于 NahidaGIAStudio

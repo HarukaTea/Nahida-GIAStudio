@@ -145,7 +145,7 @@ internal sealed class PythonBackend : IDisposable
             }
             catch { backend.Dispose(); throw; }
         }
-        throw new IOException("本机端口 8770–8790 均已占用。");
+        throw new IOException("本机端口 8770-8790 均已占用。");
     }
 
     private static bool PortAvailable(int port)

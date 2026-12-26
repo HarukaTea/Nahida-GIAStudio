@@ -31,26 +31,26 @@ const progress = computed(() => {
 
 const statusLabel = computed(() => {
   const s = updateState.value
-  if (!s) return '正在读取更新状态…'
+  if (!s) return '正在读取更新状态...'
   switch (s.phase) {
     case 'checking':
-      return '正在检查 GitHub 最新版本…'
+      return '正在检查 GitHub 最新版本...'
     case 'up-to-date':
       return '当前已是最新版本'
     case 'available':
       return s.ignored ? `发现新版本 ${s.release?.version}（已忽略）` : `发现新版本 ${s.release?.version}`
     case 'downloading':
-      return `正在下载更新包… ${formatMB(s.done)} / ${formatMB(s.total)}`
+      return `正在下载更新包... ${formatMB(s.done)} / ${formatMB(s.total)}`
     case 'verifying':
-      return '正在校验更新包完整性…'
+      return '正在校验更新包完整性...'
     case 'ready-to-install':
       return '更新包已就绪，重启后自动完成覆盖安装'
     case 'applying':
-      return '正在启动安装程序并重启…'
+      return '正在启动安装程序并重启...'
     case 'error':
       return '更新检查或下载失败'
     default:
-      return '点击「检查更新」获取最新版本'
+      return '点击检查更新获取最新版本'
   }
 })
 
@@ -121,7 +121,7 @@ async function clearIgnore() {
           :disabled="updateBusy || isUpdateActive"
           @click="checkForUpdates(true)"
         >
-          {{ updateState?.phase === 'checking' ? '检查中…' : '重新检查' }}
+          {{ updateState?.phase === 'checking' ? '检查中...' : '重新检查' }}
         </button>
       </div>
 
@@ -155,7 +155,7 @@ async function clearIgnore() {
         <pre class="release-notes">{{ updateState.release.releaseNotes || '本次发布未填写详细更新日志。' }}</pre>
         <div v-if="updateState.release.assetName" class="asset-meta">
           安装包：<code>{{ updateState.release.assetName }}</code>
-          <span v-if="updateState.release.assetSize"> · {{ formatMB(updateState.release.assetSize) }}</span>
+          <span v-if="updateState.release.assetSize"> | {{ formatMB(updateState.release.assetSize) }}</span>
         </div>
       </div>
 
@@ -176,7 +176,7 @@ async function clearIgnore() {
             :disabled="updateBusy || isUpdateActive"
             @change="togglePreview"
           />
-          接收预览版（Pre-release）
+          接收预览版
         </label>
         <p v-if="updateState.settings.ignoreVersion" class="ignored-hint">
           已忽略版本 <code>{{ updateState.settings.ignoreVersion }}</code>

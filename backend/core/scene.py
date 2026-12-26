@@ -18,7 +18,7 @@ def empty(name='未命名场景'):
 def vec(value,default,scale=False):
     v=default if value is None else value
     if not isinstance(v,(list,tuple)) or len(v)!=3 or any(isinstance(x,bool) or not isinstance(x,(int,float)) or not math.isfinite(x) for x in v):raise ValueError('三维参数必须由三个有限数字组成')
-    if scale and any(x<.001 or x>10000 for x in v):raise ValueError('缩放必须在 0.001–10000 之间')
+    if scale and any(x<.001 or x>10000 for x in v):raise ValueError('缩放必须在 0.001-10000 之间')
     if any(abs(x)>1000000 for x in v):raise ValueError('位置/角度超出本工具可处理范围')
     return list(map(float,v))
 
@@ -48,7 +48,7 @@ def validate_terrain(terrain):
         for key in ('gx', 'gz', 'layers', 'biome'):
             v = cell.get(key)
             if type(v) is not int or not 0 <= v <= 65535:
-                raise ValueError('地形格坐标、层数或材质无效')
+                raise ValueError('地形格坐标，层数或材质无效')
         if any(type(cell.get(key)) is not bool for key in ('surface','water')):
             raise ValueError('地形格水面或表层标记无效')
         gx, gz = cell['gx'], cell['gz']
@@ -101,14 +101,14 @@ def validate(scene,catalog):
         validate_appearance(n, is_primitive=bool(catalog.by_id.get(a,{}).get('primitive')))
         if 'decorations' in n and n['decorations'] is not None:
             decs = n['decorations']
-            if not isinstance(decs,list) or len(decs)>999:raise ValueError('单个实体的装饰物数量须在 0–999 之间')
+            if not isinstance(decs,list) or len(decs)>999:raise ValueError('单个实体的装饰物数量须在 0-999 之间')
             dec_ids=set()
             for d in decs:
                 decoration(d)
                 if d['id'] in dec_ids:raise ValueError('同一实体的装饰物标识重复')
                 dec_ids.add(d['id'])
     for key,d in defs.items():
-        if not isinstance(d,dict) or not isinstance(d.get('components'),list) or not 1<=len(d['components'])<=999:raise ValueError('组合物件需包含 1–999 个组件')
+        if not isinstance(d,dict) or not isinstance(d.get('components'),list) or not 1<=len(d['components'])<=999:raise ValueError('组合物件需包含 1-999 个组件')
         if key in catalog.by_id or native_template(key):raise ValueError('自定义资产不能覆盖游戏物件')
         for c in d['components']:node(c)
     for n in s['nodes']:

@@ -43,9 +43,9 @@ async function rules() {
       <button id="show-mcp-manual" @click="show('MCP接入教程.md')">阅读 MCP 接入教程</button
       ><button id="show-manual" @click="show('使用教程.md')">阅读使用教程</button
       ><button id="copy-rules" @click="rules">复制 AI 地编协作规范</button
-      ><a href="/tutorial/MCP接入教程.md" target="_blank" rel="noreferrer">MCP 教程文件 ↗</a
-      ><a href="/tutorial/使用教程.md" target="_blank" rel="noreferrer">教程文件 ↗</a
-      ><a href="/tutorial/AI地编协作规范.md" target="_blank" rel="noreferrer">AI 规范文件 ↗</a>
+      ><a href="/tutorial/MCP接入教程.md" target="_blank" rel="noreferrer">MCP 教程文件</a
+      ><a href="/tutorial/使用教程.md" target="_blank" rel="noreferrer">教程文件</a
+      ><a href="/tutorial/AI地编协作规范.md" target="_blank" rel="noreferrer">AI 规范文件</a>
     </div>
     <article id="manual-content" :hidden="hidden"><Content /></article>
   </section>

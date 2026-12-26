@@ -23,14 +23,14 @@ ROOT = Path(__file__).resolve().parent
 BUNDLE = bundle_root(ROOT)
 VERSIONS = ('2024-11-05','2025-03-26','2025-06-18')
 TOOLS=[
- dict(name='level_design_guide',description='新建关卡或重新规划时首先调用：传入已知需求，取得下一轮关键问题、九阶段产出与AI协作规范。先需求分析/概念拆解，再二维平面；用户确认平面后才写入场景。局部修改沿用已有上下文。这是只读指导，不会改工程或自动确认阶段。',inputSchema=dict(type='object',properties=dict(brief=dict(type='object',properties={key:dict(type='string',maxLength=3000,description=label) for key,label,_,_ in FIELDS}),stage=dict(type='string',enum=[s['id'] for s in STAGES],default='brief')))),
- dict(name='catalog_search',description='搜索本机千星模型（支持按名称、外观与用途描述 desc、标签和编号检索）；ready=true 仅返回已绑定模板编号的资产。优先选择 primitive 为空的现成完整原生模型，保留原材质。',inputSchema=dict(type='object',properties=dict(query=dict(type='string'),category=dict(type='string'),ready=dict(type='boolean',default=True),limit=dict(type='integer',minimum=1,maximum=100,default=30)))),
+ dict(name='level_design_guide',description='新建关卡或重新规划时首先调用：传入已知需求，取得下一轮关键问题，九阶段产出与AI协作规范。先需求分析/概念拆解，再二维平面，用户确认平面后才写入场景。局部修改沿用已有上下文。这是只读指导，不会改工程或自动确认阶段。',inputSchema=dict(type='object',properties=dict(brief=dict(type='object',properties={key:dict(type='string',maxLength=3000,description=label) for key,label,_,_ in FIELDS}),stage=dict(type='string',enum=[s['id'] for s in STAGES],default='brief')))),
+ dict(name='catalog_search',description='搜索本机千星模型（支持按名称，外观与用途描述 desc，标签和编号检索），ready=true 仅返回已绑定模板编号的资产。优先选择 primitive 为空的现成完整原生模型，保留原材质。',inputSchema=dict(type='object',properties=dict(query=dict(type='string'),category=dict(type='string'),ready=dict(type='boolean',default=True),limit=dict(type='integer',minimum=1,maximum=100,default=30)))),
  dict(name='scene_get',description='读取当前网页工程和 revision。坐标 Y-UP，角度制，Rz*Ry*Rx。',inputSchema=dict(type='object',properties={})),
- dict(name='scene_replace',description='把完整 nahidagia/1 工程写入网页；必须带上 scene_get 的 revision 防止覆盖其他端修改。只放置目录中的资产，默认使用现成完整原生模型；没有匹配资源时记录缺项，不得自动白模兜底。definitions 是工程编辑分组，GIA 导出时展开为独立静态单位，不创建动态父实体。',inputSchema=dict(type='object',properties=dict(project=dict(type='object',required=['schema','nodes'],properties=dict(schema=dict(type='string',enum=['nahidagia/1']),nodes=dict(type='array'))),revision=dict(type='integer'),sceneId=dict(type='string')),required=['project','revision'])),
+ dict(name='scene_replace',description='把完整 nahidagia/1 工程写入网页，必须带上 scene_get 的 revision 防止覆盖其他端修改。只放置目录中的资产，默认使用现成完整原生模型，没有匹配资源时记录缺项，不得自动白模兜底。definitions 是工程编辑分组，GIA 导出时展开为独立静态单位，不创建动态父实体。',inputSchema=dict(type='object',properties=dict(project=dict(type='object',required=['schema','nodes'],properties=dict(schema=dict(type='string',enum=['nahidagia/1']),nodes=dict(type='array'))),revision=dict(type='integer'),sceneId=dict(type='string')),required=['project','revision'])),
  dict(name='scene_export',description='严格检查并导出当前固定布景 GIA，默认每个原生模型为独立静态单位，无动态父实体和父级缩放补偿。返回本机 ZIP 下载地址。未绑定模板编号的物件将报错，游戏实际导入和负载需在千星编辑器确认。',inputSchema=dict(type='object',properties=dict(antiZFight=dict(type='boolean',default=False,description='拼模防闪烁，仅调整基元拼模的导出副本。大场景建议保持关闭。')))),
  dict(name='asset_recipes',description='先查找现成完整原生模型，返回 asset.nativeModel=true 时直接引用 asset.id。仅无匹配资源且用户明确允许基元补充时，才传 allowPrimitives=true 返回组合定义。组件数不是游戏官方负载值。',inputSchema=dict(type='object',properties=dict(idea=dict(type='string'),allowPrimitives=dict(type='boolean',default=False)),required=['idea'])),
 ]
-WORKFLOW_INSTRUCTIONS='新建关卡或重新规划时，首先调用 level_design_guide 并读取已有工程。沿用用户已给信息，每轮只问2–3个关键问题：游戏类型、玩家视角、主题、核心交互/目标、人数/时长/规模，再补参考图、氛围、设备和预算。需求未齐先问，不要直接生成坐标。先需求分析与概念拆解，再提供有尺寸/分区/动线/视线的二维平面，用户确认平面后才搭主体；随后地形、程序规则、远中近造景、氛围、性能实机。参考图需实际能看图才分析。已批准方案内常规布景连续执行，不逐物件追问。地形雕刻、游戏灯光、节点图与交互实现不是当前 NahidaGIAStudio 能力，应给出千星内待办。局部修改从当前阶段继续，不重问完整需求。'
+WORKFLOW_INSTRUCTIONS='新建关卡或重新规划时，首先调用 level_design_guide 并读取已有工程。沿用用户已给信息，每轮只问2-3个关键问题：游戏类型，玩家视角，主题，核心交互/目标，人数/时长/规模，再补参考图，氛围，设备和预算。需求未齐先问，不要直接生成坐标。先需求分析与概念拆解，再提供有尺寸/分区/动线/视线的二维平面，用户确认平面后才搭主体，随后地形，程序规则，远中近造景，氛围，性能实机。参考图需实际能看图才分析。已批准方案内常规布景连续执行，不逐物件追问。地形雕刻，游戏灯光，节点图与交互实现不是当前 NahidaGIAStudio 能力，应给出千星内待办。局部修改从当前阶段继续，不重问完整需求。'
 
 
 def tool(name, description, properties, required=()):
@@ -40,7 +40,7 @@ VEC3 = dict(type='array',items=dict(type='number'),minItems=3,maxItems=3)
 APPEARANCE_FIELDS = dict(
     color=dict(type=['string','null'],pattern='^#[0-9a-fA-F]{6}$',description='基元自定义颜色 #RRGGBB（传 null 清除）'),
     tint=dict(type=['string','null'],pattern='^#[0-9a-fA-F]{6}$',description='原生模型自定义着色 #RRGGBB（传 null 清除）'),
-    opacity=dict(type='number',minimum=0,maximum=100,description='不透明度百分比 0–100'),
+    opacity=dict(type='number',minimum=0,maximum=100,description='不透明度百分比 0-100'),
     colorOverrideDecorations=dict(type='boolean',description='覆盖装饰物颜色 (f2)'),
     colorMode=dict(type='string',enum=['override','multiply'],description='颜色叠加模式 (f6)：override=覆盖(6700), multiply=正片叠底(6701)'),
     customMaterialEnabled=dict(type='boolean',description='启用自定义填充材质 (f7)'),
@@ -49,8 +49,8 @@ APPEARANCE_FIELDS = dict(
     customFinishEnabled=dict(type='boolean',description='启用自定义材质质感 (f12)'),
     finishOverrideDecorations=dict(type='boolean',description='覆盖装饰物材质质感 (f13)'),
     finishMode=dict(type='string',enum=['override','add'],description='材质质感生效类型 (f14)：override=覆盖(6720), add=叠加(6721)'),
-    metallic=dict(type='number',minimum=0,maximum=100,description='金属度百分比 0–100 (f10，对应游戏 UI 0.00–1.00)'),
-    smoothness=dict(type='number',minimum=0,maximum=100,description='平滑度百分比 0–100 (f11，对应游戏 UI 0.00–1.00)'),
+    metallic=dict(type='number',minimum=0,maximum=100,description='金属度百分比 0-100 (f10，对应游戏 UI 0.00-1.00)'),
+    smoothness=dict(type='number',minimum=0,maximum=100,description='平滑度百分比 0-100 (f11，对应游戏 UI 0.00-1.00)'),
 )
 DECORATION_FIELDS = dict(
     id=dict(type='string'),assetId=dict(type='string'),name=dict(type='string'),
@@ -67,7 +67,7 @@ NODE_FIELDS = dict(
     **APPEARANCE_FIELDS,
     decorations=dict(
         type=['array','null'],maxItems=999,
-        description='挂接在该实体下的原生装饰物列表（局部 TRS + 独立外观；传 [] 或 null 清除）',
+        description='挂接在该实体下的原生装饰物列表（局部 TRS + 独立外观，传 [] 或 null 清除）',
         items=dict(type='object',properties=DECORATION_FIELDS,required=['id','assetId'],additionalProperties=False),
     ),
 )
@@ -84,11 +84,11 @@ PATCH_FIELDS = dict(
     addNodes=dict(type='array',items=dict(type='object',properties=NODE_FIELDS,required=['assetId'])),
     updateNodes=dict(type='array',items=dict(type='object',properties=NODE_FIELDS,required=['id'],additionalProperties=False)))
 VIEW_TARGET = dict(sceneId=dict(type='string'),revision=dict(type='integer'))
-SCREEN_POINT = dict(x=dict(type='number',minimum=0,maximum=1,description='从左向右，0–1'),
-                    y=dict(type='number',minimum=0,maximum=1,description='从上向下，0–1'))
+SCREEN_POINT = dict(x=dict(type='number',minimum=0,maximum=1,description='从左向右，0-1'),
+                    y=dict(type='number',minimum=0,maximum=1,description='从上向下，0-1'))
 VIEWPORT_TOOLS = [
-    tool('viewport_get','读取可见编辑器的镜头、选中 ID、着色和光照状态。视口工具可传 sceneId 和 revision 锁定活动场景，均不写入工程。',VIEW_TARGET),
-    tool('viewport_set','调整视口和选择。selectIds 传空数组清除选择。可先 frame 再切 view，或单独给 position 和 target 精确取景。toon 为原神风格渲染（三渲二光照、风格化天空、空气透视、泛光与风动植被）。',dict(
+    tool('viewport_get','读取可见编辑器的镜头，选中 ID，着色和光照状态。视口工具可传 sceneId 和 revision 锁定活动场景，均不写入工程。',VIEW_TARGET),
+    tool('viewport_set','调整视口和选择。selectIds 传空数组清除选择。可先 frame 再切 view，或单独给 position 和 target 精确取景。toon 为原神风格渲染（三渲二光照，风格化天空，空气透视，泛光与风动植被）。',dict(
         **VIEW_TARGET,mode=dict(type='string',enum=['wireframe','solid','material','rendered','toon']),
         shadows=dict(type='boolean'),outline=dict(type='boolean'),
         selectIds=dict(type='array',maxItems=100,items=dict(type='string')),
@@ -98,16 +98,16 @@ VIEWPORT_TOOLS = [
     tool('viewport_capture','获取当前三维画面 JPEG 和镜头信息。仅截取画布，不含桌面和面板。rendered 或 toon 可传 atmosphere 临时试光，仅该张图生效。',dict(
         **VIEW_TARGET,atmosphere=PATCH_FIELDS['settings']['properties']['atmosphere'],
         maxEdge=dict(type='integer',minimum=256,maximum=1600,default=1280))),
-    tool('viewport_pick','按截图归一化坐标拾取可见场景，返回节点、世界坐标、表面法线和能否站立。忽略辅助线，未命中模型时尝试地平面。',dict(**VIEW_TARGET,**SCREEN_POINT),['x','y']),
+    tool('viewport_pick','按截图归一化坐标拾取可见场景，返回节点，世界坐标，表面法线和能否站立。忽略辅助线，未命中模型时尝试地平面。',dict(**VIEW_TARGET,**SCREEN_POINT),['x','y']),
 ]
 VIEWPORT_NAMES = {entry['name'] for entry in VIEWPORT_TOOLS}
 TOOLS.extend([
-    tool('editor_status','检查服务、素材库和工程摘要；服务离线时返回启动提示。',{}),
-    tool('catalog_inspect','按资产或模板编号核对原生模型的尺寸、材质类型、三角面和预览修正。',
+    tool('editor_status','检查服务，素材库和工程摘要，服务离线时返回启动提示。',{}),
+    tool('catalog_inspect','按资产或模板编号核对原生模型的尺寸，材质类型，三角面和预览修正。',
          dict(assetIds=dict(type='array', minItems=1, maxItems=50, items=dict(type=['integer','string'])), assetId=dict(type=['string','integer']))),
-    tool('scene_patch','使用 scene_get 的 revision，原子地增删改节点、组合、设置和工程需求。修改字段全部放在 ops 内，或全部放在顶层。',
+    tool('scene_patch','使用 scene_get 的 revision，原子地增删改节点，组合，设置和工程需求。修改字段全部放在 ops 内，或全部放在顶层。',
          dict(revision=dict(type='integer'), sceneId=dict(type='string'), ops=dict(type='object',properties=PATCH_FIELDS,minProperties=1,additionalProperties=False), **PATCH_FIELDS), ['revision']),
-    tool('scene_validate','对当前工程或传入工程展开组合，检查静态单位、剪切、预算、重叠与未绑定编号。',dict(project=dict(type='object')))
+    tool('scene_validate','对当前工程或传入工程展开组合，检查静态单位，剪切，预算，重叠与未绑定编号。',dict(project=dict(type='object')))
 ])
 TOOLS.extend(VIEWPORT_TOOLS)
 for entry in TOOLS:
@@ -130,8 +130,8 @@ PROMPTS = [
 ]
 PROMPT_TEXT = {
     'start_level_design':'调用 editor_status 和 level_design_guide，复述需求并补齐缺项。给出带尺寸和动线的二维平面，等待用户确认。',
-    'build_from_floorplan':'先用 scene_get 读取 revision，再用 catalog_search、catalog_inspect 核对完整原生模型和占地。按平面分区以 scene_patch 提交小批修改，用 scene_validate 检查。',
-    'validate_and_export':'用 scene_validate 检查未绑定对象、剪切、重叠与组件预算。修复前读取 scene_get 的 revision。exportReady 为真时调用 scene_export，说明原生编辑器的导入验收步骤。'
+    'build_from_floorplan':'先用 scene_get 读取 revision，再用 catalog_search 和 catalog_inspect 核对完整原生模型和占地。按平面分区以 scene_patch 提交小批修改，用 scene_validate 检查。',
+    'validate_and_export':'用 scene_validate 检查未绑定对象，剪切，重叠与组件预算。修复前读取 scene_get 的 revision。exportReady 为真时调用 scene_export，说明原生编辑器的导入验收步骤。'
 }
 
 
@@ -165,7 +165,7 @@ def api(path,data=None,tool_name='editor_status'):
                 message = json.load(error)['error']
             except (KeyError, ValueError):
                 message = error.reason
-        raise ValueError(f'HTTP {error.code} · {message}') from error
+        raise ValueError(f'HTTP {error.code} - {message}') from error
 
 
 def invoke(name,args):
@@ -215,7 +215,7 @@ def validate_tool(name,args):
     if name=='catalog_inspect':
         ids=args.get('assetIds',[args.get('assetId')])
         if not 1<=len(ids)<=50 or any(type(i) not in (int,str) for i in ids):
-            raise ValueError('请提供 1–50 个资产或模板编号')
+            raise ValueError('请提供 1-50 个资产或模板编号')
     if name=='viewport_set':
         if not args.keys()-VIEW_TARGET.keys():
             raise ValueError('请指定视口设置')

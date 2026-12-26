@@ -19,7 +19,7 @@ internal sealed record LaunchOptions(string? Root, bool Development, List<string
             else if (arg == "--root" && i + 1 < args.Length && !args[i + 1].StartsWith('-'))
                 root = args[++i];
             else if (arg.StartsWith('-'))
-                throw new ArgumentException($"无效参数 {arg}。用法：NahidaGIAStudio.exe [--root <工作目录>] [--dev] [场景文件…]");
+                throw new ArgumentException($"无效参数 {arg}。用法：NahidaGIAStudio.exe [--root <工作目录>] [--dev] [场景文件...]");
             else if (Path.GetExtension(arg).ToLowerInvariant() is ".gia" or ".zip" or ".json" or ".nahidagia" or ".maplemw")
                 files.Add(Path.GetFullPath(arg));
             else throw new ArgumentException("不支持的场景文件：" + arg);

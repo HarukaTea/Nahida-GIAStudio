@@ -26,7 +26,7 @@ function confirm(e: Event) {
   )
   if (stage.value === 'brief' && input.checked && missing?.length) {
     input.checked = false
-    notify('先确认基本信息：' + missing.map((f) => f.label).join('、'), true)
+    notify('先确认基本信息：' + missing.map((f) => f.label).join('，'), true)
     return
   }
   completed.value = completed.value.filter((k) => k !== stage.value)
@@ -35,7 +35,7 @@ function confirm(e: Event) {
 }
 async function task() {
   busy.value = true
-  const confirmed = completed.value.join('、')
+  const confirmed = completed.value.join('，')
   try {
     const r = await api<WorkflowGuidePayload>('/api/workflow/guide', { brief: answers(), stage: stage.value })
     await copy(
@@ -49,7 +49,7 @@ async function task() {
         '\n用户自行勾选完成的阶段：' +
         confirmed +
         '\n未确定项：' +
-        r.missingQuestions.map((q) => q.label).join('、'),
+        r.missingQuestions.map((q) => q.label).join('，'),
     )
   } catch (e) {
     notify(messageOf(e), true)
@@ -62,7 +62,7 @@ async function task() {
   <section id="workflow" class="card">
     <h2>04 九阶段制作</h2>
     <p>
-      需求与平面是关键确认点；之后边搭建边复核。这里记录制作进度并生成本阶段指令，场景操作在编辑器或外部 MCP
+      需求与平面是关键确认点，之后边搭建边复核。这里记录制作进度并生成本阶段指令，场景操作在编辑器或外部 MCP
       客户端中完成。
     </p>
     <div class="workflow-layout">
@@ -85,7 +85,7 @@ async function task() {
           <p>检查：{{ current.check }}</p>
           <p>在哪里做：{{ current.where }}</p>
           <p v-if="stage === 'plan'">
-            先提供可比较平面，标明尺寸、入口、分区、动线、视线与高差。下方四合院图仅是示例。
+            先提供可比较平面，标明尺寸，入口，分区，动线，视线与高差。下方四合院图仅是示例。
           </p>
         </article>
         <label class="confirm"

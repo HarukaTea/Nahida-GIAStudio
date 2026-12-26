@@ -18,9 +18,9 @@ const counts = computed(() => {
   return (
     '可见展开组件：' +
     native +
-    ' 个完整原生模型 · ' +
+    ' 个完整原生模型，' +
     primitive +
-    ' 个基元 · ' +
+    ' 个基元，' +
     unbound +
     ' 个待绑定模型。组件数不是游戏官方负载值。'
   )
@@ -31,7 +31,7 @@ const counts = computed(() => {
     <div>
       <span id="tool-status">{{ toolLabel }}</span
       ><span id="object-stats" :title="counts"
-        >{{ project.nodes.length }} 个物件 · {{ selected.size }} 个已选</span
+        >{{ project.nodes.length }} 个物件 | {{ selected.size }} 个已选</span
       ><span id="render-stats">{{ ui.renderStats }}</span>
     </div>
     <div id="load-status" :title="ui.loadErrors">{{ ui.loadStatus }}</div>
@@ -40,8 +40,8 @@ const counts = computed(() => {
         ui.offline
           ? 'MCP 等待服务'
           : telemetry?.lastTool
-            ? 'MCP 已同步 · ' + telemetry.lastTool
-            : 'MCP 就绪 · ' + port
+            ? 'MCP 已同步 | ' + telemetry.lastTool
+            : 'MCP 就绪 | ' + port
       }}
     </button>
     <div>

@@ -1,6 +1,6 @@
 {
   "name": "nahidagia-studio",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,15 +10,15 @@
   },
   "dependencies": {
     "three": "0.187.0",
-    "vue": "^3.5.47"
+    "vue": "^3.5.48"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
     "@types/three": "0.187.0",
-    "@vitejs/plugin-vue": "^6.1.1",
-    "playwright": "^1.66.0",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "playwright": "^1.66.1",
     "typescript": "~5.9.3",
     "vite": "^7.3.8",
-    "vue-tsc": "^3.4.1"
+    "vue-tsc": "^3.4.4"
   }
 }

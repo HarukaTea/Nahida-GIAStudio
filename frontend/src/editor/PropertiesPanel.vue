@@ -91,24 +91,24 @@ const panel = computed(() => {
   let title = '',
     hint = ''
   if (ui.special) {
-    title = ui.special === 'terrain' && terrain ? 'Terrain · ' + terrain.name : 'Lighting · 场景效果'
+    title = ui.special === 'terrain' && terrain ? '地形 - ' + terrain.name : '场景效果'
     const rows = section('effects', ui.special === 'lighting' ? '场景光照' : '地形设置')
     if (ui.special === 'lighting')
       rows.push(
-        choose('视图着色 Viewport Shading', shadingOptions.value.mode, shadingNames, (v) =>
+        choose('视图着色', shadingOptions.value.mode, shadingNames, (v) =>
           setShading(v as ShadingMode),
         ),
       )
     rows.push(
-      choose('光照预设 Atmosphere', doc.settings.atmosphere, atmosphereNames, (v) =>
+      choose('光照预设', doc.settings.atmosphere, atmosphereNames, (v) =>
         setAtmosphere(v as AtmosphereMode),
       ),
-      toggle('灯光辉光 Lamp Glow', doc.settings.lampGlow !== false, (v) => (doc.settings.lampGlow = v)),
-      toggle('网格 Grid', doc.settings.grid === true, (v) => (doc.settings.grid = v)),
+      toggle('灯光辉光', doc.settings.lampGlow !== false, (v) => (doc.settings.lampGlow = v)),
+      toggle('网格', doc.settings.grid === true, (v) => (doc.settings.grid = v)),
     )
     if (terrain)
       rows.push(
-        toggle('显示地形 Terrain', terrain.visible, (v) => (terrain.visible = v)),
+        toggle('显示地形', terrain.visible, (v) => (terrain.visible = v)),
         info('地形格', terrain.landCount + ' 陆地 / ' + terrain.waterCount + ' 水域'),
       )
     const g = doc.giaSource
@@ -123,24 +123,24 @@ const panel = computed(() => {
         info('装饰物', g.decorationCount),
       )
   } else if (!ns.length) {
-    title = 'Workspace'
+    title = '场景工作区'
     section(
       'workspace',
-      '场景设置 Workspace',
-      field('工程名称 Name', 'text', doc.name, (f) => renameProject(f.value), { aria: 'Workspace 工程名称' }),
+      '场景设置',
+      field('工程名称', 'text', doc.name, (f) => renameProject(f.value), { aria: '工程名称' }),
       field(
-        '地面高度 GroundHeight',
+        '地面高度',
         'number',
         doc.settings.groundHeight || 0,
         (f) => setGround(Number(f.value)),
-        { aria: 'Workspace 地面高度', min: -1e6, max: 1e6 },
+        { aria: '地面高度', min: -1e6, max: 1e6 },
       ),
-      info('物件数 Objects', doc.nodes.length),
+      info('物件数', doc.nodes.length),
     )
     hint = '选择物件可编辑其属性，按住 Shift 可多选。'
   } else if (ns.length > 1) {
     title = ns.length + ' 个物件'
-    hint = '已选择 ' + ns.length + ' 个物件，可整体移动、复制或组合。'
+    hint = '已选择 ' + ns.length + ' 个物件，可整体移动，复制或组合。'
   } else {
     const n = ns[0],
       a = assets.get(n.assetId),
@@ -168,25 +168,25 @@ const panel = computed(() => {
         ),
       ),
     }))
-    sections.push({ id: 'transform', name: '变换 Transform', rows: [], vectors })
+    sections.push({ id: 'transform', name: '变换', rows: [], vectors })
     const data = section(
       'data',
-      '数据 Data',
-      field('名称 Name', 'text', n.name, (f) => edit(() => (n.name = f.value.slice(0, 160))), {
+      '数据',
+      field('名称', 'text', n.name, (f) => edit(() => (n.name = f.value.slice(0, 160))), {
         aria: '物件名称',
       }),
-      info('类型 ClassName', kind),
-      field('图层 Layer', 'text', n.layer, (f) => edit(() => (n.layer = f.value.slice(0, 80) || '场景')), {
+      info('类型', kind),
+      field('图层', 'text', n.layer, (f) => edit(() => (n.layer = f.value.slice(0, 80) || '场景')), {
         aria: '分组图层',
       }),
-      info('来源 AssetSource', assetSource(n.assetId)),
-      info('内部名 InternalName', a?.internalName || n.assetId),
+      info('来源', assetSource(n.assetId)),
+      info('内部名', a?.internalName || n.assetId),
       info(
-        '模板号 TemplateId',
+        '模板号',
         a && a.id !== n.assetId && /^\d+$/.test(n.assetId)
           ? n.assetId
           : a?.templateId
-            ? String(a.templateId) + (a.userBinding ? ' · 用户指定' : '')
+            ? String(a.templateId) + (a.userBinding ? '（用户指定）' : '')
             : custom
               ? '组合展开'
               : n.assetId.startsWith('template:')
@@ -194,7 +194,7 @@ const panel = computed(() => {
                 : '待绑定',
       ),
     )
-    if (a?.desc) data.push(info('用途说明 Description', a.desc))
+    if (a?.desc) data.push(info('用途说明', a.desc))
     if (a?.previewNote) data.push(info('预览说明', a.previewNote))
     if (custom) {
       const c = composition(n.assetId)
@@ -202,16 +202,16 @@ const panel = computed(() => {
     }
     const behavior = section(
       'behavior',
-      '外观与行为 Behavior',
-      toggle('显示 Visible', n.visible, (v) => (n.visible = v)),
-      toggle('锁定 Locked', n.locked, (v) => (n.locked = v)),
+      '外观与行为',
+      toggle('显示', n.visible, (v) => (n.visible = v)),
+      toggle('锁定', n.locked, (v) => (n.locked = v)),
     )
-    if (custom) behavior.push(info('组件属性', '解组后可编辑各组件的碰撞、颜色材质与装饰物。'))
+    if (custom) behavior.push(info('组件属性', '解组后可编辑各组件的碰撞，颜色材质与装饰物。'))
     else {
       behavior.push(
-        toggle('碰撞 Collision', n.collision !== false, (v) => (n.collision = v)),
-        toggle('攀爬 Climb', Boolean(n.climb), (v) => (n.climb = v)),
-        toggle('模型可见 ModelVisible', n.modelVisible !== false, (v) => {
+        toggle('碰撞', n.collision !== false, (v) => (n.collision = v)),
+        toggle('攀爬', Boolean(n.climb), (v) => (n.climb = v)),
+        toggle('模型可见', n.modelVisible !== false, (v) => {
           if (v) delete n.modelVisible
           else n.modelVisible = false
         }),
@@ -222,8 +222,8 @@ const panel = computed(() => {
       const graphColorCode = parseInt(activeHex.slice(1), 16)
       const appearance = section(
         'appearance',
-        '颜色与材质 Appearance',
-        toggle('启用自定义颜色 CustomColor', colorEnabled, (on) => {
+        '颜色与材质',
+        toggle('启用自定义颜色', colorEnabled, (on) => {
           if (on) {
             if (isPrim) n.color = n.color || '#ffeaa7'
             else n.tint = n.tint || '#ffeaa7'
@@ -239,12 +239,12 @@ const panel = computed(() => {
       )
       if (colorEnabled) {
         appearance.push(
-          toggle('覆盖装饰物颜色 ColorOverrideDecorations', Boolean(n.colorOverrideDecorations), (v) => {
+          toggle('覆盖装饰物颜色', Boolean(n.colorOverrideDecorations), (v) => {
             if (v) n.colorOverrideDecorations = true
             else delete n.colorOverrideDecorations
           }),
           field(
-            '颜色 Color',
+            '颜色',
             'color',
             activeHex,
             (f) =>
@@ -255,7 +255,7 @@ const panel = computed(() => {
             { aria: '自定义颜色' },
           ),
           field(
-            '颜色十六进制 Hex',
+            '颜色十六进制',
             'text',
             activeHex,
             (f) =>
@@ -266,19 +266,19 @@ const panel = computed(() => {
             { pattern: '#[0-9A-Fa-f]{6}', placeholder: '#ffffff' },
           ),
           field(
-            '不透明度 (%) Opacity',
+            '不透明度 (%)',
             'number',
             n.opacity ?? 100,
             (f) => edit(() => (n.opacity = Math.min(100, Math.max(0, Number(f.value))))),
             { min: 0, max: 100 },
           ),
           {
-            label: '节点图颜色码 ColorCode',
+            label: '节点图颜色码',
             value: Number.isFinite(graphColorCode) ? graphColorCode : 0,
             copyValue: String(Number.isFinite(graphColorCode) ? graphColorCode : 0),
           },
           choose(
-            '颜色叠加模式 ColorMode',
+            '颜色叠加模式',
             n.colorMode || 'override',
             { override: '覆盖', multiply: '正片叠底' },
             (v) =>
@@ -290,7 +290,7 @@ const panel = computed(() => {
         )
       }
       appearance.push(
-        toggle('启用自定义材质 CustomMaterial', Boolean(n.customMaterialEnabled), (on) => {
+        toggle('启用自定义材质', Boolean(n.customMaterialEnabled), (on) => {
           if (on) {
             n.customMaterialEnabled = true
             if (!n.fillMaterial) n.fillMaterial = 6710
@@ -306,11 +306,11 @@ const panel = computed(() => {
         const curFill = String(n.fillMaterial ?? 6710)
         if (!fillOptions[curFill]) fillOptions[curFill] = `材质 #${curFill}`
         appearance.push(
-          toggle('覆盖装饰物材质 MaterialOverrideDecorations', Boolean(n.materialOverrideDecorations), (v) => {
+          toggle('覆盖装饰物材质', Boolean(n.materialOverrideDecorations), (v) => {
             if (v) n.materialOverrideDecorations = true
             else delete n.materialOverrideDecorations
           }),
-          choose('填充材质 FillMaterial', curFill, fillOptions, (v) =>
+          choose('填充材质', curFill, fillOptions, (v) =>
             edit(() => {
               n.fillMaterial = Number(v)
             }),
@@ -318,7 +318,7 @@ const panel = computed(() => {
         )
       }
       appearance.push(
-        toggle('启用自定义材质质感 CustomFinish', Boolean(n.customFinishEnabled), (on) => {
+        toggle('启用自定义材质质感', Boolean(n.customFinishEnabled), (on) => {
           if (on) {
             n.customFinishEnabled = true
             if (n.metallic === undefined) n.metallic = 0
@@ -334,12 +334,12 @@ const panel = computed(() => {
       )
       if (n.customFinishEnabled) {
         appearance.push(
-          toggle('覆盖装饰物材质质感 FinishOverrideDecorations', Boolean(n.finishOverrideDecorations), (v) => {
+          toggle('覆盖装饰物材质质感', Boolean(n.finishOverrideDecorations), (v) => {
             if (v) n.finishOverrideDecorations = true
             else delete n.finishOverrideDecorations
           }),
           choose(
-            '材质质感生效类型 FinishMode',
+            '材质质感生效类型',
             n.finishMode || 'override',
             { override: '覆盖', add: '叠加' },
             (v) =>
@@ -349,14 +349,14 @@ const panel = computed(() => {
               }),
           ),
           field(
-            '金属度 Metallic',
+            '金属度',
             'number',
             Number(((n.metallic ?? 0) / 100).toFixed(2)),
             (f) => edit(() => (n.metallic = Math.round(Math.min(1, Math.max(0, Number(f.value))) * 10000) / 100)),
             { min: 0, max: 1, step: 0.01 },
           ),
           field(
-            '平滑度 Smoothness',
+            '平滑度',
             'number',
             Number(((n.smoothness ?? 0) / 100).toFixed(2)),
             (f) => edit(() => (n.smoothness = Math.round(Math.min(1, Math.max(0, Number(f.value))) * 10000) / 100)),
@@ -365,7 +365,7 @@ const panel = computed(() => {
         )
       }
     }
-    if (a && !a.exportable) sections.push({ id: 'template', name: '千星绑定 Template', rows: [], bind: a })
+    if (a && !a.exportable) sections.push({ id: 'template', name: '千星绑定', rows: [], bind: a })
   }
   return { title, hint, sections }
 })
@@ -463,7 +463,7 @@ function attachSelectionAsDecorations() {
     project.value.nodes = project.value.nodes.filter((n) => !removeIds.has(n.id))
   })
   select([host.id])
-  notify(`已将 ${additions.length} 个物件挂接为「${host.name}」的装饰物`)
+  notify(`已将 ${additions.length} 个物件挂接为 ${host.name} 的装饰物`)
 }
 
 async function copyText(text: string) {
@@ -507,7 +507,7 @@ async function bind(a: CatalogAsset) {
     </header>
     <label v-if="panel.sections.length" class="search"
       ><span data-icon="search"><StudioIcon name="search" /></span
-      ><input id="property-search" type="search" v-model="search" placeholder="筛选属性…" aria-label="筛选属性"
+      ><input id="property-search" type="search" v-model="search" placeholder="筛选属性..." aria-label="筛选属性"
     /></label>
     <div id="object-inspector" class="object-inspector">
       <details

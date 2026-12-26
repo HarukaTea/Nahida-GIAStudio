@@ -93,7 +93,7 @@ namespace AppHostPatcher
                 }
 
                 // Prefer an exact bare-dll match (fresh apphost). Do not match the dll name
-                // as a suffix of bin\...\dll — that stacked bin\ on every build.ps1 run.
+                // as a suffix of bin\...\dll - that stacked bin\ on every build.ps1 run.
                 int offset = GetOffset(apphostExeBytes, origPathBytes, requirePathStart: true);
                 if (offset < 0)
                 {

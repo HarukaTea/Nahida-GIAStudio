@@ -165,7 +165,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   function loadStatus() {
     const pending = loads.size + Number(terrainLoading)
     ui.loadStatus = pending
-      ? `载入模型 ${pending}…`
+      ? `载入模型 ${pending}...`
       : modelErrors.size
         ? `${modelErrors.size} 个模型预览失败`
         : '模型已就绪'
@@ -863,11 +863,11 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   viewSelector.append(lineLayer, knobLayer)
   const viewAxes = [
     ['right', '右 X', 'X', '#e86a5e'],
-    ['left', '左 −X', '−X', '#e86a5e'],
+    ['left', '左 -X', '-X', '#e86a5e'],
     ['top', '顶 Y', 'Y', '#7ec868'],
-    ['bottom', '底 −Y', '−Y', '#7ec868'],
+    ['bottom', '底 -Y', '-Y', '#7ec868'],
     ['front', '前 Z', 'Z', '#5ca8ff'],
-    ['back', '后 −Z', '−Z', '#5ca8ff'],
+    ['back', '后 -Z', '-Z', '#5ca8ff'],
   ].map(([view, name, label, color]) => {
     const line = svgElement('line', { x1: 39, y1: 39, stroke: color, 'stroke-width': 2 })
     const handle = svgElement('g', { role: 'button', tabindex: 0, 'aria-label': name })
@@ -922,7 +922,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     output.name = snapshot.name
     terrain.name = terrainGroup.name
     ui.exportingGlb = true
-    notify('正在整理场景模型与贴图…')
+    notify('正在整理场景模型与贴图...')
     try {
       // The exporter reads textures asynchronously. Its snapshot owns references until parsing finishes.
       const jobs = snapshot.nodes
@@ -951,7 +951,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       const result = await new GLTFExporter().parseAsync(output, { binary: true, onlyVisible: true })
       if (!(result instanceof ArrayBuffer)) throw Error('GLB 编码失败')
       download(result, safeName(output.name) + '.glb', 'model/gltf-binary')
-      notify('GLB 已导出 · ' + count + ' 个可见物件 · ' + (result.byteLength / 1048576).toFixed(2) + ' MiB')
+      notify('GLB 已导出 | ' + count + ' 个可见物件 | ' + (result.byteLength / 1048576).toFixed(2) + ' MiB')
     } catch (e) {
       notify('GLB 导出：' + messageOf(e), true)
     } finally {

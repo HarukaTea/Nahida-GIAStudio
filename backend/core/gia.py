@@ -24,7 +24,7 @@ SLOTS=0xfffff
 
 class ExportBlocked(ValueError):
     def __init__(self,blocked):
-        super().__init__('场景含有未绑定游戏模板编号的模型；请绑定编号、隐藏这些物件，或先保存工程。')
+        super().__init__('场景含有未绑定游戏模板编号的模型，请绑定编号，隐藏这些物件，或先保存工程。')
         self.blocked=blocked
 
 def payload(fields,container,kind,field):
@@ -52,7 +52,7 @@ def check(blob,expected=None,*,expected_space='native'):
     try:
         return _check(blob,expected,expected_space)
     except (w.WireError, struct.error, UnicodeDecodeError) as exc:
-        raise ValueError('GIA 校验失败：字段截断、格式或文字编码无效') from exc
+        raise ValueError('GIA 校验失败：字段截断，格式或文字编码无效') from exc
 
 def _check(blob,expected,expected_space):
     if expected_space not in ('native','editor'):raise ValueError('Unknown expected coordinate space')
@@ -129,35 +129,35 @@ def _check(blob,expected,expected_space):
 
 LEGACY_IMPORT_STEPS='''NahidaGIAStudio 场景导入说明（旧动态装饰包装模式）
 
-1. 解压，保留 .gia 和导出报告；.nahidagia.json 可在 NahidaGIAStudio 继续编辑。
+1. 解压，保留 .gia 和导出报告，.nahidagia.json 可在 NahidaGIAStudio 继续编辑。
 2. 将 .gia 放入原神 Beyond_Local_Export 文件夹，常见位置：
    %USERPROFILE%\\AppData\\LocalLow\\miHoYo\\原神\\BeyondLocal\\Beyond_Local_Export
-3. 在千星奇域编辑器的“资产导入导出管理 → 加载外部资产”中加载。
-4. 放置本文件的场景父实体。父级缩放为 0.01，子物件已经补偿，整体世界尺寸不变；不要手动把父级改成 1。超过 999 组件时保持各组原点和缩放一致。
-5. 首次使用先导入 examples 中的坐标校准场景，检查方向、尺寸、材质与碰撞。
+3. 在千星奇域编辑器的资产导入导出管理 > 加载外部资产中加载。
+4. 放置本文件的场景父实体。父级缩放为 0.01，子物件已经补偿，整体世界尺寸不变，不要手动把父级改成 1。超过 999 组件时保持各组原点和缩放一致。
+5. 首次使用先导入 examples 中的坐标校准场景，检查方向，尺寸，材质与碰撞。
 
 本文件引用游戏内的模板编号，不包含自定义 FBX/GLB 的上传。AI 新资产通过原生基元组合生成。
-文件结构、编号、父子引用与变换已经本工具回读验证；游戏内实际接受情况仍需在原生编辑器检查。
-角色、交互机关等模板的行为并不由本工具生成；这里的导出目标是装饰场景。
+文件结构，编号，父子引用与变换已经本工具回读验证，游戏内实际接受情况仍需在原生编辑器检查。
+角色，交互机关等模板的行为并不由本工具生成，这里的导出目标是装饰场景。
 自定义编号绑定未经官方目录确认，会列在报告中。未知编号会导致游戏拒绝资产，请先做小规模导入测试。
-工程坐标采用右手 Y-UP、度数、Rz·Ry·Rx；生成 GIA 时转换到游戏左手系。components.json 是工程坐标，native-components.json 是转换后的 GIA 世界坐标。
+工程坐标采用右手 Y-UP，度数，Rz*Ry*Rx，生成 GIA 时转换到游戏左手系。components.json 是工程坐标，native-components.json 是转换后的 GIA 世界坐标。
 默认游戏地面为 Y=0。将场景放到其他地形时，请整体移动父实体，使基座高于原地面，避免共面闪烁。
 预览材质为近似效果，特殊着色器以游戏实际效果为准。
 '''
 
 IMPORT_STEPS='''NahidaGIAStudio 静态布景导入说明
 
-1. 解压，保留 .gia、.nahidagia.json 和检查报告。
+1. 解压，保留 .gia，.nahidagia.json 和检查报告。
 2. 将 .gia 放入：
    %USERPROFILE%\\AppData\\LocalLow\\miHoYo\\原神\\BeyondLocal\\Beyond_Local_Export
-3. 在千星编辑器“资产导入导出管理 → 加载外部资产”中载入。
-4. 本文件包含独立静态单位，不使用动态父实体挂接模型。保留各物件写入的位置、旋转和缩放，不套用旧版父级 0.01 的操作。
-5. 若要整体调整布局，请在编辑器多选这些静态物件一起移动，保持相对位置。当前已核对文件内的世界变换；具体原生批量放置流程与实际负载仍需实机确认。
+3. 在千星编辑器资产导入导出管理 > 加载外部资产中载入。
+4. 本文件包含独立静态单位，不使用动态父实体挂接模型。保留各物件写入的位置，旋转和缩放，不套用旧版父级 0.01 的操作。
+5. 若要整体调整布局，请在编辑器多选这些静态物件一起移动，保持相对位置。当前已核对文件内的世界变换，具体原生批量放置流程与实际负载仍需实机确认。
 
-固定布景默认静态导出。需要运动、组件、节点图或交互行为时，另行配置适用的动态单位；本文件不实现这些行为。
-默认优先引用现有完整原生模型，保留原材质；手动制作的基元造型按各组件展开为静态单位。
+固定布景默认静态导出。需要运动，组件，节点图或交互行为时，另行配置适用的动态单位，本文件不实现这些行为。
+默认优先引用现有完整原生模型，保留原材质，手动制作的基元造型按各组件展开为静态单位。
 未绑定模板编号会阻止导出，不猜测编号。原生水体和专有着色器的外部预览仅近似显示。
-普通实体模板与已知字段来自固定版本 Miliastra-Tools；检查不等同于已测得游戏负载降幅。
+普通实体模板与已知字段来自固定版本 Miliastra-Tools，检查不等同于已测得游戏负载降幅。
 components.json 使用工程右手 Y-UP 坐标，native-components.json 使用游戏左手 Y-UP 坐标。
 '''
 
@@ -183,12 +183,12 @@ def export_scene(scene,catalog,directory,*,mode='static_entities',anti_z_fight=F
         dec_start=start(DECOR,total_decs) if total_decs else None
         encoded=build_static_gia(native,gia,name,start(ENTITY,len(objects)),decoration_id_start=dec_start)
         group_records=[]
-        notes=['固定布景默认导出为独立静态单位，无动态父级和缩放补偿','保持各物件世界位置、旋转、缩放、颜色材质、装饰物列表和碰撞设置','原生模板引用不上传外部网格','原生导入、批量放置与实际负载尚待复验']
+        notes=['固定布景默认导出为独立静态单位，无动态父级和缩放补偿','保持各物件世界位置，旋转，缩放，颜色材质，装饰物列表和碰撞设置','原生模板引用不上传外部网格','原生导入，批量放置与实际负载尚待复验']
     else:
-        groups=[DecorationGroup(parent_position=(0,0,0),parent_scale=(.01,.01,.01),objects=tuple(native[i:i+999]),parent_name=f'{name} · {i//999+1:02d}') for i in range(0,len(native),999)]
+        groups=[DecorationGroup(parent_position=(0,0,0),parent_scale=(.01,.01,.01),objects=tuple(native[i:i+999]),parent_name=f'{name} - {i//999+1:02d}') for i in range(0,len(native),999)]
         encoded=build_decorated_gia(objects=native,decoration_template_path=ROOT/'vendor/miliastra_tools/Template/GPT2Gia_decorations.gia',output_path=gia,max_per_parent=999,entity_id_start=start(ENTITY,len(groups)),decoration_id_start=start(DECOR,len(objects)),wrapper_static=False,wrapper_collision=False,wrapper_climb=False,decoration_groups=groups,wrapper_mode='SHRINK_HIDE',wrapper_hidden_scale=.01)
         group_records=[{k:p[k] for k in ('name','parent_id','position','rotation','scale','decoration_count')} for p in encoded['parents']]
-        notes=['旧动态装饰包装兼容模式，不是固定布景的默认导出','父级缩放0.01且子变换补偿；仅此旧模式遵循父级缩放规则','原生编辑器负载需另行实测']
+        notes=['旧动态装饰包装兼容模式，不是固定布景的默认导出','父级缩放0.01且子变换补偿，仅此旧模式遵循父级缩放规则','原生编辑器负载需另行实测']
     if anti_z_fight:
         if mode=='static_entities':
             notes[1]='以防闪烁调整后的组件清单校验世界变换，保留原碰撞设置'

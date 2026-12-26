@@ -44,7 +44,7 @@ function navigate(e: KeyboardEvent, key: string) {
 <template>
   <header class="topbar">
     <button class="file-button" popovertarget="file-menu" aria-haspopup="menu">
-      文件 (File)<span data-icon="chevronDown"><StudioIcon name="chevronDown" /></span>
+      文件<span data-icon="chevronDown"><StudioIcon name="chevronDown" /></span>
     </button>
     <div class="quick-access">
       <button

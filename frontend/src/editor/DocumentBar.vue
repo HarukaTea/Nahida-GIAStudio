@@ -36,7 +36,7 @@ const rows = computed(() =>
       active,
       dirty: cached?.dirty,
       status,
-      title: [name, count + ' 个物件', terrain ? '含地形' : '无地形', status].join(' · '),
+      title: [name, count + ' 个物件', terrain ? '含地形' : '无地形', status].join(' | '),
     }
   }),
 )
@@ -123,8 +123,8 @@ function key(e: KeyboardEvent, id: string) {
       id="window-switcher"
       popovertarget="window-menu"
       aria-haspopup="menu"
-      :title="'切换场景窗口 · ' + rows.length + ' 个已打开'"
-      :aria-label="'切换场景窗口 · ' + rows.length + ' 个已打开'"
+      :title="'切换场景窗口 | ' + rows.length + ' 个已打开'"
+      :aria-label="'切换场景窗口 | ' + rows.length + ' 个已打开'"
     >
       <span id="open-scene-count">{{ rows.length }}</span
       ><span data-icon="chevronDown"><StudioIcon name="chevronDown" /></span>
@@ -137,7 +137,7 @@ function key(e: KeyboardEvent, id: string) {
         :title="tab.title"
         @click="activateScene(tab.id)"
       >
-        {{ tab.name }} · {{ tab.count }} 个物件{{ tab.dirty ? ' · ' + tab.status : '' }}
+        {{ tab.name }} | {{ tab.count }} 个物件{{ tab.dirty ? ' | ' + tab.status : '' }}
       </button>
     </div>
     <span id="viewport-tool">{{ toolLabel }}</span>

@@ -12,16 +12,16 @@ import type { AtmosphereMode } from '../types'
         data-option="xray"
         v-model="shadingOptions.xray"
         @change="engine?.refreshShading(['solid', 'wireframe'].includes(shadingOptions.mode))"
-      />透视线框 X-Ray</label
+      />透视线框</label
     >
     <label data-for="solid" :hidden="shadingOptions.mode !== 'solid'"
-      >颜色 Color<select
+      >颜色<select
         data-option="color"
         v-model="shadingOptions.color"
         @change="engine?.refreshShading(['solid', 'wireframe'].includes(shadingOptions.mode))"
       >
-        <option value="studio">工作室单色 Studio</option>
-        <option value="object">物件颜色 Object</option>
+        <option value="studio">工作室单色</option>
+        <option value="object">物件颜色</option>
       </select></label
     >
     <label data-for="solid" :hidden="shadingOptions.mode !== 'solid'"
@@ -30,17 +30,17 @@ import type { AtmosphereMode } from '../types'
         data-option="cavity"
         v-model="shadingOptions.cavity"
         @change="engine?.refreshShading(['solid', 'wireframe'].includes(shadingOptions.mode))"
-      />轮廓增强 Cavity / Edge</label
+      />轮廓增强</label
     >
     <label data-for="material" :hidden="shadingOptions.mode !== 'material'"
-      >LookDev 环境<select
+      >材质预览环境<select
         data-option="lookdev"
         v-model="shadingOptions.lookdev"
         @change="engine?.refreshShading(['solid', 'wireframe'].includes(shadingOptions.mode))"
       >
-        <option value="studio">标准工作室 Studio</option>
-        <option value="bright">明亮户外 Bright</option>
-        <option value="contrast">高对比度 Contrast</option>
+        <option value="studio">标准工作室</option>
+        <option value="bright">明亮户外</option>
+        <option value="contrast">高对比度</option>
       </select></label
     >
     <label data-for="toon" :hidden="shadingOptions.mode !== 'toon'"
@@ -49,7 +49,7 @@ import type { AtmosphereMode } from '../types'
         data-option="outline"
         v-model="shadingOptions.outline"
         @change="engine?.refreshShading(false)"
-      />轮廓线 Outline</label
+      />轮廓线</label
     >
     <label data-for="toon" :hidden="shadingOptions.mode !== 'toon'"
       ><input
@@ -57,7 +57,7 @@ import type { AtmosphereMode } from '../types'
         data-option="bloom"
         :checked="shadingOptions.bloom !== false"
         @change="shadingOptions.bloom = ($event.target as HTMLInputElement).checked; engine?.refreshShading(false)"
-      />泛光与光束 Bloom</label
+      />泛光与光束</label
     >
     <label data-for="toon" :hidden="shadingOptions.mode !== 'toon'"
       ><input
@@ -65,7 +65,7 @@ import type { AtmosphereMode } from '../types'
         data-option="wind"
         :checked="shadingOptions.wind !== false"
         @change="shadingOptions.wind = ($event.target as HTMLInputElement).checked; engine?.refreshShading(false)"
-      />植被风动 Wind</label
+      />植被风动</label
     >
     <label data-for="rendered" :hidden="!usesSceneLighting(shadingOptions.mode)"
       ><input
@@ -73,10 +73,10 @@ import type { AtmosphereMode } from '../types'
         data-option="shadows"
         v-model="shadingOptions.shadows"
         @change="engine?.refreshShading(false)"
-      />阴影 Shadows</label
+      />阴影</label
     >
     <label
-      >场景光照预设 Atmosphere<select
+      >场景光照预设<select
         id="shading-atmosphere"
         :value="project.settings.atmosphere"
         @change="setAtmosphere(($event.target as HTMLSelectElement).value as AtmosphereMode)"

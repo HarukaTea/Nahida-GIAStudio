@@ -22,10 +22,10 @@ const names = {
 }
 const formats = {
   codexCli: { label: 'Codex CLI', file: 'codex-mcp.txt' },
-  codexToml: { label: 'Codex · ~/.codex/config.toml', file: 'config.toml' },
+  codexToml: { label: 'Codex - ~/.codex/config.toml', file: 'config.toml' },
   claudeCodeCli: { label: 'Claude Code CLI', file: 'claude-mcp.txt' },
-  mcpServersJson: { label: 'Cursor / Claude / Antigravity / Windsurf · JSON', file: 'mcp-config.json' },
-  vscodeMcpJson: { label: 'VS Code · .vscode/mcp.json', file: 'mcp.json' },
+  mcpServersJson: { label: 'Cursor / Claude / Antigravity / Windsurf - JSON', file: 'mcp-config.json' },
+  vscodeMcpJson: { label: 'VS Code - .vscode/mcp.json', file: 'mcp.json' },
 }
 const snippet = computed(() => status.value?.config[format.value] || '')
 const info = computed(() => status.value?.telemetry)
@@ -38,7 +38,7 @@ const facts = computed(() => {
     服务地址: d.url,
     工作区目录: d.dataDir,
     模型库: c.libraryAvailable ? c.ready + ' / ' + c.total + ' 已绑定' : '仅内置基元',
-    已注册: d.tools.length + ' 工具 · ' + d.resources.length + ' 资源 · ' + d.prompts.length + ' 提示词',
+    已注册: d.tools.length + ' 工具 | ' + d.resources.length + ' 资源 | ' + d.prompts.length + ' 提示词',
   }
 })
 const tables = computed(() => {
@@ -80,7 +80,7 @@ async function test() {
   try {
     report.value = await api<McpSelftestReport>('/api/mcp/selftest', {})
     const r = report.value
-    props.notify('MCP 自检' + (r.ok ? '通过' : '失败') + ' · ' + r.durationMs + ' ms', !r.ok)
+    props.notify('MCP 自检' + (r.ok ? '通过' : '失败') + ' | ' + r.durationMs + ' ms', !r.ok)
     await refresh()
   } catch (e) {
     error.value = messageOf(e)
@@ -112,10 +112,10 @@ defineExpose({ test, refresh })
     最近 MCP 调用
     <strong data-mcp-recent>{{
       info?.callCount
-        ? info.lastTool + ' · ' + info.callCount + ' 次 · ' + new Date(info.lastSeenAt!).toLocaleTimeString()
+        ? info.lastTool + ' | ' + info.callCount + ' 次 | ' + new Date(info.lastSeenAt!).toLocaleTimeString()
         : info
           ? '等待首次调用'
-          : '读取中…'
+          : '读取中...'
     }}</strong>
   </p>
   <h3 v-if="guide">客户端配置</h3>
@@ -152,16 +152,16 @@ defineExpose({ test, refresh })
       {{ guide ? '运行 MCP 握手自检' : '运行连接自检' }}
     </button>
   </div>
-  <pre class="mcp-snippet" data-mcp-snippet>{{ snippet || loadError || '正在读取配置…' }}</pre>
+  <pre class="mcp-snippet" data-mcp-snippet>{{ snippet || loadError || '正在读取配置...' }}</pre>
   <ul class="mcp-results" data-mcp-results aria-live="polite">
-    <li v-if="testing && !report">正在检查连接…</li>
+    <li v-if="testing && !report">正在检查连接...</li>
     <li v-else-if="error" class="error">{{ error }}</li>
     <li v-else-if="report && !guide" :class="{ error: !report.ok }">
-      自检{{ report.ok ? '通过' : '失败' }} · {{ report.durationMs }} ms
+      自检{{ report.ok ? '通过' : '失败' }} | {{ report.durationMs }} ms
     </li>
     <li v-for="c in checks" :key="c.name" :class="{ error: !c.ok }">
       <span v-if="c.ok" class="check-icon" role="img" aria-label="通过"></span>
-      <template v-else>× </template>{{ c.name }} · {{ c.durationMs }} ms{{ c.error ? ' · ' + c.error : '' }}
+      <template v-else>失败 </template>{{ c.name }} | {{ c.durationMs }} ms{{ c.error ? ' | ' + c.error : '' }}
     </li>
   </ul>
   <Teleport v-if="guide" defer to="#mcp-tools"

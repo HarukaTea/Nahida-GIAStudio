@@ -12,7 +12,7 @@ def node(asset,name,position=(0,0,0),scale=(1,1,1),rotation=(0,0,0),color=None,l
 def recipe(idea,kind=None):
     kinds={'bridge':['桥','bridge'],'arch':['门','拱','arch'],'well':['井','well'],'tower':['塔','tower'],'stall':['摊','棚','stall']}
     kind=kind or next((k for k,terms in kinds.items() if any(t in idea.casefold() for t in terms)),'arch')
-    if kind not in kinds:raise ValueError('离线配方支持木桥、拱门、水井、瞭望塔、集市摊位；其他造型请使用模型接口')
+    if kind not in kinds:raise ValueError('离线配方支持木桥，拱门，水井，瞭望塔，集市摊位，其他造型请使用模型接口')
     cs=[];wood='#805c40';stone='#a5aa9e';dark='#4f5d52';cloth='#b55b43'
     def box(name,p,s,color=wood,r=(0,0,0)):cs.append(node('10009001',name,p,s,r,color))
     def cylinder(name,p,s,color=stone,r=(0,0,0)):cs.append(node('10009008',name,p,s,r,color))
@@ -29,13 +29,13 @@ def recipe(idea,kind=None):
         box('横梁',(0,5.0,0),(7,.45,1),wood)
         box('上檐左',(-1.6,5.6,0),(3.6,.3,1.5),cloth,(0,0,9));box('上檐右',(1.6,5.6,0),(3.6,.3,1.5),cloth,(0,0,-9))
         box('牌匾',(0,4.4,-.55),(1.7,.8,.15),wood)
-        name='山林迎客门';description='双柱、飞檐和牌匾组成的入口。'
+        name='山林迎客门';description='双柱，飞檐和牌匾组成的入口。'
     elif kind=='well':
         for i in range(12):
             a=math.tau*i/12;cylinder('井壁石段',(math.cos(a)*1.1,.55,math.sin(a)*1.1),(.55,1.1,.55))
         for x in (-1.6,1.6):box('支架',(x,1.7,0),(.25,3.4,.25))
         box('横梁',(0,3.25,0),(3.6,.25,.3));cylinder('卷轴',(0,2.7,0),(.24,3.2,.24),wood,(0,0,90))
-        box('井水',(0,.2,0),(1.5,.1,1.5),'#579f9d');name='林间水井';description='石砌井圈、木支架和卷轴。'
+        box('井水',(0,.2,0),(1.5,.1,1.5),'#579f9d');name='林间水井';description='石砌井圈，木支架和卷轴。'
     elif kind=='tower':
         for x in (-2,2):
             for z in (-2,2):box('塔脚',(x,3.5,z),(.45,7,.45),dark)
@@ -44,13 +44,13 @@ def recipe(idea,kind=None):
         for z in (-2.3,2.3):box('护栏',(0,7.25,z),(5,1,.2),dark)
         for i in range(12):box('梯阶',(0,.3+i*.5,2.9-i*.06),(1.3,.16,.38))
         cs.append(node('10009009','尖顶',(0,9,0),(6,2.6,6),color=cloth))
-        name='木质瞭望塔';description='四根塔脚、平台、梯阶和锥形顶。'
+        name='木质瞭望塔';description='四根塔脚，平台，梯阶和锥形顶。'
     else:
         for x in (-1.8,1.8):
             for z in (-1,1):box('棚柱',(x,1.5,z),(.16,3,.16),dark)
         box('货台',(0,1,0),(3.6,.3,1.8));box('布棚左',(-1,3.2,0),(2.3,.12,2.8),cloth,(0,0,12));box('布棚右',(1,3.2,0),(2.3,.12,2.8),cloth,(0,0,-12))
         for x in (-1,0,1):box('陈列箱',(x,1.45,0),(.7,.6,.7),wood)
-        name='林间集市摊位';description='布篷、货台与陈列箱。'
+        name='林间集市摊位';description='布篷，货台与陈列箱。'
     return dict(id='custom_'+uid('asset'),name=name,description=description,components=cs,origin='offline',prompt=idea)
 
 FEATURE_WORDS={
@@ -145,7 +145,7 @@ def offline_plan(idea):
     if water:kinds.insert(0,'bridge')
     if not kinds:kinds=['arch']
     title={'ruins':'林荫旧迹','camp':'林溪营地','market':'山间集市','village':'溪畔小聚'}[theme]
-    return bounded_plan(dict(title=title,theme=theme,summary='沿原生石路组织建筑，两侧保留植被缓冲；'+('优先使用原生水体和桥梁连接两岸，水体效果需在游戏中核对。' if water else '原生入口与中心节点建立游览动线。'),width=size,depth=size,buildings=int(houses.group(1)) if houses else (6 if theme=='market' else 4),trees=28 if '森林' in idea or '密林' in idea else 18,rocks=8,water=water,seed=int(hashlib.sha256(idea.encode()).hexdigest()[:7],16),zones=[dict(name='入口',purpose='从现有完整门楼中选用，保留原生模型'),dict(name='生活区' if theme!='ruins' else '遗迹区',purpose='原生建筑沿步道错落分布'),dict(name='自然缓冲',purpose='树木与岩石避让主路和建筑')],nativeFeatures=kinds,prompt=idea,mode='offline'))
+    return bounded_plan(dict(title=title,theme=theme,summary='沿原生石路组织建筑，两侧保留植被缓冲，'+('优先使用原生水体和桥梁连接两岸，水体效果需在游戏中核对。' if water else '原生入口与中心节点建立游览动线。'),width=size,depth=size,buildings=int(houses.group(1)) if houses else (6 if theme=='market' else 4),trees=28 if '森林' in idea or '密林' in idea else 18,rocks=8,water=water,seed=int(hashlib.sha256(idea.encode()).hexdigest()[:7],16),zones=[dict(name='入口',purpose='从现有完整门楼中选用，保留原生模型'),dict(name='生活区' if theme!='ruins' else '遗迹区',purpose='原生建筑沿步道错落分布'),dict(name='自然缓冲',purpose='树木与岩石避让主路和建筑')],nativeFeatures=kinds,prompt=idea,mode='offline'))
 
 def offline_scene(plan,catalog):
     p=bounded_plan(plan);rng=random.Random(p['seed']);s=empty(p['title']);s['design']=p
@@ -223,9 +223,9 @@ def offline_scene(plan,catalog):
             a=waters[0]
             if a['id']=='10005106':ns.append(node(a['id'],'原生浅水带',(0,.02,0),(w,.08,7.7),layer='原生水体'))
             else:ns.append(node(a['id'],a['name'],layer='原生水体'))
-            notes.append('已引用原生水体；网页水材质仅近似显示，浅水带的游戏内效果需复验。深河道需在原生地形工具中开挖。')
+            notes.append('已引用原生水体，网页水材质仅近似显示，浅水带的游戏内效果需复验。深河道需在原生地形工具中开挖。')
         else:notes.append('缺少可导出的原生水体：保留溪流区域，未使用蓝色白模代替。')
-    notes.append('沿用游戏已有地面；原始地块编号未确认，不生成白模基座。')
+    notes.append('沿用游戏已有地面，原始地块编号未确认，不生成白模基座。')
     s['design']['notes']=notes
     return validate(s,catalog)
 
@@ -247,7 +247,7 @@ class Provider:
             if not model:raise ValueError('请填写模型名称')
             token_parameter=c.get('tokenParameter',self.token_parameter);limit=c.get('maxTokens',self.max_tokens)
             if token_parameter not in ('max_tokens','max_completion_tokens'):raise ValueError('输出长度参数无效')
-            if isinstance(limit,bool) or not isinstance(limit,int) or not 1024<=limit<=32768:raise ValueError('输出 token 上限应在 1024–32768 之间')
+            if isinstance(limit,bool) or not isinstance(limit,int) or not 1024<=limit<=32768:raise ValueError('输出 token 上限应在 1024-32768 之间')
             self.base=base;self.model=model;self.json_mode=bool(c.get('jsonMode',True))
             self.token_parameter=token_parameter;self.max_tokens=limit
             if 'apiKey' in c and c['apiKey']:
@@ -275,11 +275,11 @@ class Provider:
                 response=json.loads(raw)
         except urllib.error.HTTPError as e:
             # Never echo provider bodies: they can include request data or secrets.
-            raise ValueError(f'模型接口返回 HTTP {e.code}；检查地址、模型、密钥和 JSON 模式') from e
-        except (urllib.error.URLError,TimeoutError,OSError) as e:raise ValueError('无法连接模型接口或请求超时；检查服务是否运行与接口地址') from e
+            raise ValueError(f'模型接口返回 HTTP {e.code}，请检查地址，模型，密钥和 JSON 模式') from e
+        except (urllib.error.URLError,TimeoutError,OSError) as e:raise ValueError('无法连接模型接口或请求超时，请检查服务是否运行与接口地址') from e
         try:
             choice=response['choices'][0]
-            if choice.get('finish_reason')=='length':raise ValueError('模型输出达到长度上限；请在设置中调大输出 token 上限，或减少物件数量')
+            if choice.get('finish_reason')=='length':raise ValueError('模型输出达到长度上限，请在设置中调大输出 token 上限，或减少物件数量')
             if choice['message'].get('refusal'):raise ValueError('模型拒绝了这次生成，请调整描述')
             content=choice['message']['content']
         except (KeyError,IndexError,TypeError) as e:raise ValueError('接口响应缺少 choices[0].message.content') from e
@@ -289,8 +289,8 @@ class Provider:
         except json.JSONDecodeError as e:raise ValueError('模型没有返回有效 JSON，请启用 JSON 模式或换用支持结构化输出的模型') from e
 
 PLAN_SYSTEM='''你是 NahidaGIAStudio 的千星场景设计师。仅返回 JSON，不写代码。优先复用千星已有的完整原生资产，不能用白模/基元拼搭替代现成资源。将想法转成可审核草案。字段：title 中文名, summary 设计思路, theme(village/camp/market/ruins), width/depth 24..200, buildings 0..30, trees 0..160, rocks 0..80, water 布尔, seed 整数, zones [{name,purpose}], nativeFeatures [bridge/arch/well/tower/stall]（这是检索完整原生模型的需求，不是基元配方）。缺资源留为待补充项。保留用户约束，不许声称已在游戏中创建。'''
-SCENE_SYSTEM='''你是 NahidaGIAStudio 的千星外部场景设计师。仅返回 nahidagia/1 JSON 工程，不写代码。字段 schema="nahidagia/1",name,nodes,definitions。nodes每项{id唯一字符串,assetId字符串,name,position:[x,y,z],rotation:[x,y,z],scale:[x,y,z],layer}。Y向上，旋转度数 Rz*Ry*Rx，默认现有地面Y=0。仅使用给定目录里的完整原生模型；禁止10009001..10009011、基元别名、白模及由基元组成的definitions。模型、材质保持原样，不添加color。可以用definitions给完整原生资产分组，不能借分组绕过基元禁用。桥、入口、摊位、道路都先选已有模型。目录没有的地形或独特造型，省略并通过notes字符串列表列出缺项，不要用盒子假装。水体仅选真实WaterObject模板，外部材质近似、游戏效果需核对；深河道留给游戏地形工具。最多250顶层物件、800展开组件。避免穿插，保留主路、间距和分区。'''
-ASSET_SYSTEM='''你是 NahidaGIAStudio 的千星原生基元造型师。仅返回 JSON {name,description,components:[{id,assetId,name,position:[x,y,z],rotation:[x,y,z],scale:[x,y,z],color:"#RRGGBB"}]}。只可用给出的基元ID（10009001..10009011），最多160组件。Y向上，旋转度数 Rz*Ry*Rx，单位尺寸，中心原点，底部落在Y=0。生成可辨识的完整组合模型，分层细节，和谐配色。不要输出外部网格、纹理URL、代码或占位文字。'''
+SCENE_SYSTEM='''你是 NahidaGIAStudio 的千星外部场景设计师。仅返回 nahidagia/1 JSON 工程，不写代码。字段 schema="nahidagia/1",name,nodes,definitions。nodes每项{id唯一字符串,assetId字符串,name,position:[x,y,z],rotation:[x,y,z],scale:[x,y,z],layer}。Y向上，旋转度数 Rz*Ry*Rx，默认现有地面Y=0。仅使用给定目录里的完整原生模型，禁止10009001..10009011，基元别名，白模及由基元组成的definitions。模型，材质保持原样，不添加color。可以用definitions给完整原生资产分组，不能借分组绕过基元禁用。桥，入口，摊位，道路都先选已有模型。目录没有的地形或独特造型，省略并通过notes字符串列表列出缺项，不要用盒子假装。水体仅选真实WaterObject模板，外部材质近似，游戏效果需核对，深河道留给游戏地形工具。最多250顶层物件，800展开组件。避免穿插，保留主路，间距和分区。'''
+ASSET_SYSTEM='''你是 NahidaGIAStudio 的千星原生基元造型师。仅返回 JSON {name,description,components:[{id,assetId,name,position:[x,y,z],rotation:[x,y,z],scale:[x,y,z],color:"#RRGGBB"}]}。只可用给出的基元ID（10009001..10009011），最多160组件。Y向上，旋转度数 Rz*Ry*Rx，单位尺寸，中心原点，底部落在Y=0。生成可辨识的完整组合模型，分层细节，和谐配色。不要输出外部网格，纹理URL，代码或占位文字。'''
 
 def context(catalog,idea):
     assets=[];seen=set()
@@ -329,7 +329,7 @@ def generate_scene(plan,mode,catalog,provider):
     from .scene import flatten
     flat,blocked=flatten(s,catalog)
     if blocked:raise ValueError('模型选择了未绑定资产，请调整想法后重新生成')
-    if any(not is_native_model(catalog.by_id[o['asset_id']]) for o in flat):raise ValueError('场景生成只使用完整原生资产，不能用基元或白模替代；独特新造型请单独开启基元补充。')
+    if any(not is_native_model(catalog.by_id[o['asset_id']]) for o in flat):raise ValueError('场景生成只使用完整原生资产，不能用基元或白模替代，独特新造型请单独开启基元补充。')
     if len(s['nodes'])>250 or len(flat)>800:raise ValueError('模型生成的场景超出 AI 预算，请缩小场景')
     notes=s.pop('notes',[])
     if isinstance(notes,list):p['notes']=[str(n)[:400] for n in notes[:20]]
@@ -344,14 +344,14 @@ def generate_asset(idea,mode,provider,catalog,allow_primitives=False):
     if matches:
         a=matches[0]
         return dict(id=a['id'],name=a['name'],templateId=a['templateId'],origin='native',nativeModel=True,description='使用目录中的完整原生模型与材质')
-    if not allow_primitives:raise ValueError('未找到匹配的完整原生资产。需要独特新造型时，可明确开启“无匹配原生资产时允许基元补充”。')
+    if not allow_primitives:raise ValueError('未找到匹配的完整原生资产。需要独特新造型时，可明确开启无匹配原生资产时允许基元补充。')
     if mode=='offline':
         kind=feature_kind(idea)
-        if kind not in ('bridge','arch','well','tower','stall'):raise ValueError('离线基元配方不支持这个独特造型；请使用已配置的 AI 模型，或继续查找原生资产。')
+        if kind not in ('bridge','arch','well','tower','stall'):raise ValueError('离线基元配方不支持这个独特造型，请使用已配置的 AI 模型，或继续查找原生资产。')
         return recipe(idea,kind)
     from .catalog import PRIMITIVES
     a=provider.ask(ASSET_SYSTEM,dict(idea=idea,nativeSearch='no matching complete native model',primitives=[dict(assetId=str(k),name=v[0]) for k,v in PRIMITIVES.items()]))
-    if not isinstance(a,dict) or not isinstance(a.get('components'),list) or not 1<=len(a['components'])<=160:raise ValueError('模型须返回 1–160 个基元组件')
+    if not isinstance(a,dict) or not isinstance(a.get('components'),list) or not 1<=len(a['components'])<=160:raise ValueError('模型须返回 1-160 个基元组件')
     for c in a['components']:
         if str(c.get('assetId')) not in {str(k) for k in PRIMITIVES}:raise ValueError('生成资产只能使用原生基元')
         c['id']=uid()

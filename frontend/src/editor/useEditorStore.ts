@@ -38,15 +38,15 @@ export const defaultShading: ShadingOptions = {
   wind: true,
 }
 export const shadingNames = {
-  wireframe: '线框 Wireframe',
-  solid: '实体 Solid',
-  material: '材质预览 Material Preview',
-  rendered: '渲染 Rendered',
-  toon: '原神风格 Genshin',
+  wireframe: '线框',
+  solid: '实体',
+  material: '材质预览',
+  rendered: '渲染',
+  toon: '原神风格',
 }
 export const project = shallowRef<ProjectDocument>({
   schema: 'nahidagia/1',
-  name: '载入场景…',
+  name: '载入场景...',
   settings: { snap: 1, rotateSnap: 15, atmosphere: 'studio' },
   nodes: [],
   definitions: {},
@@ -86,7 +86,7 @@ export const ui = shallowReactive({
 export const toolLabel = computed(
   () =>
     ({ select: '选择', translate: '移动', rotate: '旋转', scale: '缩放' })[ui.tool] +
-    ' · ' +
+    ' | ' +
     (project.value.settings.snap ? '吸附 ' + project.value.settings.snap + ' m' : '自由移动'),
 )
 export const telemetry = shallowRef<McpTelemetry>(),
@@ -402,11 +402,11 @@ const primitives: Record<string, IconName> = {
   wirecylinder: 'wirecylinder',
 }
 export function classFor(id: string): [string, IconName] {
-  if (project.value.definitions[id]) return ['Model', 'model']
+  if (project.value.definitions[id]) return ['组合模型', 'model']
   const p = assets.get(id)?.primitive
   return p
-    ? [p.startsWith('pyramid') ? 'WedgePart' : 'Part', primitives[p] || 'part']
-    : ['MeshPart', 'meshpart']
+    ? [p.startsWith('pyramid') ? '棱锥部件' : '基础部件', primitives[p] || 'part']
+    : ['网格模型', 'meshpart']
 }
 type Counts = { native: number; primitive: number; unbound: number }
 export function composition(id: string, memo = new Map<string, Counts>()): Counts {
@@ -430,8 +430,8 @@ export function composition(id: string, memo = new Map<string, Counts>()): Count
   return result
 }
 export function assetSource(id: string) {
-  if (id === 'template:10005018') return '原生空模型 · EmptyBase'
-  if (id.startsWith('template:')) return '原生模板 · 代理预览'
+  if (id === 'template:10005018') return '原生空模型'
+  if (id.startsWith('template:')) return '原生模板（代理预览）'
   if (!project.value.definitions[id]) {
     const a = assets.get(id)
     return a?.primitive ? '原生基元' : a?.exportable ? '原生模型' : '待绑定模型'
@@ -692,7 +692,7 @@ export async function boot() {
     ui.loading = false
     if (!data.catalogStatus.libraryAvailable)
       notify(window.chrome?.webview
-        ? '当前可使用内置基元。下次启动时可选择「下载并安装」获取模型资源包。'
+        ? '当前可使用内置基元。下次启动时可选择下载并安装获取模型资源包。'
         : '未找到素材库，请检查素材库目录 ' + data.catalogStatus.assetRoot, true)
     let eventSeq = 0,
       polling = false

@@ -55,40 +55,40 @@ function toggle(layer: string) {
     </header>
     <label class="search"
       ><span data-icon="search"><StudioIcon name="search" /></span
-      ><input id="outliner-search" v-model="search" placeholder="筛选 Workspace…" aria-label="筛选场景物件"
+      ><input id="outliner-search" v-model="search" placeholder="筛选场景物件..." aria-label="筛选场景物件"
     /></label>
     <div id="outliner" class="outliner">
       <div class="tree-root">
         <button
           class="tree-arrow"
-          aria-label="展开或折叠 Workspace"
+          aria-label="展开或折叠场景工作区"
           :aria-expanded="rootExpanded || !!query"
           @click="rootExpanded = !rootExpanded"
         >
           <StudioIcon :name="rootExpanded || query ? 'chevronDown' : 'chevronRight'" /></button
-        ><button class="tree-branch" @click="select([])"><StudioIcon name="workspace" />Workspace</button
+        ><button class="tree-branch" @click="select([])"><StudioIcon name="workspace" />场景工作区</button
         ><button class="add-part" title="插入长方体" aria-label="插入长方体" @click="placeAsset('10009001')">
           <StudioIcon name="plusCircle" />
         </button>
       </div>
       <template v-if="rootExpanded || query"
         ><button
-          v-if="'lighting · 场景效果'.includes(query)"
+          v-if="'场景效果 lighting'.includes(query)"
           class="tree-special"
           :class="{ selected: ui.special === 'lighting' }"
           data-special="lighting"
           @click="inspectSpecial('lighting')"
         >
-          <StudioIcon name="sun" />Lighting · 场景效果
+          <StudioIcon name="sun" />场景效果
         </button>
         <button
-          v-if="project.terrain && ('terrain · ' + project.terrain.name).toLowerCase().includes(query)"
+          v-if="project.terrain && ('地形 ' + project.terrain.name + ' terrain').toLowerCase().includes(query)"
           class="tree-special"
           :class="{ selected: ui.special === 'terrain' }"
           data-special="terrain"
           @click="inspectSpecial('terrain')"
         >
-          <StudioIcon name="layers" />Terrain · {{ project.terrain.name }}
+          <StudioIcon name="layers" />地形 - {{ project.terrain.name }}
         </button>
         <template v-for="[layer, nodes] in groups" :key="layer"
           ><div class="tree-folder">

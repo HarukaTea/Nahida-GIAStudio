@@ -11,7 +11,7 @@ export const clients = {
   vscode: [['.vscode/mcp.json', 'vscodeMcpJson']],
 } as const
 export const kickstart =
-  '先调用 editor_status 和 level_design_guide，沿用我的需求，每轮补齐两三个关键问题。给出带尺寸、分区和动线的二维平面，待我确认后搭建。用 catalog_search 和 catalog_inspect 核实完整原生模型与尺寸，scene_get 读取 revision，再分区用 scene_patch 增量提交。发生 409 时重读并合并。用 scene_validate 检查重叠、剪切和未绑定物件，确认可导出后再调用 scene_export。'
+  '先调用 editor_status 和 level_design_guide，沿用我的需求，每轮补齐两三个关键问题。给出带尺寸，分区和动线的二维平面，待我确认后搭建。用 catalog_search 和 catalog_inspect 核实完整原生模型与尺寸，scene_get 读取 revision，再分区用 scene_patch 增量提交。发生 409 时重读并合并。用 scene_validate 检查重叠，剪切和未绑定物件，确认可导出后再调用 scene_export。'
 
 export async function copyText(
   text: string,

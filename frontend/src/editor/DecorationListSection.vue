@@ -144,7 +144,7 @@ function detachDecoration(d: DecorationNode) {
       if (!props.node.decorations.length) delete props.node.decorations
     }
   })
-  notify(`已将装饰物「${d.name}」拆出为独立物件`)
+  notify(`已将装饰物 ${d.name} 拆出为独立物件`)
 }
 
 function setAxis(d: DecorationNode, key: 'position' | 'rotation' | 'scale', idx: number, raw: string) {
@@ -472,7 +472,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
         <input
           v-model="pickerQuery"
           type="search"
-          placeholder="搜索可导出的模型或基元…"
+          placeholder="搜索可导出的模型或基元..."
           aria-label="搜索装饰物模型"
         />
         <div class="deco-picker-list">

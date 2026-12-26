@@ -128,7 +128,7 @@ function saveStringList(key: string, items: string[]) {
 function formatDims(dims: [number, number, number] | null): string {
   if (!dims) return ''
   const fmt = (n: number) => (n >= 10 ? n.toFixed(0) : n >= 1 ? n.toFixed(1) : n.toFixed(2))
-  return `${fmt(dims[0])}×${fmt(dims[1])}×${fmt(dims[2])}m`
+  return `${fmt(dims[0])}x${fmt(dims[1])}x${fmt(dims[2])}m`
 }
 
 function formatShortSize(dims: [number, number, number] | null): string {
@@ -468,7 +468,7 @@ const selectedRow = computed<ToolboxRow | null>(() => {
   return rows.value[0] || null
 })
 
-// Virtualized scrolling — smooth across all 3,412 items with zero "Load more" clicks
+// Virtualized scrolling - smooth across all 3,412 items with zero "Load more" clicks
 const list = ref<HTMLElement>()
 const viewportW = ref(720)
 const viewportH = ref(240)
@@ -631,14 +631,14 @@ const currentCategoryLabel = computed(() => {
         {{
           catalogStatus
             ? catalogStatus.total.toLocaleString() +
-              ' 个本机模型 · ' +
+              ' 个本机模型 | ' +
               catalogStatus.ready.toLocaleString() +
               ' 已绑定'
             : '连接本机模型库'
         }}
       </p>
       <div class="library-hint">
-        <span data-icon="mouse"><StudioIcon name="mouse" /></span> 单击看详情 · 双击或拖入场景
+        <span data-icon="mouse"><StudioIcon name="mouse" /></span> 单击看详情 | 双击或拖入场景
       </div>
       <div class="library-view-switch" role="group" aria-label="资产显示方式">
         <button
@@ -760,7 +760,7 @@ const currentCategoryLabel = computed(() => {
             <input
               id="asset-search"
               v-model="search"
-              placeholder="搜用途/风格/名称，如「稻妻 木屋」「绿草 平顶」「发光 铃铛」"
+              placeholder="搜用途/风格/名称，如 稻妻 木屋，绿草 平顶，发光 铃铛"
               autocomplete="off"
               aria-label="搜索资产"
               @keydown="onSearchKeydown"
@@ -810,12 +810,12 @@ const currentCategoryLabel = computed(() => {
             title="排序方式"
           >
             <option value="default">{{ queryTokens.length ? '按相关度' : '默认排序' }}</option>
-            <option value="size-desc">尺寸：大 → 小</option>
-            <option value="size-asc">尺寸：小 → 大</option>
+            <option value="size-desc">尺寸：从大到小</option>
+            <option value="size-asc">尺寸：从小到大</option>
             <option value="name">名称排序</option>
           </select>
 
-          <label class="ready-filter" :hidden="tab === 'custom'" title="仅显示已绑定游戏模板编号、可直接导出到 GIA 的模型">
+          <label class="ready-filter" :hidden="tab === 'custom'" title="仅显示已绑定游戏模板编号且可直接导出到 GIA 的模型">
             <input id="ready-only" v-model="ready" type="checkbox" />仅可导出
           </label>
 
@@ -848,7 +848,7 @@ const currentCategoryLabel = computed(() => {
             class="chip chip-global"
             @click="category = 'all'; styleFilter = ''"
           >
-            全库找到 {{ globalSearchCount }} 项 → 切换全部
+            全库找到 {{ globalSearchCount }} 项（切换全部）
           </button>
         </div>
 
@@ -929,12 +929,12 @@ const currentCategoryLabel = computed(() => {
             <p class="aside-note">
               {{
                 tab === 'custom'
-                  ? '多选场景物件后点击“组合”，即可在这里复用。'
+                  ? '多选场景物件后点击组合，即可在这里复用。'
                   : category === 'favorites'
                     ? '还没有收藏的模型，点击卡片右上角星标即可收藏常用物件。'
                     : category === 'recent'
                       ? '还没有最近放置的记录，双击或拖入场景后会自动出现在这里。'
-                      : `在「${currentCategoryLabel}」下没有找到匹配的资产。`
+                      : `在 ${currentCategoryLabel} 下没有找到匹配的资产。`
               }}
             </p>
             <div class="empty-actions">

@@ -7,7 +7,7 @@ export const info = shallowRef<WorkflowGuidePayload>(),
   stage = ref('brief'),
   completed = ref<string[]>([])
 export const current = computed(() => info.value?.stages.find((s) => s.id === stage.value))
-export const status = reactive({ text: '正在读取教程…', error: false })
+export const status = reactive({ text: '正在读取教程...', error: false })
 export function notify(text: string, error = false) {
   Object.assign(status, { text, error })
 }

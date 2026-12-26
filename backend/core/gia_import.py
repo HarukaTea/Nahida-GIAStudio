@@ -199,7 +199,7 @@ def import_gia(blob, catalog, filename=None):
             return _read_zip(blob, catalog)
         return _read_gia(blob, catalog, filename)
     except (w.WireError, struct.error, UnicodeDecodeError) as exc:
-        raise ValueError('GIA 数据损坏：字段截断、格式或文字编码无效') from exc
+        raise ValueError('GIA 数据损坏：字段截断，格式或文字编码无效') from exc
 
 
 def _read_gia(blob, catalog, filename):

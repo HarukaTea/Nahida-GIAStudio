@@ -161,7 +161,7 @@ internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string
         }
         var browser = Program.CreateBrowser();
         var title = kind == Destination.Guide ? "MCP 与地编教程" : Uri.UnescapeDataString(uri.Segments.LastOrDefault() ?? "NahidaGIAStudio");
-        var child = Program.CreateWindow(title + " · NahidaGIAStudio", browser);
+        var child = Program.CreateWindow(title + " - NahidaGIAStudio", browser);
         child.Owner = main;
         if (kind == Destination.Guide)
         {

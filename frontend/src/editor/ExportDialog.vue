@@ -124,10 +124,10 @@ function inspect() {
           <span>
             <b>拼模防闪烁</b>
             <small aria-live="polite">
-              <template v-if="ui.exportingGia">正在生成防闪烁版…</template>
+              <template v-if="ui.exportingGia">正在生成防闪烁版...</template>
               <template v-else-if="risk?.adjusted === 0">未调整组件，检测到 {{ risk.after }} 对共面。</template>
               <template v-else-if="risk">
-                已调整 {{ risk.adjusted }} 个组件，共面 {{ risk.before }} → {{ risk.after }} 对。
+                已调整 {{ risk.adjusted }} 个组件，共面数由 {{ risk.before }} 变为 {{ risk.after }} 对。
               </template>
               <template v-else>微调重叠的异色基元，仅影响导出文件。</template>
             </small>
@@ -145,25 +145,25 @@ function inspect() {
         <p v-if="terrain" class="export-warning">GIA 不包含地形。要保留地形，请另存工程。</p>
         <div class="export-file">
           <span data-icon="meshpart"><StudioIcon name="meshpart" /></span>
-          <span class="export-name">{{ giaFile?.name || '正在生成文件…' }}</span>
+          <span class="export-name">{{ giaFile?.name || '正在生成文件...' }}</span>
           <a v-if="giaFile" class="download-button" :href="giaFile.href" :download="giaFile.name" data-icon="download">
             <StudioIcon name="download" />保存 GIA
           </a>
-          <button v-else class="primary" disabled>生成中…</button>
+          <button v-else class="primary" disabled>生成中...</button>
         </div>
       </template>
       <template v-else-if="error">
         <p class="export-warning" role="alert">{{ error }}</p>
         <template v-if="blocked.length">
           <div class="blocked-list">
-            <div v-for="(b, i) in blocked.slice(0, 60)" :key="i">{{ b.name }} · {{ b.assetId }}</div>
+            <div v-for="(b, i) in blocked.slice(0, 60)" :key="i">{{ b.name }} - {{ b.assetId }}</div>
           </div>
           <div class="modal-actions">
             <button class="primary" @click="inspect">在场景中选择待绑定物件</button>
           </div>
         </template>
       </template>
-      <p v-else role="status">正在生成 GIA…</p>
+      <p v-else role="status">正在生成 GIA...</p>
     </div>
   </dialog>
 </template>

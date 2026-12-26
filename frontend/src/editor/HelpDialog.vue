@@ -82,7 +82,7 @@ async function copyVersion() {
       tabindex="0"
     >
       <template v-if="tab === 0">
-        <p>用本地模型搭建《原神》千星奇域场景，导出 GIA 或带贴图的 GLB。</p>
+        <p>用本地模型搭建原神千星奇域场景，导出 GIA 或带贴图的 GLB。</p>
         <h3>版本</h3>
         <table aria-label="版本">
           <tbody>
@@ -96,7 +96,7 @@ async function copyVersion() {
               <td>{{ ui.studioVersion }}</td>
               <td>
                 <button class="copy" aria-live="polite" @click="copyVersion">{{ copyLabel }}</button>
-                ·
+                |
                 <button class="copy" @click="ui.dialog = 'update'">检查更新</button>
               </td>
             </tr>
@@ -126,8 +126,8 @@ async function copyVersion() {
             </tr>
           </tbody>
         </table>
-        <p class="font">界面字体　梦源黑体简体版 W17</p>
-        <p class="notice">NahidaGIAStudio 是基于 XingGou 开发的非官方工具。游戏模型、贴图等素材的权利归原权利人所有。</p>
+        <p class="font">界面字体：梦源黑体简体版 W17</p>
+        <p class="notice">NahidaGIAStudio 是基于 XingGou 开发的非官方工具。游戏模型与贴图等素材的权利归原权利人所有。</p>
       </template>
       <template v-else>
         <h3>开源许可证</h3>
@@ -151,7 +151,7 @@ async function copyVersion() {
             </tr>
           </tbody>
         </table>
-        <p class="notice">GIA 编码与模板来自 Miliastra-Tools。第三方组件的来源、版本和许可说明详见发行包中的 THIRD_PARTY.md。</p>
+        <p class="notice">GIA 编码与模板来自 Miliastra-Tools。第三方组件的来源，版本和许可说明详见发行包中的 THIRD_PARTY.md。</p>
       </template>
     </section>
     <form method="dialog">

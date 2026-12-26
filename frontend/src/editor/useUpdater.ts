@@ -117,7 +117,7 @@ export async function applyUpdateAndRestart() {
       }
     }
     updateState.value = await api<UpdateState>('/api/update/apply', {})
-    notify('正在退出并安装更新，软件将自动重启…')
+    notify('正在退出并安装更新，软件将自动重启...')
     setTimeout(() => {
       window.close()
     }, 250)
