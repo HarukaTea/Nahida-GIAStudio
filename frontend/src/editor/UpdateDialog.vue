@@ -8,8 +8,14 @@ import {
   updateRequestError,
   updateBusy,
   isUpdateActive,
+  libraryState,
+  libraryRequestError,
+  libraryBusy,
+  isLibraryHotUpdating,
   pollUpdateStatus,
+  pollLibraryStatus,
   checkForUpdates,
+  startLibraryHotUpdate,
   patchUpdateSettings,
   startUpdateDownload,
   applyUpdateAndRestart,
@@ -20,6 +26,7 @@ const { dialog, closed } = useDialog('update', () => {
     void checkForUpdates(true)
   } else {
     void pollUpdateStatus()
+    void pollLibraryStatus()
   }
 })
 
@@ -29,12 +36,54 @@ const progress = computed(() => {
   return Math.min(100, Math.round((100 * s.done) / s.total))
 })
 
+const libHot = computed(() => libraryState.value?.hotUpdate ?? null)
+
+const libProgress = computed(() => {
+  const h = libHot.value
+  if (!h || !h.total) return 0
+  return Math.min(100, Math.round((100 * h.done) / h.total))
+})
+
+const libError = computed(() => libraryRequestError.value || libHot.value?.error || '')
+
+const libStatusText = computed(() => {
+  const h = libHot.value
+  if (!h) return '尚未检查素材库热更新'
+  switch (h.phase) {
+    case 'checking':
+      return '正在检查素材库热更新...'
+    case 'up-to-date':
+      return '素材库已是最新'
+    case 'available': {
+      const size = h.downloadBytes ? formatMB(h.downloadBytes) : '< 0.1 MB'
+      if (h.catalogOnly) return `发现索引热更新（约 ${size}，无需重下模型）`
+      const parts: string[] = []
+      if (h.addedModels) parts.push(`新增 ${h.addedModels} 个`)
+      if (h.updatedModels) parts.push(`更新 ${h.updatedModels} 个`)
+      const detail = parts.length ? parts.join('，') + '，' : ''
+      return `发现增量素材更新（${detail}约 ${size}）`
+    }
+    case 'downloading':
+      return `正在下载增量素材... ${formatMB(h.done)} / ${formatMB(h.total)}`
+    case 'verifying':
+      return '正在校验 SHA-256 完整性...'
+    case 'applying':
+      return '正在原子替换并热重载素材索引...'
+    case 'done':
+      return '素材库热更新已生效（无需重启）'
+    case 'error':
+      return '素材库热更新检查或应用失败'
+    default:
+      return libraryState.value?.phase === 'ready' ? '本地素材库已就绪' : '请先完成基础素材库安装'
+  }
+})
+
 const statusLabel = computed(() => {
   const s = updateState.value
   if (!s) return '正在读取更新状态...'
   switch (s.phase) {
     case 'checking':
-      return '正在检查 GitHub 最新版本...'
+      return '正在检查最新版本...'
     case 'up-to-date':
       return '当前已是最新版本'
     case 'available':
@@ -61,6 +110,19 @@ const publishedText = computed(() => {
     return new Date(raw).toLocaleString('zh-CN', { hour12: false })
   } catch {
     return raw
+  }
+})
+
+const sourceLabel = computed(() => {
+  switch (updateState.value?.source) {
+    case 'manifest':
+      return '镜像清单'
+    case 'github-api':
+      return 'GitHub API'
+    case 'github-atom':
+      return 'GitHub 备用源'
+    default:
+      return ''
   }
 })
 
@@ -118,14 +180,16 @@ async function clearIgnore() {
         </div>
         <button
           class="secondary"
-          :disabled="updateBusy || isUpdateActive"
+          :disabled="updateBusy || isUpdateActive || libraryBusy || isLibraryHotUpdating"
           @click="checkForUpdates(true)"
         >
           {{ updateState?.phase === 'checking' ? '检查中...' : '重新检查' }}
         </button>
       </div>
 
-      <p class="status-line" role="status">{{ statusLabel }}</p>
+      <p class="status-line" role="status">
+        {{ statusLabel }}<span v-if="sourceLabel && updateState?.phase !== 'checking'">（{{ sourceLabel }}）</span>
+      </p>
 
       <div v-if="isUpdateActive" class="progress-wrap">
         <div class="progress-meta">
@@ -157,6 +221,42 @@ async function clearIgnore() {
           安装包：<code>{{ updateState.release.assetName }}</code>
           <span v-if="updateState.release.assetSize"> | {{ formatMB(updateState.release.assetSize) }}</span>
         </div>
+      </div>
+
+      <div v-if="libraryState?.phase === 'ready'" class="release-card library-card">
+        <header class="release-head">
+          <div>
+            <strong>素材库热更新</strong>
+            <small>
+              基线 {{ libraryState.packState?.baseVersion || libraryState.packVersion || '7.3' }}
+              <template v-if="libraryState.packState?.catalogVersion">
+                | 索引 {{ libraryState.packState.catalogVersion }}
+              </template>
+              <template v-if="libraryState.packState?.appliedPatches?.length">
+                | 已打 {{ libraryState.packState.appliedPatches.length }} 个补丁
+              </template>
+            </small>
+          </div>
+          <button
+            v-if="libHot?.phase === 'available' || (libHot?.phase === 'error' && libHot.hasUpdate)"
+            type="button"
+            class="primary compact-btn"
+            :disabled="libraryBusy || isLibraryHotUpdating"
+            @click="startLibraryHotUpdate()"
+          >
+            <StudioIcon name="download" />应用热更新
+          </button>
+        </header>
+        <p class="status-line" role="status">{{ libStatusText }}</p>
+        <div v-if="isLibraryHotUpdating" class="progress-wrap">
+          <div class="progress-meta">
+            <span>{{ libHot?.phase === 'verifying' ? '校验 SHA-256' : libHot?.phase === 'applying' ? '应用补丁' : '下载中' }}</span>
+            <span>{{ libProgress }}%</span>
+          </div>
+          <progress :value="libProgress" max="100" />
+        </div>
+        <p v-if="libError" class="update-error" role="alert">{{ libError }}</p>
+        <pre v-if="libHot?.notes && libHot.phase === 'available'" class="release-notes">{{ libHot.notes }}</pre>
       </div>
 
       <div v-if="updateState" class="update-prefs">
@@ -364,6 +464,16 @@ async function clearIgnore() {
 .asset-meta {
   font-size: 12px;
   color: var(--studio-muted);
+}
+.library-card {
+  gap: 6px;
+}
+.compact-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 12px;
 }
 .update-prefs {
   display: grid;

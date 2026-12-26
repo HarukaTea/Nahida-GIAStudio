@@ -22,7 +22,6 @@ const status = ref<PackStatus>()
 const requestError = ref('')
 const pending = ref(false)
 const skipped = ref(false)
-const autoUpgradeTriggered = ref(false)
 const stepLabel = computed(() => {
   const phase = activeStep.value
   if (!phase) return ''
@@ -48,10 +47,6 @@ async function refresh(start = false) {
   requestError.value = ''
   try {
     status.value = await api<PackStatus>('/api/model-pack', start ? {} : undefined)
-    if (status.value.phase === 'outdated' && !start && !autoUpgradeTriggered.value) {
-      autoUpgradeTriggered.value = true
-      status.value = await api<PackStatus>('/api/model-pack', {})
-    }
     if (activeStep.value && !disposed) timer = setTimeout(refresh, 500)
   } catch (e) {
     requestError.value = '无法连接本机资源服务。' + messageOf(e)
@@ -75,7 +70,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       <p>
         {{
           status?.legacyDetected
-            ? '检测到旧版模型库，将自动删除旧版文件并下载新版模型库与缩略图包（工程文件与自定义绑定不受影响）。'
+            ? '检测到旧版或不兼容的模型库，确认后将清理旧版文件并下载新版模型库与缩略图包（工程文件与自定义绑定不受影响）。'
             : status?.thumbsOnly
               ? '主模型库已就绪，仅需补充下载独立缩略图包即可加速工具箱浏览（无需重下 704.9 MB 主模型包）。'
               : '安装模型库与缩略图包后，即可在工具箱中快速浏览并使用房屋，植被和场景模型。'

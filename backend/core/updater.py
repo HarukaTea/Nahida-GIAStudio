@@ -1,21 +1,28 @@
 """Starward-inspired active update checker and Windows desktop self-updater.
 
 Python 3.10+, standard library only.
-Checks GitHub Releases (or a configured mirror), respects preview channel and
-ignored-version settings, downloads and verifies release ZIPs, and hands off
-atomic in-place replacement + relaunch while preserving user data directories.
+Supports a primary static release manifest (e.g. Rains3 CDN, zero GitHub API
+rate limits) with automatic fallback to GitHub Releases API and GitHub Atom
+feed, ETag (If-None-Match / 304) caching, auto-check cooldown, multi-mirror
+resumable downloads with SHA-256 verification, and atomic self-replacement
+preserving user data directories.
 """
 from __future__ import annotations
 
 import hashlib
+import html
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,9 +30,14 @@ from pathlib import Path
 from .branding import TOOL, VERSION, environment
 
 DEFAULT_REPO = 'HarukaTea/Nahida-GIAStudio'
+DEFAULT_MANIFEST_URL = 'https://haruka.cn-nb1.rains3.com/NahidaGIAStudio/release-manifest.json'
+AUTO_CHECK_COOLDOWN_SECONDS = 4 * 3600
+MANIFEST_SCHEMA = 'nahidagia-release-manifest/1'
 CHUNK = 256 * 1024
 USER_AGENT = f'{TOOL}/{VERSION}'
 PRESERVED_ROOT_ENTRIES = frozenset({'library', 'projects', 'exports', '.runtime', 'config.local.json'})
+_ATOM_NS = {'atom': 'http://www.w3.org/2005/Atom'}
+_HTML_TAG_RE = re.compile(r'<[^>]+>')
 
 
 def parse_version(raw: str | None):
@@ -49,8 +61,13 @@ def parse_version(raw: str | None):
         else:
             core, prerelease = head, tail.lower()
 
-    # Compact 6-digit YYMMDD build version (e.g. 261220 -> (26, 12, 20))
-    if re.fullmatch(r'\d{6}', core):
+    # Compact 6-digit YYMMDD build version (e.g. 261220 or same-day hotfix 261220.1)
+    m_date_rev = re.fullmatch(r'(\d{6})\.(\d+)', core)
+    if m_date_rev:
+        d6, rev = m_date_rev.group(1), int(m_date_rev.group(2))
+        nums = (int(d6[0:2]), int(d6[2:4]), int(d6[4:6]), rev)
+        family = 'date'
+    elif re.fullmatch(r'\d{6}', core):
         nums = (int(core[0:2]), int(core[2:4]), int(core[4:6]))
         family = 'date'
     elif re.fullmatch(r'\d{8}', core):
@@ -128,18 +145,126 @@ def parse_release(raw: dict) -> dict:
     sha256 = digest_raw.removeprefix('sha256:').strip().lower() if digest_raw else ''
     if sha256 and not re.fullmatch(r'[0-9a-f]{64}', sha256):
         sha256 = ''
+    primary_url = str(raw.get('downloadUrl') or (asset or {}).get('browser_download_url') or '').strip()
+    raw_fallbacks = raw.get('fallbackDownloadUrls') or raw.get('mirrorUrls') or []
+    fallbacks: list[str] = []
+    if isinstance(raw_fallbacks, list):
+        for candidate in raw_fallbacks:
+            c = str(candidate or '').strip()
+            if c and c != primary_url and c not in fallbacks:
+                fallbacks.append(c)
+    asset_url = str((asset or {}).get('browser_download_url') or '').strip()
+    if asset_url and asset_url != primary_url and asset_url not in fallbacks:
+        fallbacks.append(asset_url)
+    is_pre = raw.get('isPrerelease') if 'isPrerelease' in raw else raw.get('prerelease', False)
+    published = raw.get('publishedAt') if 'publishedAt' in raw else raw.get('published_at', '')
+    notes = raw.get('releaseNotes') if 'releaseNotes' in raw else raw.get('body', '')
+    html_url = raw.get('htmlUrl') if 'htmlUrl' in raw else raw.get('html_url', '')
     return {
         'version': tag,
         'name': str(raw.get('name') or tag),
-        'isPrerelease': bool(raw.get('prerelease', False)),
-        'publishedAt': str(raw.get('published_at') or ''),
-        'releaseNotes': str(raw.get('body') or '').strip(),
-        'htmlUrl': str(raw.get('html_url') or ''),
-        'downloadUrl': str((asset or {}).get('browser_download_url') or raw.get('downloadUrl') or ''),
-        'assetName': str((asset or {}).get('name') or raw.get('assetName') or ''),
-        'assetSize': int((asset or {}).get('size') or raw.get('assetSize') or 0),
+        'isPrerelease': bool(is_pre),
+        'publishedAt': str(published or ''),
+        'releaseNotes': str(notes or '').strip(),
+        'htmlUrl': str(html_url or ''),
+        'downloadUrl': primary_url,
+        'fallbackDownloadUrls': fallbacks,
+        'assetName': str(raw.get('assetName') or (asset or {}).get('name') or ''),
+        'assetSize': int(raw.get('assetSize') or (asset or {}).get('size') or 0),
         'sha256': sha256,
     }
+
+
+def parse_manifest(payload, include_preview: bool) -> dict | None:
+    """Parse a static release manifest, a GitHub Release dict, or a Releases list."""
+    if isinstance(payload, dict) and ('stable' in payload or 'preview' in payload):
+        stable_raw = payload.get('stable')
+        preview_raw = payload.get('preview')
+        stable = parse_release(stable_raw) if isinstance(stable_raw, dict) and (stable_raw.get('version') or stable_raw.get('tag_name')) else None
+        preview = parse_release(preview_raw) if include_preview and isinstance(preview_raw, dict) and (preview_raw.get('version') or preview_raw.get('tag_name')) else None
+        if preview and stable:
+            return preview if is_newer(preview['version'], stable['version']) else stable
+        return preview or stable
+    if isinstance(payload, list):
+        for item in payload:
+            if not isinstance(item, dict) or item.get('draft'):
+                continue
+            is_pre = bool(item.get('isPrerelease') if 'isPrerelease' in item else item.get('prerelease', False))
+            if not include_preview and is_pre:
+                continue
+            if item.get('tag_name') or item.get('version'):
+                return parse_release(item)
+        return None
+    if isinstance(payload, dict) and (payload.get('tag_name') or payload.get('version')):
+        if payload.get('draft'):
+            return None
+        is_pre = bool(payload.get('isPrerelease') if 'isPrerelease' in payload else payload.get('prerelease', False))
+        if not include_preview and is_pre:
+            return None
+        return parse_release(payload)
+    return None
+
+
+def _strip_html(text: str) -> str:
+    if not text:
+        return ''
+    cleaned = re.sub(r'<(?:br|p|div|li|h[1-6])\b[^>]*>', '\n', text, flags=re.IGNORECASE)
+    cleaned = _HTML_TAG_RE.sub('', cleaned)
+    cleaned = html.unescape(cleaned)
+    lines = [line.rstrip() for line in cleaned.splitlines()]
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
+
+
+def _tag_is_prerelease(tag: str) -> bool:
+    parsed = parse_version(tag)
+    if parsed is not None:
+        return not parsed[2]
+    low = tag.lower()
+    return any(tok in low for tok in ('-alpha', '-beta', '-rc', '-pre', 'preview'))
+
+
+def parse_atom_releases(xml_text: str, repo: str, include_preview: bool) -> dict | None:
+    """Parse GitHub releases.atom XML feed (no api.github.com rate limit)."""
+    if not xml_text or not xml_text.strip():
+        return None
+    root = ET.fromstring(xml_text)
+    for entry in root.findall('atom:entry', _ATOM_NS):
+        link_el = entry.find('atom:link', _ATOM_NS)
+        href = (link_el.attrib.get('href') or '').strip() if link_el is not None else ''
+        tag = ''
+        if '/releases/tag/' in href:
+            tag = urllib.parse.unquote(href.split('/releases/tag/', 1)[1].split('?', 1)[0].strip('/'))
+        if not tag:
+            id_el = entry.find('atom:id', _ATOM_NS)
+            if id_el is not None and id_el.text and '/' in id_el.text:
+                tag = id_el.text.rsplit('/', 1)[-1].strip()
+        if not tag:
+            continue
+        is_pre = _tag_is_prerelease(tag)
+        if not include_preview and is_pre:
+            continue
+        title_el = entry.find('atom:title', _ATOM_NS)
+        updated_el = entry.find('atom:updated', _ATOM_NS)
+        content_el = entry.find('atom:content', _ATOM_NS)
+        name = (title_el.text or '').strip() if title_el is not None else tag
+        published = (updated_el.text or '').strip() if updated_el is not None else ''
+        notes = _strip_html(content_el.text or '') if content_el is not None else ''
+        html_url = href if href.startswith('http') else f'https://github.com/{repo}/releases/tag/{urllib.parse.quote(tag)}'
+        download_url = f'https://github.com/{repo}/releases/download/{urllib.parse.quote(tag)}/net11.0-windows.zip'
+        return {
+            'version': tag,
+            'name': name or tag,
+            'isPrerelease': is_pre,
+            'publishedAt': published,
+            'releaseNotes': notes,
+            'htmlUrl': html_url,
+            'downloadUrl': download_url,
+            'fallbackDownloadUrls': [],
+            'assetName': 'net11.0-windows.zip',
+            'assetSize': 0,
+            'sha256': '',
+        }
+    return None
 
 
 def _safe_filename(name: str) -> str:
@@ -147,19 +272,39 @@ def _safe_filename(name: str) -> str:
     return cleaned or 'NahidaGIAStudio-update.zip'
 
 
+def _format_rate_limit_hint(exc: urllib.error.HTTPError) -> str:
+    headers = getattr(exc, 'headers', None) or {}
+    reset_raw = headers.get('X-RateLimit-Reset') or headers.get('x-ratelimit-reset')
+    if reset_raw and str(reset_raw).isdigit():
+        wait_sec = max(60, int(reset_raw) - int(time.time()))
+        mins = max(1, math.ceil(wait_sec / 60))
+        return f'GitHub API 请求频率受限（约 {mins} 分钟后恢复），且备用更新源暂不可达，请稍后重试。'
+    return 'GitHub API 请求频率受限，且备用更新源暂不可达，请稍后重试。'
+
+
 class AppUpdater:
     """Manages active release checks, user update preferences, download, and self-update handoff."""
 
-    def __init__(self, data_dir: Path, current_version: str | None = None, repo: str | None = None):
+    def __init__(
+        self,
+        data_dir: Path,
+        current_version: str | None = None,
+        repo: str | None = None,
+        manifest_url: str | None = None,
+    ):
         self.data_dir = Path(data_dir).resolve()
         self.current_version = (current_version or VERSION or 'dev').strip()
         self.settings_path = self.data_dir / 'projects' / 'update-settings.json'
         self.updates_dir = self.data_dir / '.runtime' / 'updates'
+        self.cache_path = self.updates_dir / 'release-cache.json'
         self.lock = threading.RLock()
         self.repo = self._resolve_repo(repo)
-        self.custom_url = environment('UPDATE_URL')
+        self.custom_url = self._resolve_manifest_url(manifest_url)
+        self.auto_check_cooldown = AUTO_CHECK_COOLDOWN_SECONDS
         self.settings = self._load_settings()
+        self._cache = self._load_cache()
         self.release: dict | None = None
+        self.source: str = ''
         self.downloaded_file: Path | None = None
         self.phase = 'idle'
         self.done = 0
@@ -167,21 +312,41 @@ class AppUpdater:
         self.error = ''
         self.ignored_active = False
 
+    def _read_local_config(self) -> dict:
+        cfg = self.data_dir / 'config.local.json'
+        if cfg.is_file():
+            try:
+                raw = json.loads(cfg.read_text('utf-8-sig'))
+                if isinstance(raw, dict):
+                    return raw
+            except (OSError, ValueError):
+                pass
+        return {}
+
     def _resolve_repo(self, explicit: str | None) -> str:
         if explicit:
             return explicit.strip()
         env_repo = environment('UPDATE_REPO')
         if env_repo:
             return env_repo.strip()
-        cfg = self.data_dir / 'config.local.json'
-        if cfg.is_file():
-            try:
-                val = json.loads(cfg.read_text('utf-8-sig')).get('updateRepo')
-                if isinstance(val, str) and val.strip():
-                    return val.strip()
-            except (OSError, ValueError):
-                pass
+        val = self._read_local_config().get('updateRepo')
+        if isinstance(val, str) and val.strip():
+            return val.strip()
         return DEFAULT_REPO
+
+    def _resolve_manifest_url(self, explicit: str | None) -> str:
+        if explicit is not None:
+            val = explicit.strip()
+            return '' if val.lower() in ('', 'none', 'github') else val
+        env_url = environment('UPDATE_URL')
+        if env_url is not None:
+            val = env_url.strip()
+            return '' if val.lower() in ('', 'none', 'github') else val
+        cfg_url = self._read_local_config().get('updateUrl')
+        if isinstance(cfg_url, str):
+            val = cfg_url.strip()
+            return '' if val.lower() in ('', 'none', 'github') else val
+        return DEFAULT_MANIFEST_URL
 
     def _load_settings(self) -> dict:
         defaults = {
@@ -208,6 +373,47 @@ class AppUpdater:
         tmp.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), 'utf-8')
         tmp.replace(self.settings_path)
 
+    def _load_cache(self) -> dict:
+        defaults = {'etags': {}, 'payloads': {}, 'channels': {}}
+        if self.cache_path.is_file():
+            try:
+                raw = json.loads(self.cache_path.read_text('utf-8-sig'))
+                if isinstance(raw, dict):
+                    return {
+                        'etags': dict(raw.get('etags') or {}) if isinstance(raw.get('etags'), dict) else {},
+                        'payloads': dict(raw.get('payloads') or {}) if isinstance(raw.get('payloads'), dict) else {},
+                        'channels': dict(raw.get('channels') or {}) if isinstance(raw.get('channels'), dict) else {},
+                    }
+            except (OSError, ValueError):
+                pass
+        return defaults
+
+    def _save_cache(self):
+        try:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.cache_path.with_suffix('.tmp')
+            tmp.write_text(json.dumps(self._cache, ensure_ascii=False, indent=2), 'utf-8')
+            tmp.replace(self.cache_path)
+        except OSError:
+            pass
+
+    def _cached_channel_entry(self, channel: str) -> dict | None:
+        if self.auto_check_cooldown <= 0:
+            return None
+        entry = self._cache.get('channels', {}).get(channel)
+        if not isinstance(entry, dict) or not entry.get('checkedAt'):
+            return None
+        try:
+            checked_at = datetime.fromisoformat(str(entry['checkedAt']))
+            if checked_at.tzinfo is None:
+                checked_at = checked_at.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+        age = (datetime.now(timezone.utc) - checked_at).total_seconds()
+        if 0 <= age < self.auto_check_cooldown:
+            return entry
+        return None
+
     def can_self_update(self) -> bool:
         return os.name == 'nt' and (self.data_dir / 'NahidaGIAStudio.exe').is_file()
 
@@ -217,6 +423,7 @@ class AppUpdater:
                 'currentVersion': self.current_version,
                 'repo': self.repo,
                 'releasesUrl': f'https://github.com/{self.repo}/releases',
+                'source': self.source,
                 'canSelfUpdate': self.can_self_update(),
                 'phase': self.phase,
                 'done': self.done,
@@ -249,25 +456,37 @@ class AppUpdater:
             self._save_settings()
             return self.status()
 
+    def _http_get_text(self, url: str, *, accept: str) -> str:
+        headers = {'Accept': accept, 'User-Agent': USER_AGENT}
+        etag = self._cache.get('etags', {}).get(url)
+        has_cached_payload = url in self._cache.get('payloads', {})
+        if etag and has_cached_payload:
+            headers['If-None-Match'] = etag
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                body = resp.read().decode('utf-8-sig')
+                new_etag = resp.headers.get('ETag') or resp.headers.get('etag')
+                if new_etag:
+                    self._cache.setdefault('etags', {})[url] = new_etag.strip()
+                self._cache.setdefault('payloads', {})[url] = body
+                self._save_cache()
+                return body
+        except urllib.error.HTTPError as exc:
+            if exc.code == 304 and has_cached_payload:
+                cached = self._cache['payloads'][url]
+                return cached if isinstance(cached, str) else json.dumps(cached, ensure_ascii=False)
+            raise
+
     def _fetch_json(self, url: str):
-        req = urllib.request.Request(
-            url,
-            headers={
-                'Accept': 'application/vnd.github+json',
-                'User-Agent': USER_AGENT,
-            },
-        )
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            return json.loads(resp.read().decode('utf-8'))
+        accept = 'application/vnd.github+json' if 'api.github.com' in url else 'application/json'
+        text = self._http_get_text(url, accept=accept)
+        return json.loads(text)
 
-    def _fetch_latest_release(self, include_preview: bool) -> dict | None:
-        if self.custom_url:
-            payload = self._fetch_json(self.custom_url)
-            if isinstance(payload, list):
-                candidates = [r for r in payload if not r.get('draft') and (include_preview or not r.get('prerelease'))]
-                return parse_release(candidates[0]) if candidates else None
-            return parse_release(payload) if isinstance(payload, dict) else None
+    def _fetch_text(self, url: str) -> str:
+        return self._http_get_text(url, accept='application/atom+xml, application/xml, text/xml, */*')
 
+    def _fetch_from_github_api(self, include_preview: bool) -> dict | None:
         base = f'https://api.github.com/repos/{self.repo}'
         if not include_preview:
             try:
@@ -278,48 +497,100 @@ class AppUpdater:
                 if exc.code != 404:
                     raise
         raw_list = self._fetch_json(base + '/releases?per_page=10')
-        if not isinstance(raw_list, list):
-            return None
-        for item in raw_list:
-            if not isinstance(item, dict) or item.get('draft'):
-                continue
-            if not include_preview and item.get('prerelease'):
-                continue
-            if item.get('tag_name'):
-                return parse_release(item)
-        return None
+        return parse_manifest(raw_list, include_preview)
+
+    def _fetch_latest_release(self, include_preview: bool) -> tuple[dict | None, str]:
+        errors: list[Exception] = []
+        rate_limit_exc: urllib.error.HTTPError | None = None
+
+        # 1. Primary: static release manifest (e.g. Rains3 CDN, zero GitHub API rate limit)
+        if self.custom_url:
+            try:
+                payload = self._fetch_json(self.custom_url)
+                parsed = parse_manifest(payload, include_preview)
+                if parsed is not None or (isinstance(payload, dict) and ('stable' in payload or 'preview' in payload)):
+                    return parsed, 'manifest'
+            except Exception as exc:
+                errors.append(exc)
+
+        # 2. Fallback 1: GitHub Releases REST API (with ETag 304 caching)
+        try:
+            return self._fetch_from_github_api(include_preview), 'github-api'
+        except urllib.error.HTTPError as exc:
+            errors.append(exc)
+            if exc.code in (403, 429):
+                rate_limit_exc = exc
+        except Exception as exc:
+            errors.append(exc)
+
+        # 3. Fallback 2: GitHub Atom feed (github.com/releases.atom, bypasses api.github.com 60/hr limit)
+        try:
+            atom_url = f'https://github.com/{self.repo}/releases.atom'
+            xml_text = self._fetch_text(atom_url)
+            parsed = parse_atom_releases(xml_text, self.repo, include_preview)
+            if parsed is not None:
+                return parsed, 'github-atom'
+        except Exception as exc:
+            errors.append(exc)
+
+        if rate_limit_exc is not None:
+            raise rate_limit_exc
+        if errors:
+            raise errors[-1]
+        return None, ''
+
+    def _apply_check_result(self, release: dict | None, source: str, *, force: bool) -> dict:
+        self.release = release
+        self.source = source
+        self.downloaded_file = None
+        self.done = 0
+        self.total = 0
+        if not release or not is_newer(release['version'], self.current_version):
+            self.phase = 'up-to-date'
+            self.ignored_active = False
+        else:
+            is_ignored = bool(self.settings['ignoreVersion']) and self.settings['ignoreVersion'] == release['version']
+            self.ignored_active = is_ignored and not force
+            self.phase = 'available'
+        return self.status()
 
     def check(self, *, force: bool = False, include_preview: bool | None = None) -> dict:
         with self.lock:
             if self.phase in ('downloading', 'verifying', 'applying'):
                 return self.status()
             preview = self.settings['enablePreview'] if include_preview is None else bool(include_preview)
+            channel = 'preview' if preview else 'stable'
+            if not force:
+                cached = self._cached_channel_entry(channel)
+                if cached is not None:
+                    self.error = ''
+                    return self._apply_check_result(
+                        cached.get('release'),
+                        str(cached.get('source') or 'cache'),
+                        force=False,
+                    )
             self.phase = 'checking'
             self.error = ''
         try:
-            release = self._fetch_latest_release(preview)
+            release, source = self._fetch_latest_release(preview)
             with self.lock:
-                self.settings['lastCheckedAt'] = datetime.now(timezone.utc).isoformat()
+                now_iso = datetime.now(timezone.utc).isoformat()
+                self.settings['lastCheckedAt'] = now_iso
                 self._save_settings()
-                self.release = release
-                self.downloaded_file = None
-                self.done = 0
-                self.total = 0
-                if not release or not is_newer(release['version'], self.current_version):
-                    self.phase = 'up-to-date'
-                    self.ignored_active = False
-                else:
-                    is_ignored = bool(self.settings['ignoreVersion']) and self.settings['ignoreVersion'] == release['version']
-                    self.ignored_active = is_ignored and not force
-                    self.phase = 'available'
-                return self.status()
+                self._cache.setdefault('channels', {})[channel] = {
+                    'checkedAt': now_iso,
+                    'release': release,
+                    'source': source,
+                }
+                self._save_cache()
+                return self._apply_check_result(release, source, force=force)
         except urllib.error.HTTPError as exc:
-            msg = 'GitHub API 请求频率受限，请稍后重试。' if exc.code == 403 else f'检查更新失败（HTTP {exc.code}）。'
+            msg = _format_rate_limit_hint(exc) if exc.code in (403, 429) else f'检查更新失败（HTTP {exc.code}）。'
             with self.lock:
                 self.phase = 'error'
                 self.error = msg
                 return self.status()
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, ET.ParseError) as exc:
             with self.lock:
                 self.phase = 'error'
                 self.error = f'无法连接更新服务器：{exc}'
@@ -339,6 +610,45 @@ class AppUpdater:
             threading.Thread(target=self._download_worker, args=(release,), daemon=True).start()
             return self.status()
 
+    def _download_from_url(self, url: str, part_path: Path, expected_size: int) -> int:
+        offset = part_path.stat().st_size if part_path.is_file() else 0
+        if expected_size and offset > expected_size:
+            offset = 0
+        headers = {'User-Agent': USER_AGENT}
+        if offset and expected_size and offset < expected_size:
+            headers['Range'] = f'bytes={offset}-'
+        elif offset and not expected_size:
+            offset = 0
+
+        if expected_size and offset == expected_size:
+            return offset
+
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            if resp.status == 200:
+                offset = 0
+            elif resp.status != 206:
+                raise ValueError(f'更新包下载失败（HTTP {resp.status}）。')
+            content_len = resp.headers.get('Content-Length')
+            total = expected_size or ((offset + int(content_len)) if content_len and content_len.isdigit() else 0)
+            with self.lock:
+                self.total = total
+                self.done = offset
+            with part_path.open('ab' if offset else 'wb') as out:
+                while block := resp.read(CHUNK):
+                    out.write(block)
+                    offset += len(block)
+                    if expected_size and offset > expected_size:
+                        raise ValueError('下载文件大小超出预期。')
+                    with self.lock:
+                        self.done = offset
+                        if total < offset:
+                            self.total = offset
+
+        if expected_size and offset != expected_size:
+            raise ValueError('下载中断，点击重试将从断点继续。')
+        return offset
+
     def _download_worker(self, release: dict):
         try:
             self.updates_dir.mkdir(parents=True, exist_ok=True)
@@ -347,40 +657,29 @@ class AppUpdater:
             part_path = final_path.with_suffix(final_path.suffix + '.part')
             expected_size = int(release.get('assetSize') or 0)
 
-            offset = part_path.stat().st_size if part_path.is_file() else 0
-            if expected_size and offset > expected_size:
-                offset = 0
-            headers = {'User-Agent': USER_AGENT}
-            if offset and expected_size and offset < expected_size:
-                headers['Range'] = f'bytes={offset}-'
-            elif offset and not expected_size:
-                offset = 0
+            candidates: list[str] = []
+            for raw_url in [release.get('downloadUrl'), *(release.get('fallbackDownloadUrls') or [])]:
+                u = str(raw_url or '').strip()
+                if u and u not in candidates:
+                    candidates.append(u)
+            if not candidates:
+                raise ValueError('当前版本没有可供下载的安装包。')
 
-            if not (expected_size and offset == expected_size):
-                req = urllib.request.Request(release['downloadUrl'], headers=headers)
-                with urllib.request.urlopen(req, timeout=45) as resp:
-                    if resp.status == 200:
-                        offset = 0
-                    elif resp.status != 206:
-                        raise ValueError(f'更新包下载失败（HTTP {resp.status}）。')
-                    content_len = resp.headers.get('Content-Length')
-                    total = expected_size or ((offset + int(content_len)) if content_len and content_len.isdigit() else 0)
-                    with self.lock:
-                        self.total = total
-                        self.done = offset
-                    with part_path.open('ab' if offset else 'wb') as out:
-                        while block := resp.read(CHUNK):
-                            out.write(block)
-                            offset += len(block)
-                            if expected_size and offset > expected_size:
-                                raise ValueError('下载文件大小超出预期。')
-                            with self.lock:
-                                self.done = offset
-                                if total < offset:
-                                    self.total = offset
-
-            if expected_size and offset != expected_size:
-                raise ValueError('下载中断，点击重试将从断点继续。')
+            last_exc: Exception | None = None
+            downloaded = False
+            for idx, url in enumerate(candidates):
+                try:
+                    self._download_from_url(url, part_path, expected_size)
+                    downloaded = True
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    if idx + 1 < len(candidates):
+                        # Reset partial file only if we have no expected size to safely resume across mirrors
+                        if not expected_size and part_path.is_file():
+                            part_path.unlink(missing_ok=True)
+            if not downloaded:
+                raise last_exc or ValueError('更新包下载失败。')
 
             with self.lock:
                 self.phase = 'verifying'

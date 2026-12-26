@@ -3,6 +3,11 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,48}$')][string]$ReleaseFolder,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$PythonVersion = '3.14.10',
     [string]$PythonSha256 = '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159',
+    [string]$ReleaseTag = '',
+    [string]$ReleaseNotes = '',
+    [switch]$Prerelease,
+    [string]$MirrorBaseUrl = 'https://haruka.cn-nb1.rains3.com/NahidaGIAStudio',
+    [string]$UpdateRepo = 'HarukaTea/Nahida-GIAStudio',
     [switch]$NoPythonRuntime
 )
 
@@ -209,7 +214,46 @@ try {
         if ([IO.File]::Exists($previousZip)) { [IO.File]::Move($previousZip, $outputZip) }
         throw
     }
-    Write-Host "Built $output and $outputZip"
+    $manifestPath = Join-Path $dist 'release-manifest.json'
+    $versionFile = Join-Path $PSScriptRoot 'web/version.txt'
+    $builtVersion = if ([IO.File]::Exists($versionFile)) { ([IO.File]::ReadAllText($versionFile)).Trim() } else { 'dev' }
+    $tag = if ($ReleaseTag) { $ReleaseTag.Trim() } else { $builtVersion.Split('+')[0].Trim() }
+    $zipItem = Get-Item -LiteralPath $outputZip
+    $zipSha256 = (Get-FileHash -LiteralPath $outputZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    $nowIso = [DateTimeOffset]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $mirrorBase = $MirrorBaseUrl.TrimEnd('/')
+    $mirrorFile = "NahidaGIAStudio-$tag-net11.0-windows.zip"
+    $entry = [ordered]@{
+        version = $tag
+        name = "NahidaGIAStudio $tag"
+        isPrerelease = [bool]$Prerelease
+        publishedAt = $nowIso
+        releaseNotes = $ReleaseNotes
+        htmlUrl = "https://github.com/$UpdateRepo/releases/tag/$tag"
+        assetName = 'net11.0-windows.zip'
+        assetSize = [int64]$zipItem.Length
+        sha256 = $zipSha256
+        downloadUrl = "$mirrorBase/$mirrorFile"
+        fallbackDownloadUrls = @("https://github.com/$UpdateRepo/releases/download/$tag/net11.0-windows.zip")
+    }
+    $existingStable = $null
+    $existingPreview = $null
+    if ([IO.File]::Exists($manifestPath)) {
+        try {
+            $prevDoc = [IO.File]::ReadAllText($manifestPath) | ConvertFrom-Json
+            if ($prevDoc.PSObject.Properties['stable']) { $existingStable = $prevDoc.stable }
+            if ($prevDoc.PSObject.Properties['preview']) { $existingPreview = $prevDoc.preview }
+        } catch {}
+    }
+    $manifest = [ordered]@{
+        schema = 'nahidagia-release-manifest/1'
+        generatedAt = $nowIso
+        stable = if ($Prerelease) { $existingStable } else { $entry }
+        preview = if ($Prerelease) { $entry } else { $existingPreview }
+    }
+    $manifestJson = ($manifest | ConvertTo-Json -Depth 6) + "`n"
+    [IO.File]::WriteAllText($manifestPath, $manifestJson, [Text.UTF8Encoding]::new($false))
+    Write-Host "Built $output, $outputZip, and $manifestPath (mirror file: $mirrorFile)"
 } finally {
     try {
         if ([IO.Directory]::Exists($work) -and ($complete -or

@@ -679,6 +679,18 @@ const beforeUnload = (e: BeforeUnloadEvent) => {
     e.returnValue = ''
   }
 }
+export async function reloadCatalog() {
+  const data = await api<{ catalog: BootPayload['catalog']; catalogStatus: BootPayload['catalogStatus'] }>('/api/catalog/full')
+  catalog.value = data.catalog
+  catalogStatus.value = data.catalogStatus
+  assets.clear()
+  for (const a of catalog.value) {
+    assets.set(a.id, a)
+    for (const alias of a.aliases) assets.set(alias.id, a)
+  }
+  return data.catalogStatus
+}
+
 export async function boot() {
   try {
     const data = await api<BootPayload>('/api/boot')

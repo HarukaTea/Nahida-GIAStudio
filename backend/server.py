@@ -266,6 +266,8 @@ class Handler(BaseHTTPRequestHandler):
                 state['project']['definitions'] = {}
                 state['definitionsOmitted'] = True
             return self.json(state)
+        if path=='/api/catalog/full':
+            return self.json(dict(catalog=app.catalog.all(), catalogStatus=app.catalog_status()))
         if path=='/api/catalog':
             def _opt_float(key):
                 if key not in qs or not qs[key][0]: return None
@@ -346,6 +348,11 @@ class Handler(BaseHTTPRequestHandler):
         app=self.server.app
         if not isinstance(data,dict):raise ValueError('请求必须为 JSON 对象')
         if path=='/api/model-pack':return self.json(app.model_pack.start())
+        if path=='/api/model-pack/check':
+            force = bool(data.get('force', False))
+            return self.json(app.model_pack.check_hot_update(force=force))
+        if path=='/api/model-pack/hot-update':
+            return self.json(app.model_pack.start_hot_update())
         if path=='/api/update/check':
             force = bool(data.get('force', False))
             include_preview = data.get('includePreview')
