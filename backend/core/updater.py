@@ -757,6 +757,7 @@ class AppUpdater:
         try:
             payload_dir = self._extract_staged(zip_path)
             script_path = self.updates_dir / 'apply_update.ps1'
+            log_path = self.updates_dir / 'apply_update.log'
             backup_dir = self.updates_dir / 'rollback'
             exe_path = self.data_dir / 'NahidaGIAStudio.exe'
             pid = os.getpid()
@@ -765,11 +766,32 @@ $dataDir = '{str(self.data_dir).replace("'", "''")}'
 $payloadDir = '{str(payload_dir).replace("'", "''")}'
 $backupDir = '{str(backup_dir).replace("'", "''")}'
 $exePath = '{str(exe_path).replace("'", "''")}'
+$logPath = '{str(log_path).replace("'", "''")}'
 $serverPid = {pid}
 $preserved = @('library', 'projects', 'exports', '.runtime', 'config.local.json')
 
+function Write-Log([string]$msg) {{
+    $ts = [DateTimeOffset]::Now.ToString('yyyy-MM-dd HH:mm:ss.fff')
+    Add-Content -LiteralPath $logPath -Value "[$ts] $msg" -Encoding UTF8 -ErrorAction SilentlyContinue
+}}
+
+function Move-WithRetry([string]$src, [string]$dst) {{
+    for ($try = 1; $try -le 12; $try++) {{
+        try {{
+            Move-Item -LiteralPath $src -Destination $dst -Force
+            return
+        }} catch {{
+            if ($try -eq 12) {{ throw }}
+            Write-Log "Retry $try moving $src -> $dst ($($_.Exception.Message))"
+            Start-Sleep -Milliseconds 500
+        }}
+    }}
+}}
+
+Write-Log "Updater started (serverPid=$serverPid, dataDir=$dataDir)"
+
 # Wait for backend and desktop host in this directory to exit
-for ($i = 0; $i -lt 60; $i++) {{
+for ($i = 0; $i -lt 80; $i++) {{
     $alive = $false
     if (Get-Process -Id $serverPid -ErrorAction SilentlyContinue) {{ $alive = $true }}
     $hosts = Get-Process -Name 'NahidaGIAStudio' -ErrorAction SilentlyContinue | Where-Object {{
@@ -779,7 +801,8 @@ for ($i = 0; $i -lt 60; $i++) {{
     if (-not $alive) {{ break }}
     Start-Sleep -Milliseconds 300
 }}
-Start-Sleep -Milliseconds 400
+Start-Sleep -Milliseconds 500
+Write-Log "Target processes exited, applying payload"
 
 if (Test-Path -LiteralPath $backupDir) {{ Remove-Item -LiteralPath $backupDir -Recurse -Force }}
 New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
@@ -790,38 +813,62 @@ try {{
         if ($preserved -contains $item.Name) {{ continue }}
         $target = Join-Path $dataDir $item.Name
         if (Test-Path -LiteralPath $target) {{
-            Move-Item -LiteralPath $target -Destination (Join-Path $backupDir $item.Name) -Force
+            Move-WithRetry $target (Join-Path $backupDir $item.Name)
             $moved.Add($item.Name)
         }}
-        Move-Item -LiteralPath $item.FullName -Destination $target -Force
+        Move-WithRetry $item.FullName $target
+        Write-Log "Replaced $($item.Name)"
     }}
 }} catch {{
+    Write-Log "ERROR applying update: $($_.Exception.Message)"
     foreach ($name in $moved) {{
         $target = Join-Path $dataDir $name
         if (Test-Path -LiteralPath $target) {{ Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue }}
         $bak = Join-Path $backupDir $name
         if (Test-Path -LiteralPath $bak) {{ Move-Item -LiteralPath $bak -Destination $target -Force -ErrorAction SilentlyContinue }}
     }}
+    Write-Log "Rollback completed"
     throw
 }}
 
 Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath '{str(self.updates_dir / "staged").replace("'", "''")}' -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath '{str(zip_path).replace("'", "''")}' -Force -ErrorAction SilentlyContinue
+Write-Log "Update succeeded, relaunching $exePath"
 Start-Process -FilePath $exePath -WorkingDirectory $dataDir
 """
             script_path.write_text(script, encoding='utf-8-sig')
-            flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
-            subprocess.Popen(
-                ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', str(script_path)],
-                cwd=str(self.updates_dir),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=flags,
-            )
-            if shutdown_callback:
-                threading.Timer(0.4, shutdown_callback).start()
+            handoff_path = self.updates_dir / 'pending_apply.json'
+            if environment('DESKTOP_HOST') == '1':
+                # Let NahidaGIAStudio.exe spawn apply_update.ps1 AFTER ServerJob (KILL_ON_JOB_CLOSE)
+                # is disposed, so Windows never terminates the updater script when Python exits.
+                handoff_tmp = handoff_path.with_suffix('.tmp')
+                handoff_tmp.write_text(json.dumps({'script': str(script_path)}, ensure_ascii=False), encoding='utf-8')
+                os.replace(handoff_tmp, handoff_path)
+            else:
+                base_flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+                breakaway_flag = 0x01000000  # CREATE_BREAKAWAY_FROM_JOB
+                cmd = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', str(script_path)]
+                try:
+                    subprocess.Popen(
+                        cmd,
+                        cwd=str(self.updates_dir),
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=base_flags | breakaway_flag,
+                    )
+                except OSError:
+                    subprocess.Popen(
+                        cmd,
+                        cwd=str(self.updates_dir),
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=base_flags,
+                    )
+                if shutdown_callback:
+                    threading.Timer(0.4, shutdown_callback).start()
             return {**self.status(), 'ok': True, 'restarting': True}
         except Exception as exc:
             with self.lock:

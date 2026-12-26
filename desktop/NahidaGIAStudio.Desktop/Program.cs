@@ -1,8 +1,11 @@
+using System.Diagnostics;
+using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -43,6 +46,7 @@ internal static partial class Program
                 }
                 return 0;
             }
+            int exitCode;
             try
             {
                 owner.Write(0, Environment.ProcessId);
@@ -66,11 +70,13 @@ internal static partial class Program
                         }
                         catch (Exception error) { if (main.IsVisible) { ShowError(error); main.Close(); } }
                     };
-                    return app.Run(main);
+                    exitCode = app.Run(main);
                 }
                 finally { activation.Unregister(null); }
             }
             finally { mutex.ReleaseMutex(); }
+            LaunchPendingUpdate(paths.DataDir);
+            return exitCode;
         }
         catch (ArgumentException error) when (Console.IsErrorRedirected)
         {
@@ -82,6 +88,43 @@ internal static partial class Program
 
     internal static void ShowError(Exception error) =>
         MessageBox.Show(error.Message, Title, MessageBoxButton.OK, MessageBoxImage.Error);
+
+    private static void LaunchPendingUpdate(string dataDir)
+    {
+        var updatesDir = Path.GetFullPath(Path.Combine(dataDir, ".runtime", "updates"));
+        var handoffPath = Path.Combine(updatesDir, "pending_apply.json");
+        if (!File.Exists(handoffPath)) return;
+        string? scriptPath = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(handoffPath));
+            if (doc.RootElement.TryGetProperty("script", out var el))
+                scriptPath = el.GetString();
+        }
+        catch { return; }
+        finally
+        {
+            try { File.Delete(handoffPath); } catch { }
+        }
+        if (string.IsNullOrWhiteSpace(scriptPath)) return;
+        var resolved = Path.GetFullPath(scriptPath);
+        if (!resolved.StartsWith(updatesDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(resolved)) return;
+        var psi = new ProcessStartInfo("powershell.exe")
+        {
+            WorkingDirectory = updatesDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-ExecutionPolicy");
+        psi.ArgumentList.Add("Bypass");
+        psi.ArgumentList.Add("-WindowStyle");
+        psi.ArgumentList.Add("Hidden");
+        psi.ArgumentList.Add("-File");
+        psi.ArgumentList.Add(resolved);
+        Process.Start(psi);
+    }
 
     internal static WebView2 CreateBrowser() =>
         new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x32, 0x32, 0x37) };

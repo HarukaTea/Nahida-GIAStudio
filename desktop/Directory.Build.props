@@ -3,7 +3,7 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'NahidaGIAStudio.Desktop'">
-    <BuildDate>$([System.DateTime]::Today.ToString('yyMMdd'))</BuildDate>
+    <BuildDate Condition="'$(BuildDate)' == ''">$([System.DateTime]::Today.ToString('yyMMdd'))</BuildDate>
     <Version>$(BuildDate.Substring(0, 2)).$(BuildDate.Substring(2, 2)).$(BuildDate.Substring(4, 2))</Version>
     <InformationalVersion>v$(BuildDate)+$([System.Guid]::NewGuid().ToString('N').Substring(0, 6))</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

@@ -3,6 +3,7 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,48}$')][string]$ReleaseFolder,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$PythonVersion = '3.14.10',
     [string]$PythonSha256 = '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159',
+    [ValidatePattern('^$|^\d{6}$')][string]$BuildDate = '',
     [string]$ReleaseTag = '',
     [string]$ReleaseNotes = '',
     [switch]$Prerelease,
@@ -100,7 +101,9 @@ try {
     try {
         dotnet build NahidaGIAStudio.Patcher -c Release
         if ($LASTEXITCODE -ne 0) { throw 'Patcher build failed' }
-        dotnet publish NahidaGIAStudio.Desktop -c Release --self-contained false -p:DebugType=None -p:DebugSymbols=false -o $published
+        $publishArgs = @('publish', 'NahidaGIAStudio.Desktop', '-c', 'Release', '--self-contained', 'false', '-p:DebugType=None', '-p:DebugSymbols=false', '-o', $published)
+        if ($BuildDate) { $publishArgs += "-p:BuildDate=$BuildDate" }
+        dotnet @publishArgs
         if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
     } finally { Pop-Location }
     Copy-EngineTree $published $packageBin

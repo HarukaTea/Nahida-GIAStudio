@@ -17,7 +17,9 @@ internal sealed unsafe partial class ServerJob : IDisposable
     {
         if (job.IsInvalid) throw new Win32Exception();
         var limits = new ExtendedLimits();
-        limits.Basic.Flags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        // KILL_ON_JOB_CLOSE (0x2000) keeps orphan Python processes from lingering on crash/exit,
+        // while BREAKAWAY_OK (0x0800) allows the detached self-updater script to survive shutdown.
+        limits.Basic.Flags = 0x2000 | 0x0800;
         Check(SetInformationJobObject(job, 9, &limits, sizeof(ExtendedLimits)));
 
         var inherit = new SecurityAttributes { Length = sizeof(SecurityAttributes), Inherit = 1 };
@@ -49,6 +51,7 @@ internal sealed unsafe partial class ServerJob : IDisposable
                     environment[(string)pair.Key] = (string)pair.Value!;
                 environment["PYTHONUTF8"] = "1";
                 environment["PYTHONDONTWRITEBYTECODE"] = "1";
+                environment["NAHIDAGIASTUDIO_DESKTOP_HOST"] = "1";
                 if (assets != null) environment["NAHIDAGIASTUDIO_ASSET_ROOT"] = assets;
                 var block = string.Join('\0', environment.Select(pair => pair.Key + "=" + pair.Value)) + "\0\0";
                 // CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT
