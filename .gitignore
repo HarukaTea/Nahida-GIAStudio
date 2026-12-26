@@ -1,32 +1,73 @@
-__pycache__/
-*.pyc
+# 本地运行数据，个人配置与日志
 .runtime/
 projects/
 exports/
-config.local.json
-examples/*.local.json
-node_modules/
-*.glb
-*.blend
-*.fbx
-*.png
-*.jpg
-*.zip
-!web/favicon.png
-!assets/mondstadt-floating-island.png
-!docs/images/editor-example.png
-*.log
+*.local.json
 .env
 .env.*
-.DS_Store
-Thumbs.db
-web/assets/
-web/textures/
+*.log
+*.tmp
+*.part
 
-# Large model/runtime payloads are distributed in the full release archive.
-library/
-runtime/
+# 前端依赖与 Vite / MSBuild 自动生成的 web/ 构建产物
+node_modules/
+frontend/.vite/
+*.tsbuildinfo
+web/assets/
+web/index.html
+web/guide.html
+web/style.css
+web/guide.css
+web/mcp.css
+web/scene-effects.js
+web/version.txt
+
+# 桌面端构建与打包输出
 /dist/
 /artifacts/
 desktop/*/bin/
 desktop/*/obj/
+desktop/**/TestResults/
+*.pdb
+*.user
+*.suo
+
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# 大型外部素材库，游戏提取贴图与内嵌运行时（随发行包或在线拉取分发）
+library/
+runtime/
+web/textures/
+
+# 模型，场景导出包，压缩包与临时图片（仅放行明确声明的仓库资产）
+*.glb
+*.gltf
+*.fbx
+*.blend
+*.blend1
+*.gia
+*.zip
+*.tar.xz
+*.7z
+*.png
+*.jpg
+*.jpeg
+*.webp
+
+!web/favicon.png
+!assets/mondstadt-floating-island.png
+!tests/fixtures/*.gia
+!vendor/miliastra_tools/Template/*.gia
+
+# 操作系统与 IDE 杂项
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vs/
+.idea/

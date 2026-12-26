@@ -35,16 +35,17 @@ function target(type: THREE.TextureDataType = THREE.HalfFloatType) {
   })
 }
 
-const BLOOM_LEVELS = 6
+const BLOOM_LEVELS = 5
 
 // HDR frame -> outline -> sky-matched aerial haze -> bloom + light shafts -> filmic grade.
 // The colour target keeps linear HDR so the sun, sky and lamps can bloom like the game.
 export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, sky: SkyUniforms) {
+  // 2x MSAA cuts resolve & VRAM bandwidth in half while keeping clean silhouettes.
   const frame = new THREE.WebGLRenderTarget(1, 1, {
     type: THREE.HalfFloatType,
     colorSpace: THREE.LinearSRGBColorSpace,
     depthTexture: new THREE.DepthTexture(1, 1),
-    samples: 4,
+    samples: 2,
   })
   const levels = Array.from({ length: BLOOM_LEVELS }, () => target())
   const rays = target()
@@ -52,6 +53,7 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
   quad.frustumCulled = false
   const texel = (v = new THREE.Vector2()) => ({ value: v })
 
+  // 5-tap bilinear-optimized prefilter with Karis luma weighting to tame fireflies.
   const prefilter = pass(
     /* glsl */ `
       varying vec2 vUv;
@@ -61,10 +63,8 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
       vec3 tap(vec2 o) { return texture2D(tInput, vUv + o * uTexel).rgb; }
       float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
       void main() {
-        // 13-tap box filter with Karis-style weighting to tame fireflies.
-        vec3 a = tap(vec2(-1.0, -1.0)), b = tap(vec2(1.0, -1.0)), c = tap(vec2(-1.0, 1.0)), d = tap(vec2(1.0, 1.0));
-        vec3 e = tap(vec2(0.0)), f = tap(vec2(-2.0, 0.0)), g = tap(vec2(2.0, 0.0)), h = tap(vec2(0.0, -2.0)), i = tap(vec2(0.0, 2.0));
-        vec3 col = (a + b + c + d) * 0.125 + e * 0.25 + (f + g + h + i) * 0.0625;
+        vec3 col = tap(vec2(0.0)) * 0.5;
+        col += (tap(vec2(-1.0, -1.0)) + tap(vec2(1.0, -1.0)) + tap(vec2(-1.0, 1.0)) + tap(vec2(1.0, 1.0))) * 0.125;
         col = min(col, vec3(64.0));
         float l = luma(col);
         float knee = uThreshold * 0.6;
@@ -76,6 +76,7 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
     `,
     { tInput: { value: null }, uTexel: texel(), uThreshold: { value: 0.9 } },
   )
+  // 5-tap Dual Kawase downsample leveraging hardware bilinear filtering.
   const down = pass(
     /* glsl */ `
       varying vec2 vUv;
@@ -83,9 +84,8 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
       uniform vec2 uTexel;
       vec3 tap(vec2 o) { return texture2D(tInput, vUv + o * uTexel).rgb; }
       void main() {
-        vec3 col = tap(vec2(0.0)) * 0.25;
+        vec3 col = tap(vec2(0.0)) * 0.5;
         col += (tap(vec2(-1.0, -1.0)) + tap(vec2(1.0, -1.0)) + tap(vec2(-1.0, 1.0)) + tap(vec2(1.0, 1.0))) * 0.125;
-        col += (tap(vec2(-2.0, 0.0)) + tap(vec2(2.0, 0.0)) + tap(vec2(0.0, -2.0)) + tap(vec2(0.0, 2.0))) * 0.0625;
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -108,54 +108,63 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
     { tInput: { value: null }, uTexel: texel(), uWeight: { value: 1 } },
     { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation },
   )
+  // 16-step IGN-jittered depth-only radial light shafts with early radial cull.
   const shafts = pass(
     /* glsl */ `
       varying vec2 vUv;
-      uniform sampler2D tFrame;
       uniform sampler2D tDepth;
       uniform vec2 uSun;
       uniform float uAspect;
+      float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
       void main() {
-        vec2 delta = (uSun - vUv) / 40.0;
-        vec2 uv = vUv;
+        vec2 d0 = (vUv - uSun) * vec2(uAspect, 1.0);
+        if (dot(d0, d0) > 0.72) { gl_FragColor = vec4(0.0); return; }
+        vec2 delta = (uSun - vUv) / 16.0;
+        vec2 uv = vUv + delta * ign(gl_FragCoord.xy);
         float decay = 1.0, sum = 0.0;
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < 16; i++) {
           float sky = step(0.99999, textureLod(tDepth, uv, 0.0).r);
-          vec3 c = textureLod(tFrame, uv, 0.0).rgb;
           vec2 d = (uv - uSun) * vec2(uAspect, 1.0);
-          float near = exp(-dot(d, d) * 9.0);
-          sum += sky * max(dot(c, vec3(0.3333)) - 0.7, 0.0) * near * decay;
-          decay *= 0.955;
+          float near = exp(-dot(d, d) * 8.5);
+          sum += sky * near * decay;
+          decay *= 0.89;
           uv += delta;
         }
-        gl_FragColor = vec4(vec3(sum / 40.0), 1.0);
+        gl_FragColor = vec4(vec3(sum / 16.0 * 1.15), 1.0);
       }
     `,
-    { tFrame: { value: frame.texture }, tDepth: { value: frame.depthTexture }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1 } },
+    { tDepth: { value: frame.depthTexture }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1 } },
   )
-  // Half-resolution SSAO from depth only; normals are rebuilt from neighbouring depths.
+  // Half-resolution SSAO using scalar linear depth (zero mat4*vec4) + separable 5+5 bilateral blur.
   const aoRaw = target(THREE.UnsignedByteType),
     aoBlur = target(THREE.UnsignedByteType)
-  const viewPosGlsl = /* glsl */ `
+  const linearDepthGlsl = /* glsl */ `
     uniform sampler2D tDepth;
-    uniform mat4 uProjInv;
-    vec3 viewPos(vec2 uv) {
-      vec4 p = uProjInv * vec4(uv * 2.0 - 1.0, textureLod(tDepth, uv, 0.0).r * 2.0 - 1.0, 1.0);
-      return p.xyz / p.w;
+    uniform vec2 uDepthParams;
+    float linearZ(vec2 uv) {
+      float d = textureLod(tDepth, uv, 0.0).r * 2.0 - 1.0;
+      return uDepthParams.x / (d + uDepthParams.y);
     }
   `
   const ao = pass(
     /* glsl */ `
       varying vec2 vUv;
-      uniform mat4 uProj;
+      uniform vec2 uInvFocal;
+      uniform vec2 uFocal;
       uniform vec2 uTexel;
       uniform float uRadius;
-      ${viewPosGlsl}
+      ${linearDepthGlsl}
+      vec3 viewPos(vec2 uv) {
+        float z = linearZ(uv);
+        return vec3((uv * 2.0 - 1.0) * uInvFocal * (-z), z);
+      }
       float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
       void main() {
-        float z = texture2D(tDepth, vUv).r;
-        if (z >= 0.99999) { gl_FragColor = vec4(1.0); return; }
-        vec3 P = viewPos(vUv);
+        float d0 = textureLod(tDepth, vUv, 0.0).r;
+        if (d0 >= 0.99999) { gl_FragColor = vec4(1.0); return; }
+        float z0 = uDepthParams.x / (d0 * 2.0 - 1.0 + uDepthParams.y);
+        if (-z0 > 130.0) { gl_FragColor = vec4(1.0); return; }
+        vec3 P = vec3((vUv * 2.0 - 1.0) * uInvFocal * (-z0), z0);
         vec3 r = viewPos(vUv + vec2(uTexel.x, 0.0)) - P, l = P - viewPos(vUv - vec2(uTexel.x, 0.0));
         vec3 u = viewPos(vUv + vec2(0.0, uTexel.y)) - P, d = P - viewPos(vUv - vec2(0.0, uTexel.y));
         vec3 N = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d));
@@ -164,43 +173,54 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
         vec3 T = normalize(abs(N.z) < 0.9 ? cross(N, vec3(0.0, 0.0, 1.0)) : cross(N, vec3(1.0, 0.0, 0.0)));
         vec3 B = cross(N, T);
         float occ = 0.0;
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 8; i++) {
           float fi = float(i);
-          float t = (fi + 0.5) / 12.0;
+          float t = (fi + 0.5) / 8.0;
           float a = phi + fi * 2.39996;
           float rr = sqrt(t);
           vec3 h = T * cos(a) * rr + B * sin(a) * rr + N * sqrt(max(0.0, 1.0 - t));
           vec3 Q = P + h * radius * mix(0.25, 1.0, t);
-          vec4 clip = uProj * vec4(Q, 1.0);
-          vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
-          float sceneZ = viewPos(uv).z;
+          vec2 uv = (Q.xy * uFocal / max(-Q.z, 1e-4)) * 0.5 + 0.5;
+          float sceneZ = linearZ(uv);
           float range = smoothstep(0.0, 1.0, radius / max(abs(P.z - sceneZ), 1e-3));
           occ += step(Q.z + 0.02 * radius, sceneZ) * range;
         }
-        gl_FragColor = vec4(vec3(1.0 - occ / 12.0), 1.0);
+        float distFade = 1.0 - smoothstep(95.0, 130.0, -z0);
+        gl_FragColor = vec4(vec3(1.0 - (occ / 8.0) * distFade), 1.0);
       }
     `,
-    { tDepth: { value: frame.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uProj: { value: new THREE.Matrix4() }, uTexel: texel(), uRadius: { value: 0.9 } },
+    {
+      tDepth: { value: frame.depthTexture },
+      uDepthParams: { value: new THREE.Vector2() },
+      uInvFocal: { value: new THREE.Vector2() },
+      uFocal: { value: new THREE.Vector2() },
+      uTexel: texel(),
+      uRadius: { value: 0.9 },
+    },
   )
+  // Separable 5-tap bilateral blur (horizontal then vertical = 10 taps total vs 25).
   const aoFilter = pass(
     /* glsl */ `
       varying vec2 vUv;
       uniform sampler2D tAO;
-      uniform vec2 uTexel;
-      ${viewPosGlsl}
+      uniform vec2 uDir;
+      ${linearDepthGlsl}
       void main() {
-        float z0 = viewPos(vUv).z, sum = 0.0, wsum = 0.0;
-        for (int x = -2; x <= 2; x++)
-          for (int y = -2; y <= 2; y++) {
-            vec2 uv = vUv + vec2(float(x), float(y)) * uTexel;
-            float w = 1.0 / (1.0 + abs(viewPos(uv).z - z0) * 4.0 / (0.3 - z0 * 0.02));
-            sum += textureLod(tAO, uv, 0.0).r * w;
-            wsum += w;
-          }
+        float z0 = linearZ(vUv);
+        float invScale = 4.0 / (0.3 - z0 * 0.02);
+        float sum = textureLod(tAO, vUv, 0.0).r;
+        float wsum = 1.0;
+        for (int i = -2; i <= 2; i++) {
+          if (i == 0) continue;
+          vec2 uv = vUv + uDir * float(i);
+          float w = 1.0 / (1.0 + abs(linearZ(uv) - z0) * invScale);
+          sum += textureLod(tAO, uv, 0.0).r * w;
+          wsum += w;
+        }
         gl_FragColor = vec4(vec3(sum / wsum), 1.0);
       }
     `,
-    { tAO: { value: aoRaw.texture }, tDepth: { value: frame.depthTexture }, uProjInv: { value: new THREE.Matrix4() }, uTexel: texel() },
+    { tAO: { value: aoRaw.texture }, tDepth: { value: frame.depthTexture }, uDepthParams: { value: new THREE.Vector2() }, uDir: texel() },
   )
   const compositeUniforms = {
     ...sky,
@@ -208,7 +228,7 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
     tDepth: { value: frame.depthTexture },
     tBloom: { value: levels[0].texture },
     tRays: { value: rays.texture },
-    tAO: { value: aoBlur.texture },
+    tAO: { value: aoRaw.texture },
     uAO: { value: 0.6 },
     uTexel: texel(),
     uProjInv: { value: new THREE.Matrix4() },
@@ -278,7 +298,9 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
       void main() {
         vec3 col = texture2D(tFrame, vUv).rgb;
         float z = texture2D(tDepth, vUv).r;
-        col *= mix(1.0, texture2D(tAO, vUv).r, uAO);
+        if (uAO > 0.001) {
+          col *= mix(1.0, texture2D(tAO, vUv).r, uAO);
+        }
 
         if (uOutline > 0.5) {
           // Opposing samples cancel slopes; ink only the nearer side of a depth jump.
@@ -307,8 +329,12 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
           col = mix(col, fogCol, clamp(fog, 0.0, 0.96));
         }
 
-        col += texture2D(tBloom, vUv).rgb * uBloom;
-        col += texture2D(tRays, vUv).rgb * uSunGlow * uRays;
+        if (uBloom > 0.001) {
+          col += texture2D(tBloom, vUv).rgb * uBloom;
+        }
+        if (uRays > 0.001) {
+          col += texture2D(tRays, vUv).rgb * uSunGlow * uRays;
+        }
 
         col *= uExposure;
         // Split tone: cool lift in the shade, warm highlights, before the curve.
@@ -331,14 +357,22 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
   const options: GenshinPostOptions = { outline: false, bloom: true }
   const strength = { bloom: 0.2, rays: 0, ao: 0.6 }
   const sunScreen = new THREE.Vector3()
+  const camForward = new THREE.Vector3()
+  let dynamicScale = 1.0
+  let dynamicSkipAO = false
+
   function run(material: THREE.ShaderMaterial, output: THREE.WebGLRenderTarget | null) {
     quad.material = material
     renderer.setRenderTarget(output)
     renderer.render(quad, camera)
   }
   function resize() {
-    const w = renderer.domElement.width,
-      h = renderer.domElement.height
+    // Cap effective pixel ratio in toon mode on HiDPI displays and apply DRS scale.
+    const dpr = renderer.getPixelRatio()
+    const hiDpiCap = dpr > 1.35 ? 1.35 / dpr : 1.0
+    const scale = hiDpiCap * dynamicScale
+    const w = Math.max(1, Math.round(renderer.domElement.width * scale)),
+      h = Math.max(1, Math.round(renderer.domElement.height * scale))
     if (frame.width === w && frame.height === h) return
     frame.setSize(w, h)
     let lw = w,
@@ -352,11 +386,15 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
     aoRaw.setSize(Math.max(1, Math.ceil(w / 2)), Math.max(1, Math.ceil(h / 2)))
     aoBlur.setSize(aoRaw.width, aoRaw.height)
     ao.uniforms.uTexel.value.set(1 / w, 1 / h)
-    aoFilter.uniforms.uTexel.value.set(1 / aoRaw.width, 1 / aoRaw.height)
     compositeUniforms.uTexel.value.set(1 / w, 1 / h)
   }
   return {
     options,
+    setDynamicScale(scale: number, skipAO = false) {
+      const clamped = Math.min(1, Math.max(0.6, scale))
+      dynamicScale = clamped
+      dynamicSkipAO = skipAO
+    },
     begin() {
       resize()
       renderer.setRenderTarget(frame)
@@ -386,7 +424,7 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
         }
         // Light shafts only while the sun is in front of the lens.
         sunScreen.copy(sky.uSunDir.value).multiplyScalar(1000).add(camera.position).project(camera)
-        const facing = camera.getWorldDirection(new THREE.Vector3()).dot(sky.uSunDir.value)
+        const facing = camera.getWorldDirection(camForward).dot(sky.uSunDir.value)
         const shaftsOn = options.bloom && strength.rays > 0 && facing > 0.05 && Math.abs(sunScreen.x) < 1.6 && Math.abs(sunScreen.y) < 1.6
         if (shaftsOn) {
           shafts.uniforms.uSun.value.set(sunScreen.x * 0.5 + 0.5, sunScreen.y * 0.5 + 0.5)
@@ -394,14 +432,23 @@ export function genshinPost(renderer: THREE.WebGLRenderer, camera: THREE.Perspec
           run(shafts, rays)
         }
         camera.updateMatrixWorld()
-        if (strength.ao > 0) {
-          ao.uniforms.uProjInv.value.copy(camera.projectionMatrixInverse)
-          ao.uniforms.uProj.value.copy(camera.projectionMatrix)
-          aoFilter.uniforms.uProjInv.value.copy(camera.projectionMatrixInverse)
+        const aoOn = strength.ao > 0 && !dynamicSkipAO
+        if (aoOn) {
+          const pm = camera.projectionMatrix.elements
+          ao.uniforms.uDepthParams.value.set(-pm[14], pm[10])
+          ao.uniforms.uFocal.value.set(pm[0], pm[5])
+          ao.uniforms.uInvFocal.value.set(1 / pm[0], 1 / pm[5])
+          aoFilter.uniforms.uDepthParams.value.set(-pm[14], pm[10])
           run(ao, aoRaw)
+          // Separable bilateral blur: horizontal (aoRaw -> aoBlur), then vertical (aoBlur -> aoRaw).
+          aoFilter.uniforms.tAO.value = aoRaw.texture
+          aoFilter.uniforms.uDir.value.set(1 / aoRaw.width, 0)
           run(aoFilter, aoBlur)
+          aoFilter.uniforms.tAO.value = aoBlur.texture
+          aoFilter.uniforms.uDir.value.set(0, 1 / aoRaw.height)
+          run(aoFilter, aoRaw)
         }
-        compositeUniforms.uAO.value = strength.ao
+        compositeUniforms.uAO.value = aoOn ? strength.ao : 0
         compositeUniforms.uProjInv.value.copy(camera.projectionMatrixInverse)
         compositeUniforms.uCamWorld.value.copy(camera.matrixWorld)
         compositeUniforms.uCamPos.value.copy(camera.position)

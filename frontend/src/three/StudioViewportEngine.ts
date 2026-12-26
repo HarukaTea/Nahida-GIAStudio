@@ -61,6 +61,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   function shadeTerrain(mesh: THREE.Object3D) {
     shading.apply(mesh, shadingOptions.value, { layer: mesh.name }, mesh.name === 'Water')
     shading.invalidateShadow()
+    requestRender()
   }
   const terrainView = terrainRenderer(
     terrainGroup,
@@ -101,7 +102,23 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   let dragSnapshot: ProjectDocument | null = null,
     multiStart: { origin: THREE.Vector3; nodes: { id: string; p: Vec3 }[] } | null = null
   let dragging = false,
-    lastStats = 0
+    lastStats = 0,
+    dirtyFrame = true,
+    lastRenderMs = 0,
+    lastInteractMs = 0,
+    lastTriangles = 0,
+    emaFrameMs = 16,
+    drsActive = false
+  function requestRender(interactive = false) {
+    dirtyFrame = true
+    if (interactive) lastInteractMs = performance.now()
+  }
+  orbit.addEventListener('change', () => requestRender(true))
+  gizmo.addEventListener('change', () => requestRender(true))
+  const onVisibilityChange = () => {
+    if (!document.hidden) requestRender()
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange)
   const canvas = renderer.domElement
   let viewMove: {
     nodes: SceneNode[]
@@ -121,6 +138,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     camera.aspect = r.width / r.height
     camera.updateProjectionMatrix()
     renderer.setSize(r.width, r.height)
+    requestRender()
   })
   resize.observe(viewport)
   function renderFrame() {
@@ -132,9 +150,46 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   }
   function animate(now: number) {
     frame = requestAnimationFrame(animate)
-    if (!viewMove) orbit.update()
+    if (document.hidden) return
+    const orbitMoved = !viewMove && orbit.update()
+    if (orbitMoved) {
+      dirtyFrame = true
+      lastInteractMs = now
+    }
+    const interacting =
+      Boolean(orbitMoved) || dragging || Boolean(viewMove) || Boolean(pointerDown) || now - lastInteractMs < 180
+    if (post) {
+      const heavy = lastTriangles > 220000 || emaFrameMs > 22
+      if (interacting && heavy) {
+        if (!drsActive) {
+          drsActive = true
+          post.setDynamicScale(0.75, true)
+        }
+      } else if (!interacting && drsActive) {
+        drsActive = false
+        post.setDynamicScale(1.0, false)
+        dirtyFrame = true
+        shading.frame(camera, orbit.target, now / 1000, true)
+      }
+    } else if (drsActive) {
+      drsActive = false
+    }
+    if (!interacting && !dirtyFrame) {
+      // Non-toon modes have no continuous animations: render strictly on demand (0% idle GPU).
+      if (!post) return
+      // Toon mode animates wind/clouds/water: cap idle refresh to ~30fps to save GPU power.
+      if (now - lastRenderMs < 33) return
+    }
+    const prevMs = lastRenderMs
+    lastRenderMs = now
+    dirtyFrame = false
     shading.frame(camera, orbit.target, now / 1000)
     const triangles = renderFrame()
+    lastTriangles = triangles
+    if (interacting && prevMs > 0) {
+      const dt = Math.min(100, Math.max(4, now - prevMs))
+      emaFrameMs = emaFrameMs * 0.8 + dt * 0.2
+    }
     updateViewSelector()
     if (now - lastStats > 700) {
       lastStats = now
@@ -170,6 +225,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
         ? `${modelErrors.size} 个模型预览失败`
         : '模型已就绪'
     ui.loadErrors = modelErrors.size ? [...modelErrors.values()].join('\n') : ''
+    requestRender()
   }
   function scheduleLoadStatus() {
     if (!loads.size && !terrainLoading) {
@@ -188,6 +244,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   }
   function syncWorld(force = false) {
     if (!project.value) return
+    requestRender()
     if (force) {
       worldGeneration++
       gizmo.detach()
@@ -322,6 +379,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
         if (glow) lamps.add(glow)
       }
     for (const g of previous) g.userData.dispose()
+    requestRender()
   }
   function refreshShading(changeMaterials: boolean) {
     if (changeMaterials) {
@@ -386,6 +444,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
 
     if (immediate) updateLamps(mode)
     else scheduleLamps()
+    requestRender()
   }
   const selectionHelpers = new Map<string, THREE.Box3Helper>(),
     selectionBounds = new THREE.Box3()
@@ -397,6 +456,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       selectionHelpers.delete(id)
     }
     for (const id of selected.value) updateSelectionBox(id)
+    requestRender()
   }
   function updateSelectionBox(id: string) {
     const o = objects.get(id)
@@ -425,6 +485,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   }
   function updateGizmo() {
     gizmo.detach()
+    requestRender()
     const nodes = movableSelection()
     if (!nodes.length || ui.tool === 'select') return
     if (nodes.length === 1) {
@@ -801,16 +862,21 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     const scale = Math.min(1, maxEdge / Math.max(canvas.width, canvas.height))
     output.width = Math.max(1, Math.round(canvas.width * scale))
     output.height = Math.max(1, Math.round(canvas.height * scale))
-    // Copy the completed WebGL frame synchronously, including the outline pass.
+    // Copy the completed WebGL frame synchronously at full native quality (bypassing DRS).
     try {
+      post?.setDynamicScale(1.0, false)
+      drsActive = false
       if (temporary) updateEnvironment(atmosphere, true)
+      shading.frame(camera, orbit.target, performance.now() / 1000, true)
       renderFrame()
       output.getContext('2d')!.drawImage(canvas, 0, 0, output.width, output.height)
     } finally {
       if (temporary) {
         updateEnvironment(project.value.settings.atmosphere, true)
+        shading.frame(camera, orbit.target, performance.now() / 1000, true)
         renderFrame()
       }
+      requestRender()
     }
     return {
       capture: { width: output.width, height: output.height, atmosphere },
@@ -988,6 +1054,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       })
     }
     orbit.enableDamping = damping
+    requestRender()
   }
   async function alignFoot(n: SceneNode) {
     await loads.get(n.id)
@@ -1051,6 +1118,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       cancelAnimationFrame(lampFrame)
       cancelAnimationFrame(statusFrame)
       resize.disconnect()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       window.removeEventListener('blur', onBlur)
       window.removeEventListener('pointerdown', onWindowPointer, true)
       for (const o of objects.values()) {

@@ -204,10 +204,15 @@ const gsLightsBegin = THREE.ShaderChunk.lights_fragment_begin.replace(
 function isFoliage(m: THREE.MeshStandardMaterial) {
   return (m.alphaTest > 0 && !!m.map) || /leaf|leaves|foliage|grass|flower|bush|vine/i.test(m.name)
 }
-// Canopy proxy for spherical normals: the bounds of the faces that use this material.
+const foliageCache = new WeakMap<THREE.BufferGeometry, Map<number, FoliageInfo>>()
+// Canopy proxy for spherical normals: the bounds of the faces that use this material, cached per geometry.
 function foliageInfo(mesh: THREE.Mesh, materialIndex: number | null): FoliageInfo {
-  const geometry = mesh.geometry,
-    position = geometry.getAttribute('position'),
+  const geometry = mesh.geometry
+  const slot = materialIndex ?? -1
+  let bySlot = foliageCache.get(geometry)
+  const hit = bySlot?.get(slot)
+  if (hit) return hit
+  const position = geometry.getAttribute('position'),
     index = geometry.index,
     box = new THREE.Box3(),
     v = new THREE.Vector3()
@@ -224,7 +229,13 @@ function foliageInfo(mesh: THREE.Mesh, materialIndex: number | null): FoliageInf
   const size = box.getSize(new THREE.Vector3()),
     center = box.getCenter(new THREE.Vector3())
   center.y = box.min.y + size.y * 0.42
-  return { center, minY: box.min.y, height: Math.max(size.y, 1e-3), grass: size.y < 1.6 }
+  const info: FoliageInfo = { center, minY: box.min.y, height: Math.max(size.y, 1e-3), grass: size.y < 1.6 }
+  if (!bySlot) {
+    bySlot = new Map()
+    foliageCache.set(geometry, bySlot)
+  }
+  bySlot.set(slot, info)
+  return info
 }
 
 function toonMaterial(source: THREE.MeshStandardMaterial, foliage?: FoliageInfo) {
@@ -454,9 +465,14 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
   const follow = {
     active: false,
     dirty: true,
+    pendingExact: false,
     bounds: new THREE.Box3(),
     light: new THREE.Vector3(0, 1, 0),
     last: new Float64Array(20),
+    curr: new Float64Array(20),
+    lastCenter: new THREE.Vector3(),
+    lastRadius: 0,
+    lastUpdateMs: 0,
   }
   const fog = new THREE.Fog('#323237', 170, 420),
     generator = new THREE.PMREMGenerator(renderer)
@@ -519,13 +535,25 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
       return entry.material
     }
     if (opts.mode === 'toon') {
+      let allGrass = false
+      let anyNonGrass = false
       const shade = (m: THREE.Material, index: number | null) => {
-        if (!(m instanceof THREE.MeshStandardMaterial)) return m
-        if (mesh instanceof THREE.Mesh && !(mesh instanceof THREE.SkinnedMesh) && isFoliage(m))
-          return variant(m.uuid + '/' + mesh.geometry.uuid + '/' + index, () => toonMaterial(m, foliageInfo(mesh, index)))
+        if (!(m instanceof THREE.MeshStandardMaterial)) {
+          anyNonGrass = true
+          return m
+        }
+        if (mesh instanceof THREE.Mesh && !(mesh instanceof THREE.SkinnedMesh) && isFoliage(m)) {
+          const info = foliageInfo(mesh, index)
+          if (info.grass) allGrass = true
+          else anyNonGrass = true
+          return variant(m.uuid + '/' + mesh.geometry.uuid + '/' + index, () => toonMaterial(m, info))
+        }
+        anyNonGrass = true
         return variant(m.uuid, () => toonMaterial(m))
       }
       mesh.material = Array.isArray(material) ? material.map((m, i) => shade(m, i)) : shade(material, null)
+      // Low grass and small ground foliage skip shadow casting to cut expensive alphaTest shadow draws.
+      if (allGrass && !anyNonGrass) mesh.castShadow = false
       return
     }
     if (!matcaps.has(opts.cavity)) matcaps.set(opts.cavity, studioMatcap(opts.cavity))
@@ -598,17 +626,19 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     follow.bounds.copy(bounds)
     gsUniforms.uGsWind.value = opts.wind === false ? 0 : 1
     // Toon keeps a sharper, larger map that tracks the camera; other modes keep the classic fit.
-    const mapSize = toon ? 4096 : 2048
+    // Keep 2048x2048 camera-fitted shadow map in toon mode (4x less rasterization & VRAM than 4096).
+    const mapSize = 2048
     if (sun.shadow.mapSize.x !== mapSize) {
       sun.shadow.map?.dispose()
       sun.shadow.map = null
       sun.shadow.mapSize.set(mapSize, mapSize)
     }
-    sun.shadow.radius = toon ? 1.6 : 1
+    sun.shadow.radius = toon ? 1.5 : 1
     scene.background = toon
       ? new THREE.Color(look.horizon)
       : sky || new THREE.Color(opts.mode === 'wireframe' ? '#2b2b30' : '#323237')
-    scene.environment = lit ? environment(material ? opts.lookdev : 'studio', sky) : null
+    // MeshToonMaterial does not sample PBR IBL environment maps; skip PMREM generation in toon mode.
+    scene.environment = lit && !toon ? environment(material ? opts.lookdev : 'studio', sky) : null
     renderer.toneMapping = lit && !toon ? THREE.AgXToneMapping : THREE.NoToneMapping
     renderer.toneMappingExposure = 1
     scene.fog = rendered && !toon ? fog : null
@@ -678,22 +708,25 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     fitCenter = new THREE.Vector3(),
     fitCorner = new THREE.Vector3(),
     origin = new THREE.Vector3()
-  // Stable camera-fitted shadow: bounding sphere of the visible slice, snapped to texels,
-  // depth range from the whole world so off-screen casters still throw shadows.
-  function fitShadow(camera: THREE.PerspectiveCamera, target: THREE.Vector3) {
+  // Stable camera-fitted shadow: bounding sphere of the visible slice (+18% hysteresis pad),
+  // snapped to texels, depth range from the whole world so off-screen casters still throw shadows.
+  function computeShadowSlice(camera: THREE.PerspectiveCamera, target: THREE.Vector3) {
     const focus = camera.position.distanceTo(target)
     const near = camera.near,
       far = THREE.MathUtils.clamp(focus * 2.4 + 30, 45, 650)
     const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)),
       tanX = tanY * camera.aspect
     const k = tanX * tanX + tanY * tanY
-    // Centre along the view axis that minimises the slice's bounding sphere.
     const mid = THREE.MathUtils.clamp(((far + near) / 2) * (1 + k), near, far)
+    // 1.18x margin lets small camera nudges / damping tails skip redundant shadow re-renders.
     const radius = Math.ceil(
-      Math.max(Math.hypot(far * tanX, far * tanY, far - mid), Math.hypot(near * tanX, near * tanY, mid - near)),
+      Math.max(Math.hypot(far * tanX, far * tanY, far - mid), Math.hypot(near * tanX, near * tanY, mid - near)) * 1.18,
     )
     camera.getWorldDirection(fitForward)
     fitCenter.copy(camera.position).addScaledVector(fitForward, mid)
+    return radius
+  }
+  function fitShadow(radius: number, nowMs: number) {
     const size = sun.shadow.mapSize.x,
       texel = (2 * radius) / size
     fitBasis.lookAt(follow.light, origin, THREE.Object3D.DEFAULT_UP)
@@ -724,37 +757,71 @@ export function viewportShading(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     sun.shadow.bias = -0.00008
     sun.shadow.normalBias = texel * 1.6
     sun.shadow.needsUpdate = true
+    follow.lastCenter.copy(fitCenter)
+    follow.lastRadius = radius
+    follow.lastUpdateMs = nowMs
+    follow.dirty = false
+    follow.pendingExact = false
   }
   return {
     apply,
     restore,
     illuminate,
     sky: skyUniforms,
-    // Per-frame hook: animate wind and clouds, keep the fitted shadow under the camera.
-    frame(camera: THREE.PerspectiveCamera, target: THREE.Vector3, seconds: number) {
+    // Per-frame hook: animate wind and clouds, keep the fitted shadow under the camera with hysteresis & throttle.
+    frame(camera: THREE.PerspectiveCamera, target: THREE.Vector3, seconds: number, forceExact = false) {
       gsUniforms.uGsTime.value = seconds
       skyUniforms.uTime.value = seconds
       if (!follow.active || !sun.castShadow) return
       camera.updateMatrixWorld()
-      const state = [...camera.matrixWorld.elements, camera.fov, camera.aspect, target.distanceTo(camera.position), camera.near]
-      let moved = follow.dirty
-      for (let i = 0; i < state.length && !moved; i++) moved = Math.abs(state[i] - follow.last[i]) > 1e-4
-      if (!moved) return
-      follow.last.set(state)
-      follow.dirty = false
-      fitShadow(camera, target)
+      const els = camera.matrixWorld.elements
+      const curr = follow.curr
+      for (let i = 0; i < 16; i++) curr[i] = els[i]
+      curr[16] = camera.fov
+      curr[17] = camera.aspect
+      curr[18] = target.distanceTo(camera.position)
+      curr[19] = camera.near
+      let moved = follow.dirty || forceExact
+      for (let i = 0; i < 20 && !moved; i++) moved = Math.abs(curr[i] - follow.last[i]) > 1e-4
+      const nowMs = seconds * 1000
+      if (!moved) {
+        if (follow.pendingExact) {
+          const radius = computeShadowSlice(camera, target)
+          fitShadow(radius, nowMs)
+        }
+        return
+      }
+      follow.last.set(curr)
+      const radius = computeShadowSlice(camera, target)
+      if (!follow.dirty && !forceExact && follow.lastRadius > 0) {
+        const centerShift = fitCenter.distanceTo(follow.lastCenter)
+        const radiusShift = Math.abs(radius - follow.lastRadius)
+        // Skip shadow re-render if still comfortably inside padded frustum slice.
+        if (centerShift < radius * 0.06 && radiusShift < follow.lastRadius * 0.08) {
+          follow.pendingExact = true
+          return
+        }
+        // Throttle shadow updates during continuous camera drag to ~20 Hz; final settled frame catches up.
+        if (nowMs - follow.lastUpdateMs < 50) {
+          follow.pendingExact = true
+          return
+        }
+      }
+      fitShadow(radius, nowMs)
     },
     dispose() {
       for (const rt of environments.values()) rt.dispose()
       for (const tex of matcaps.values()) tex.dispose()
       for (const variant of variants.values()) variant.material.dispose()
       for (const m of [...wires, ...wireLines]) m.dispose()
+      ;(skyDome.userData.cloudTex as THREE.Texture | undefined)?.dispose()
       skyDome.geometry.dispose()
       ;(skyDome.material as THREE.Material).dispose()
       sun.shadow.dispose()
       generator.dispose()
     },
     invalidateShadow: () => {
+      follow.dirty = true
       sun.shadow.needsUpdate = true
     },
   }

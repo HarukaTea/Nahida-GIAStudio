@@ -226,36 +226,79 @@ export const SKY_GLSL = /* glsl */ `
   }
 `
 
-const NOISE_GLSL = /* glsl */ `
+function createCloudNoiseTexture(size = 256) {
+  const data = new Uint8Array(size * size * 4)
+  const hash2 = (x: number, y: number, period: number) => {
+    const wx = ((x % period) + period) % period
+    const wy = ((y % period) + period) % period
+    let n = Math.sin(wx * 127.1 + wy * 311.7 + period * 19.19) * 43758.5453123
+    return n - Math.floor(n)
+  }
+  const valueNoise = (u: number, v: number, period: number) => {
+    const px = u * period
+    const py = v * period
+    const ix = Math.floor(px)
+    const iy = Math.floor(py)
+    const fx = px - ix
+    const fy = py - iy
+    const ux = fx * fx * (3 - 2 * fx)
+    const uy = fy * fy * (3 - 2 * fy)
+    const a = hash2(ix, iy, period)
+    const b = hash2(ix + 1, iy, period)
+    const c = hash2(ix, iy + 1, period)
+    const d = hash2(ix + 1, iy + 1, period)
+    return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy
+  }
+  const fbm = (u: number, v: number, basePeriod: number) => {
+    let val = 0,
+      amp = 0.5,
+      period = basePeriod
+    for (let o = 0; o < 5; o++) {
+      val += amp * valueNoise(u, v, period)
+      period *= 2
+      amp *= 0.5
+    }
+    return val
+  }
+  for (let y = 0; y < size; y++) {
+    const v = y / size
+    for (let x = 0; x < size; x++) {
+      const u = x / size
+      const primary = Math.min(255, Math.max(0, Math.round(fbm(u, v, 4) * 255)))
+      const detail = Math.min(255, Math.max(0, Math.round(fbm(u + 0.37, v + 0.61, 8) * 255)))
+      const idx = (y * size + x) * 4
+      data[idx] = primary
+      data[idx + 1] = detail
+      data[idx + 2] = primary
+      data[idx + 3] = 255
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.needsUpdate = true
+  return tex
+}
+
+const STAR_HASH_GLSL = /* glsl */ `
   float gsHash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
   }
-  float gsNoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(gsHash(i), gsHash(i + vec2(1.0, 0.0)), u.x),
-               mix(gsHash(i + vec2(0.0, 1.0)), gsHash(i + vec2(1.0, 1.0)), u.x), u.y);
-  }
-  float gsFbm(vec2 p) {
-    float v = 0.0, a = 0.5;
-    mat2 r = mat2(0.8, -0.6, 0.6, 0.8);
-    for (int i = 0; i < 5; i++) {
-      v += a * gsNoise(p);
-      p = r * p * 2.03 + 11.7;
-      a *= 0.5;
-    }
-    return v;
-  }
 `
 
 export function createSkyDome(uniforms: SkyUniforms) {
+  const cloudTex = createCloudNoiseTexture(256)
   const material = new THREE.ShaderMaterial({
     name: 'GenshinSky',
-    uniforms,
+    uniforms: { ...uniforms, uCloudTex: { value: cloudTex } },
     side: THREE.BackSide,
+    depthTest: true,
     depthWrite: false,
+    depthFunc: THREE.LessEqualDepth,
     fog: false,
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -267,8 +310,13 @@ export function createSkyDome(uniforms: SkyUniforms) {
     `,
     fragmentShader: /* glsl */ `
       varying vec3 vDir;
+      uniform sampler2D uCloudTex;
       ${SKY_GLSL}
-      ${NOISE_GLSL}
+      ${STAR_HASH_GLSL}
+      float sampleCloud(vec2 uv) {
+        vec2 c = texture2D(uCloudTex, uv).rg;
+        return c.r * 0.82 + c.g * 0.18;
+      }
       void main() {
         vec3 dir = normalize(vDir);
         vec3 col = gsSkyGradient(dir);
@@ -288,34 +336,38 @@ export function createSkyDome(uniforms: SkyUniforms) {
         float disc = smoothstep(cos(r * 1.15), cos(r * 0.85), s);
         col += uSunColor * disc * (uStars > 0.0 ? 2.5 : 18.0);
 
-        // Painterly cumulus: crisp-edged fbm, lit side toward the sun, lavender undersides.
+        // Painterly cumulus using pre-baked seamless FBM texture (2 taps instead of 10-octave noise).
         if (dir.y > -0.02) {
           float hy = max(dir.y, 0.0);
-          vec2 uv = dir.xz / (hy + 0.16) * 0.55 + uTime * vec2(0.004, 0.0015);
-          float n = gsFbm(uv * 1.3);
+          vec2 uv = dir.xz / (hy + 0.16) * 0.18 + uTime * vec2(0.0014, 0.0005);
+          float n = sampleCloud(uv);
           float cover = mix(uCloudCover - 0.06, uCloudCover + 0.12, smoothstep(0.04, 0.6, hy));
-          float dens = smoothstep(cover, cover + 0.05, n);
-          vec2 toSun = normalize(uSunDir.xz + vec2(1e-4)) * 0.16;
-          float occl = gsFbm(uv * 1.3 + toSun);
-          float lit = smoothstep(-0.05, 0.06, n - occl + 0.03);
-          vec3 cloud = mix(uCloudShade, uCloudLit, lit);
-          // Silver lining around clouds that cross the sun.
-          float edge = smoothstep(cover + 0.05, cover, n) * dens;
-          cloud += uSunGlow * pow(max(s, 0.0), 10.0) * (0.6 + 2.2 * edge);
-          float fade = smoothstep(-0.02, 0.1, dir.y);
-          cloud = mix(uHorizon, cloud, smoothstep(0.0, 0.22, hy) * 0.65 + 0.35);
-          col = mix(col, cloud, dens * fade * uCloudOpacity);
+          float dens = smoothstep(cover, cover + 0.055, n);
+          if (dens > 0.001) {
+            vec2 toSun = normalize(uSunDir.xz + vec2(1e-4)) * 0.045;
+            float occl = sampleCloud(uv + toSun);
+            float lit = smoothstep(-0.05, 0.06, n - occl + 0.03);
+            vec3 cloud = mix(uCloudShade, uCloudLit, lit);
+            // Silver lining around clouds that cross the sun.
+            float edge = smoothstep(cover + 0.055, cover, n) * dens;
+            cloud += uSunGlow * pow(max(s, 0.0), 10.0) * (0.6 + 2.2 * edge);
+            float fade = smoothstep(-0.02, 0.1, dir.y);
+            cloud = mix(uHorizon, cloud, smoothstep(0.0, 0.22, hy) * 0.65 + 0.35);
+            col = mix(col, cloud, dens * fade * uCloudOpacity);
+          }
         }
         gl_FragColor = vec4(col, 1.0);
       }
     `,
   })
-  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), material)
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), material)
   dome.name = 'Genshin sky'
   dome.frustumCulled = false
-  dome.renderOrder = -1e6
+  // Render after opaque geometry so hardware Early-Z skips occluded sky pixels, before transparents.
+  dome.renderOrder = 1e5
   dome.castShadow = dome.receiveShadow = false
   dome.matrixAutoUpdate = false
+  dome.userData.cloudTex = cloudTex
   // Keep the dome centred on whichever camera renders it.
   dome.onBeforeRender = (_r, _s, camera) => {
     dome.matrixWorld.makeTranslation(camera.matrixWorld.elements[12], camera.matrixWorld.elements[13], camera.matrixWorld.elements[14])
