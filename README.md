@@ -9,7 +9,7 @@
 > 本项目基于 [Crazyfourrrrrrrrrrr/XingGou](https://github.com/Crazyfourrrrrrrrrrr/XingGou) 深度改造而来，延续原项目的 **GPL-3.0** 开源协议。
 
 <p align="center">
-  <img src="assets/mondstadt-floating-island.png" alt="NahidaGIAStudio 编辑器中的蒙德风格空岛场景，展示风车，红顶小镇和晴朗昼景光照">
+  <img src="assets/snowy-liyue-courtyard.jpg" alt="NahidaGIAStudio 编辑器中的冬日雪景璃月院落场景，展示原神风格着色、轮廓线、泛光与晴朗昼景光照">
 </p>
 
 ## 核心特性
@@ -101,7 +101,7 @@ python backend/mcp_server.py --print-config --client vscode
 
 ## 素材库管理
 
-桌面端一键安装的素材库采用 `nahidagia-library/2` 规范（`catalog.json` + `models/<internalName>.glb` + `thumbs/`），对应 7.3 版本资源，共收录 **3,412** 个独立模型（其中 **2,811** 个已绑定官方模板编号）与 **2,877** 张官方缩略图，解压后约占 **1.44 GB** 磁盘空间，同时向下兼容旧版 `inventory.json`。
+桌面端一键安装的素材库采用 `nahidagia-library/2` 规范（`catalog.json` + `models/<internalName>.glb` + `thumbs/`），对应 7.3.0 版本资源，共收录 **3,412** 个独立模型（其中 **3,008** 个已绑定官方模板编号）与 **2,877** 张官方缩略图，解压后约占 **1.44 GB** 磁盘空间，同时向下兼容旧版 `inventory.json`。
 
 ### 素材库查找顺序
 

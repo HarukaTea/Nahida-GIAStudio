@@ -40,6 +40,10 @@ __pycache__/
 .venv/
 venv/
 
+# 本地工具脚本与测试目录（仅本地保留，不纳入仓库）
+/tools/
+/tests/
+
 # 大型外部素材库，游戏提取贴图与内嵌运行时（随发行包或在线拉取分发）
 library/
 runtime/
@@ -61,8 +65,7 @@ web/textures/
 *.webp
 
 !web/favicon.png
-!assets/mondstadt-floating-island.png
-!tests/fixtures/*.gia
+!assets/snowy-liyue-courtyard.jpg
 !vendor/miliastra_tools/Template/*.gia
 
 # 操作系统与 IDE 杂项

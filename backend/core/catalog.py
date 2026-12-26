@@ -9,6 +9,11 @@ _ROCK_MAT_FILE = Path(__file__).resolve().parent / 'rock_materials.json'
 ROCK_MATERIALS = json.loads(_ROCK_MAT_FILE.read_text('utf-8')) if _ROCK_MAT_FILE.is_file() else {}
 _DESC_FILE = Path(__file__).resolve().parent / 'asset_descriptions.json'
 ASSET_DESCRIPTIONS = json.loads(_DESC_FILE.read_text('utf-8')) if _DESC_FILE.is_file() else {}
+_TEMPLATE_OVERRIDE_FILE = Path(__file__).resolve().parent / 'template_overrides.json'
+TEMPLATE_OVERRIDES = (
+    json.loads(_TEMPLATE_OVERRIDE_FILE.read_text('utf-8')).get('overrides', {})
+    if _TEMPLATE_OVERRIDE_FILE.is_file() else {}
+)
 PRIMITIVE_DESCS = {
     10009001: '可自由缩放调色的实心基础长方体，适合拼装建筑结构，平台或关闭模型可见作空气墙。',
     10009002: '可调色的基础实心球体，适合拼接圆顶，装饰球，灯球或抽象几何造型。',
@@ -83,21 +88,44 @@ class Catalog:
                 if not rel:continue
                 raw_id=r['id'];ident=str(raw_id)
                 internal=r.get('internalName') or r.get('internal_name') or ident
-                aliases=r.get('aliases') or [dict(id=ident,name=r['name'])]
+                name=r['name']
+                category=r.get('category','建筑装饰')
+                aliases=list(r.get('aliases') or [dict(id=ident,name=name)])
+                extra_tags=list(r.get('tags',[]))
                 int_ids=[]
                 if isinstance(raw_id,int) and not isinstance(raw_id,bool):int_ids.append(raw_id)
                 for al in aliases:
                     aid=al.get('id')
                     if isinstance(aid,int) and not isinstance(aid,bool) and aid not in int_ids:int_ids.append(aid)
                     elif isinstance(aid,str) and aid.isdecimal() and int(aid) not in int_ids:int_ids.append(int(aid))
+                ov=TEMPLATE_OVERRIDES.get(internal)
+                if ov:
+                    if not int_ids and isinstance(ov.get('id'),int) and not isinstance(ov['id'],bool):
+                        legacy_id=ident
+                        raw_id=ov['id']
+                        ident=str(raw_id)
+                        name=ov.get('name') or name
+                        category=ov.get('category') or category
+                        aliases=[dict(id=str(al['id']),name=al['name']) for al in (ov.get('aliases') or [dict(id=ident,name=name)])]
+                        int_ids=[raw_id]
+                        for al in aliases:
+                            aid=al.get('id')
+                            if isinstance(aid,str) and aid.isdecimal() and int(aid) not in int_ids:int_ids.append(int(aid))
+                        if legacy_id!=ident and not any(str(al.get('id'))==legacy_id for al in aliases):
+                            aliases.append(dict(id=legacy_id,name=name))
+                        extra_tags=list(dict.fromkeys([*ov.get('tags',[]),*extra_tags]))
+                    for lid in ov.get('legacyIds',()):
+                        lid_str=str(lid)
+                        if lid_str!=ident and not any(str(al.get('id'))==lid_str for al in aliases):
+                            aliases.append(dict(id=lid_str,name=name))
                 dims=r.get('dimensions',[1,1,1])
                 raw_bc=r.get('boundsCenter')
                 bc=list(raw_bc) if isinstance(raw_bc,(list,tuple)) and len(raw_bc)==3 else [0.0,dims[1]/2.0,0.0]
                 foot_offset=0.0 if dims[1]<=1e-5 else round(dims[1]/2.0-bc[1],4)
-                searchable=' '.join([internal,str(r.get('name','')),*[str(al.get('name','')) for al in aliases],*[str(x) for x in int_ids]])
-                tags=list(dict.fromkeys([*r.get('tags',[]),*[tag for tag,terms in TAGS.items() if any(t.casefold() in searchable.casefold() for t in terms)]]))
+                searchable=' '.join([internal,str(name),*[str(al.get('name','')) for al in aliases],*[str(x) for x in int_ids]])
+                tags=list(dict.fromkeys([*extra_tags,*[tag for tag,terms in TAGS.items() if any(t.casefold() in searchable.casefold() for t in terms)]]))
                 mesh=r.get('mesh') or {}
-                a=dict(id=ident,name=r['name'],desc=r.get('desc',''),category=r.get('category','建筑装饰'),internalName=internal,aliases=[dict(id=str(al['id']),name=al['name']) for al in aliases],templateId=int_ids[0] if int_ids else None,tags=tags,dimensions=dims,boundsCenter=bc,footOffsetY=foot_offset,triangles=mesh.get('triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,rel,mesh.get('sha256','')),glb=rel,warnings=r.get('warnings',[]),primitive=None)
+                a=dict(id=ident,name=name,desc=r.get('desc',''),category=category,internalName=internal,aliases=[dict(id=str(al['id']),name=al['name']) for al in aliases],templateId=int_ids[0] if int_ids else None,tags=tags,dimensions=dims,boundsCenter=bc,footOffsetY=foot_offset,triangles=mesh.get('triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,rel,mesh.get('sha256','')),glb=rel,warnings=r.get('warnings',[]),primitive=None)
                 self._apply_specials(a,int_ids)
                 self.assets.append(a)
             self.available=True
