@@ -70,6 +70,15 @@ h2, h3 { font-size: 13px; }
 small, kbd { font-size: 10px; color: var(--studio-muted); }
 .topbar, .quick-access, .ribbon-tabs, .topbar nav, .project-title { display: flex; align-items: center; }
 .topbar { background: var(--studio-title); padding: 0 8px; gap: 6px; white-space: nowrap; }
+.home-back-link {
+  display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px;
+  border: 1px solid var(--studio-line); border-radius: 3px;
+  background: var(--studio-panel); color: var(--studio-secondary);
+  text-decoration: none; font-size: 11px; flex: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.home-back-link svg { width: 13px; height: 13px; display: block; flex: none; }
+.home-back-link:hover { background: var(--studio-hover); border-color: var(--studio-accent); color: var(--studio-accent); }
 .quick-access { border-inline: 1px solid var(--studio-line); padding: 0 4px; }
 .quick-access button { width: 24px; height: 22px; padding: 2px; }
 .topbar button svg { width: 14px; height: 14px; }

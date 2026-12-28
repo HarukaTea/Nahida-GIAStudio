@@ -1,0 +1,1413 @@
+import * as THREE from 'three'
+import { evalMinMaxCurve, evalMinMaxGradient } from './curves'
+import { buildGenshinVfxMaterial, type ManagedVfxMaterial } from './genshinVfxMaterial'
+import type {
+  Vec3,
+  Vec4,
+  VfxEnvPreset,
+  VfxHierarchyItem,
+  VfxMeshData,
+  VfxNode,
+  VfxPackage,
+  VfxParticleRenderer,
+  VfxParticleSystem,
+  VfxPlaybackTelemetry,
+} from './types'
+
+const DEG2RAD = Math.PI / 180
+const MAX_PARTICLES_CAP = 1200
+
+function unityPos(v: Vec3): THREE.Vector3 {
+  return new THREE.Vector3(-v[0], v[1], v[2])
+}
+function unityQuat(q: Vec4): THREE.Quaternion {
+  return new THREE.Quaternion(q[0], -q[1], -q[2], q[3]).normalize()
+}
+function unityEulerDeg(e: Vec3): THREE.Euler {
+  return new THREE.Euler(e[0] * DEG2RAD, -e[1] * DEG2RAD, -e[2] * DEG2RAD, 'ZXY')
+}
+
+interface LiveParticle {
+  alive: boolean
+  age: number
+  lifetime: number
+  px: number; py: number; pz: number
+  vx: number; vy: number; vz: number
+  sx: number; sy: number; sz: number
+  rx: number; ry: number; rz: number
+  r0: number; g0: number; b0: number; a0: number
+  seedSize: number
+  seedRot: number
+  seedColor: number
+  seedVel: number
+  seedUv: number
+  rotSign: number
+}
+
+class ParticleEmitterInstance {
+  readonly path: string
+  readonly node: VfxNode
+  readonly ps: VfxParticleSystem
+  readonly psr: VfxParticleRenderer
+  readonly hostGroup: THREE.Group
+  readonly worldContainer: THREE.Group
+  readonly mesh: THREE.InstancedMesh | null
+  readonly managedMat: ManagedVfxMaterial | null
+  readonly maxParticles: number
+  readonly particles: LiveParticle[]
+  readonly colorArr: Float32Array
+  readonly uvRectArr: Float32Array
+  readonly colorAttr: THREE.InstancedBufferAttribute | null
+  readonly uvRectAttr: THREE.InstancedBufferAttribute | null
+  visible = true
+  activeCount = 0
+
+  private elapsed = 0
+  private delay = 0
+  private emitCarry = 0
+  private burstFired: number[] = []
+  private shapeMeshPositions: Float32Array | null = null
+
+  private readonly _dummyPos = new THREE.Vector3()
+  private readonly _dummyQuat = new THREE.Quaternion()
+  private readonly _dummyScale = new THREE.Vector3()
+  private readonly _dummyMat = new THREE.Matrix4()
+  private readonly _tmpVec = new THREE.Vector3()
+  private readonly _tmpVec2 = new THREE.Vector3()
+  private readonly _tmpQuat = new THREE.Quaternion()
+  private readonly _tmpEuler = new THREE.Euler()
+  private readonly _worldMat = new THREE.Matrix4()
+  private readonly _worldPos = new THREE.Vector3()
+  private readonly _worldQuat = new THREE.Quaternion()
+  private readonly _worldScale = new THREE.Vector3()
+  private readonly _colTmp: Vec4 = [1, 1, 1, 1]
+
+  constructor(
+    path: string,
+    node: VfxNode,
+    ps: VfxParticleSystem,
+    psr: VfxParticleRenderer,
+    hostGroup: THREE.Group,
+    worldContainer: THREE.Group,
+    geom: THREE.BufferGeometry | null,
+    managedMat: ManagedVfxMaterial | null,
+    shapeGeom: THREE.BufferGeometry | null,
+  ) {
+    this.path = path
+    this.node = node
+    this.ps = ps
+    this.psr = psr
+    this.hostGroup = hostGroup
+    this.worldContainer = worldContainer
+    this.managedMat = managedMat
+    this.maxParticles = Math.max(1, Math.min(MAX_PARTICLES_CAP, ps.maxParticles || 100))
+
+    if (shapeGeom) {
+      const pAttr = shapeGeom.getAttribute('position')
+      if (pAttr && pAttr.array instanceof Float32Array) this.shapeMeshPositions = pAttr.array
+    }
+
+    this.particles = Array.from({ length: this.maxParticles }, () => ({
+      alive: false, age: 0, lifetime: 1,
+      px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0,
+      sx: 1, sy: 1, sz: 1, rx: 0, ry: 0, rz: 0,
+      r0: 1, g0: 1, b0: 1, a0: 1,
+      seedSize: 0.5, seedRot: 0.5, seedColor: 0.5, seedVel: 0.5, seedUv: 0.5, rotSign: 1,
+    }))
+
+    this.colorArr = new Float32Array(this.maxParticles * 4)
+    this.uvRectArr = new Float32Array(this.maxParticles * 4)
+    for (let i = 0; i < this.maxParticles; i++) {
+      this.colorArr[i * 4 + 0] = 1
+      this.colorArr[i * 4 + 1] = 1
+      this.colorArr[i * 4 + 2] = 1
+      this.colorArr[i * 4 + 3] = 1
+      this.uvRectArr[i * 4 + 0] = 1
+      this.uvRectArr[i * 4 + 1] = 1
+      this.uvRectArr[i * 4 + 2] = 0
+      this.uvRectArr[i * 4 + 3] = 0
+    }
+
+    if (geom && managedMat && psr.renderMode !== 5 && psr.materialId) {
+      const cloned = geom.clone()
+      this.colorAttr = new THREE.InstancedBufferAttribute(this.colorArr, 4)
+      this.uvRectAttr = new THREE.InstancedBufferAttribute(this.uvRectArr, 4)
+      this.colorAttr.setUsage(THREE.DynamicDrawUsage)
+      this.uvRectAttr.setUsage(THREE.DynamicDrawUsage)
+      cloned.setAttribute('aColor', this.colorAttr)
+      cloned.setAttribute('aUvRect', this.uvRectAttr)
+      this.mesh = new THREE.InstancedMesh(cloned, managedMat.material, this.maxParticles)
+      this.mesh.count = 0
+      this.mesh.frustumCulled = false
+      this.mesh.renderOrder = managedMat.isAdditive ? 20 : 10
+      if (ps.worldSpace) {
+        this.worldContainer.add(this.mesh)
+      } else {
+        this.hostGroup.add(this.mesh)
+      }
+    } else {
+      this.mesh = null
+      this.colorAttr = null
+      this.uvRectAttr = null
+    }
+
+    this.reset()
+  }
+
+  reset() {
+    this.elapsed = 0
+    this.emitCarry = 0
+    this.delay = Math.max(0, evalMinMaxCurve(this.ps.startDelay, 0, Math.random(), 0))
+    const burstCount = this.ps.emission?.bursts?.length ?? 0
+    this.burstFired = new Array(burstCount).fill(0)
+    this.activeCount = 0
+    for (const p of this.particles) p.alive = false
+    if (this.mesh) this.mesh.count = 0
+  }
+
+  prewarm(camera: THREE.Camera) {
+    if (!this.ps.prewarm || !this.ps.looping) return
+    const dur = Math.max(0.2, Math.min(4.0, this.ps.duration || 1.0))
+    const steps = 20
+    const dt = dur / steps
+    for (let i = 0; i < steps; i++) this.step(dt, camera, true, dur)
+  }
+
+  dispose() {
+    if (this.mesh) {
+      this.mesh.parent?.remove(this.mesh)
+      this.mesh.geometry.dispose()
+      this.managedMat?.material.dispose()
+    }
+  }
+
+  private sampleShape(posOut: THREE.Vector3, dirOut: THREE.Vector3) {
+    const sh = this.ps.shape
+    posOut.set(0, 0, 0)
+    dirOut.set(0, 0, 1) // Unity +Z forward
+    if (!sh) return
+
+    const rThick = Math.max(0, Math.min(1, Number.isFinite(sh.radiusThickness) ? sh.radiusThickness : 1))
+    const rad = Math.max(0, sh.radius || 0)
+    const arcRad = ((sh.arc || 360) * DEG2RAD)
+
+    const randOnSphere = () => {
+      const u = Math.random() * 2 - 1
+      const theta = Math.random() * Math.PI * 2
+      const s = Math.sqrt(Math.max(0, 1 - u * u))
+      return [s * Math.cos(theta), u, s * Math.sin(theta)]
+    }
+
+    switch (sh.type) {
+      case 0: // Sphere
+      case 1: { // SphereShell
+        const [x, y, z] = randOnSphere()
+        const shell = sh.type === 1 ? 1 : 1 - rThick + rThick * Math.cbrt(Math.random())
+        posOut.set(x * rad * shell, y * rad * shell, z * rad * shell)
+        dirOut.set(x, y, z)
+        break
+      }
+      case 2: // Hemisphere
+      case 3: { // HemisphereShell
+        const [x, y, z] = randOnSphere()
+        const hz = Math.abs(z)
+        const shell = sh.type === 3 ? 1 : 1 - rThick + rThick * Math.cbrt(Math.random())
+        posOut.set(x * rad * shell, y * rad * shell, hz * rad * shell)
+        dirOut.set(x, y, hz).normalize()
+        break
+      }
+      case 4: // Cone
+      case 7: // ConeShell
+      case 8: // ConeVolume
+      case 9: { // ConeVolumeShell
+        const theta = Math.random() * (arcRad > 0.001 ? arcRad : Math.PI * 2)
+        const isShell = sh.type === 7 || sh.type === 9
+        const isVol = sh.type === 8 || sh.type === 9
+        const radialF = isShell ? 1 : Math.sqrt(1 - rThick + rThick * Math.random())
+        const angleRad = Math.max(0, Math.min(89, sh.angle || 25)) * DEG2RAD
+        const zOff = isVol ? Math.random() * Math.max(0, sh.length || 1) : 0
+        const rAtZ = rad * radialF + zOff * Math.tan(angleRad)
+        const cx = Math.cos(theta)
+        const cy = Math.sin(theta)
+        posOut.set(cx * rAtZ, cy * rAtZ, zOff)
+        const spread = Math.tan(angleRad) * radialF
+        dirOut.set(cx * spread, cy * spread, 1).normalize()
+        break
+      }
+      case 5: // Box
+      case 15: // BoxShell
+      case 16: { // BoxEdge
+        const bx = (sh.box?.[0] || 1) * 0.5
+        const by = (sh.box?.[1] || 1) * 0.5
+        const bz = (sh.box?.[2] || 1) * 0.5
+        posOut.set((Math.random() * 2 - 1) * bx, (Math.random() * 2 - 1) * by, (Math.random() * 2 - 1) * bz)
+        dirOut.set(0, 0, 1)
+        break
+      }
+      case 10: // Circle
+      case 11: { // CircleEdge
+        const theta = Math.random() * (arcRad > 0.001 ? arcRad : Math.PI * 2)
+        const radialF = sh.type === 11 ? 1 : Math.sqrt(1 - rThick + rThick * Math.random())
+        const cx = Math.cos(theta)
+        const cy = Math.sin(theta)
+        posOut.set(cx * rad * radialF, cy * rad * radialF, 0)
+        dirOut.set(cx, cy, 0).normalize()
+        break
+      }
+      case 12: { // SingleSidedEdge
+        const x = (Math.random() * 2 - 1) * rad
+        posOut.set(x, 0, 0)
+        dirOut.set(0, 1, 0)
+        break
+      }
+      case 17: { // Donut
+        const theta = Math.random() * (arcRad > 0.001 ? arcRad : Math.PI * 2)
+        const phi = Math.random() * Math.PI * 2
+        const dRad = (sh.donutRadius || 0.2) * Math.sqrt(1 - rThick + rThick * Math.random())
+        const rr = rad + dRad * Math.cos(phi)
+        posOut.set(rr * Math.cos(theta), rr * Math.sin(theta), dRad * Math.sin(phi))
+        dirOut.set(Math.cos(phi) * Math.cos(theta), Math.cos(phi) * Math.sin(theta), Math.sin(phi)).normalize()
+        break
+      }
+      case 6: // Mesh
+      case 13: // MeshRenderer
+      case 14: { // SkinnedMeshRenderer
+        if (this.shapeMeshPositions && this.shapeMeshPositions.length >= 3) {
+          const vc = Math.floor(this.shapeMeshPositions.length / 3)
+          const idx = Math.floor(Math.random() * vc) * 3
+          posOut.set(-this.shapeMeshPositions[idx], this.shapeMeshPositions[idx + 1], this.shapeMeshPositions[idx + 2])
+          dirOut.copy(posOut).normalize()
+          if (dirOut.lengthSq() < 1e-4) dirOut.set(0, 1, 0)
+        }
+        break
+      }
+      default: {
+        const [x, y, z] = randOnSphere()
+        posOut.set(x * rad, y * rad, z * rad)
+        dirOut.set(x, y, z)
+      }
+    }
+
+    // Apply shape offset/rot/scale
+    if (sh.scale) posOut.multiply(new THREE.Vector3(sh.scale[0] || 1, sh.scale[1] || 1, sh.scale[2] || 1))
+    if (sh.rot && (sh.rot[0] || sh.rot[1] || sh.rot[2])) {
+      const q = new THREE.Quaternion().setFromEuler(unityEulerDeg(sh.rot))
+      posOut.applyQuaternion(q)
+      dirOut.applyQuaternion(q)
+    }
+    if (sh.pos) posOut.add(unityPos(sh.pos))
+
+    if (sh.randomDir > 0.001) {
+      const [rx, ry, rz] = randOnSphere()
+      dirOut.lerp(this._tmpVec2.set(rx, ry, rz), Math.min(1, sh.randomDir)).normalize()
+    }
+    // Convert Unity LH shape sample to Three.js RH
+    posOut.x = -posOut.x
+    dirOut.x = -dirOut.x
+  }
+
+  private spawnOne(normTime: number) {
+    let slot: LiveParticle | null = null
+    for (let i = 0; i < this.maxParticles; i++) {
+      if (!this.particles[i].alive) { slot = this.particles[i]; break }
+    }
+    if (!slot) return
+
+    const ps = this.ps
+    const lt = Math.max(0.03, evalMinMaxCurve(ps.startLifetime, normTime, Math.random(), 1))
+    const speed = evalMinMaxCurve(ps.startSpeed, normTime, Math.random(), 0)
+    const sx = Math.max(0.001, evalMinMaxCurve(ps.startSize, normTime, Math.random(), 1))
+    const sy = ps.size3D ? Math.max(0.001, evalMinMaxCurve(ps.startSizeY, normTime, Math.random(), sx)) : sx
+    const sz = ps.size3D ? Math.max(0.001, evalMinMaxCurve(ps.startSizeZ, normTime, Math.random(), sx)) : sx
+
+    const rz = evalMinMaxCurve(ps.startRotation, normTime, Math.random(), 0)
+    const rx = ps.rotation3D ? evalMinMaxCurve(ps.startRotationX, normTime, Math.random(), 0) : 0
+    const ry = ps.rotation3D ? evalMinMaxCurve(ps.startRotationY, normTime, Math.random(), 0) : 0
+
+    evalMinMaxGradient(ps.startColor, normTime, Math.random(), this._colTmp)
+
+    this.sampleShape(this._tmpVec, this._tmpVec2)
+    this._tmpVec2.multiplyScalar(speed)
+
+    if (ps.worldSpace) {
+      this.hostGroup.updateMatrixWorld(true)
+      this._worldMat.copy(this.hostGroup.matrixWorld)
+      this._worldMat.decompose(this._worldPos, this._worldQuat, this._worldScale)
+      this._tmpVec.multiply(this._worldScale).applyQuaternion(this._worldQuat).add(this._worldPos)
+      this._tmpVec2.applyQuaternion(this._worldQuat)
+    }
+
+    const scaleMultX = ps.worldSpace && ps.scalingMode !== 2 ? Math.abs(this._worldScale.x || 1) : 1
+    const scaleMultY = ps.worldSpace && ps.scalingMode !== 2 ? Math.abs(this._worldScale.y || 1) : 1
+    const scaleMultZ = ps.worldSpace && ps.scalingMode !== 2 ? Math.abs(this._worldScale.z || 1) : 1
+
+    slot.alive = true
+    slot.age = 0
+    slot.lifetime = lt
+    slot.px = this._tmpVec.x
+    slot.py = this._tmpVec.y
+    slot.pz = this._tmpVec.z
+    slot.vx = this._tmpVec2.x
+    slot.vy = this._tmpVec2.y
+    slot.vz = this._tmpVec2.z
+    slot.sx = sx * scaleMultX
+    slot.sy = sy * scaleMultY
+    slot.sz = sz * scaleMultZ
+    slot.rx = rx
+    slot.ry = ry
+    slot.rz = rz
+    slot.r0 = this._colTmp[0]
+    slot.g0 = this._colTmp[1]
+    slot.b0 = this._colTmp[2]
+    slot.a0 = this._colTmp[3]
+    slot.seedSize = Math.random()
+    slot.seedRot = Math.random()
+    slot.seedColor = Math.random()
+    slot.seedVel = Math.random()
+    slot.seedUv = Math.random()
+    slot.rotSign = ps.randomizeRotDir > 0 && Math.random() < ps.randomizeRotDir ? -1 : 1
+  }
+
+  step(dt: number, camera: THREE.Camera, globalLoop: boolean, effectDuration: number) {
+    const ps = this.ps
+    const sDt = dt * (Number.isFinite(ps.simSpeed) && ps.simSpeed > 0 ? ps.simSpeed : 1)
+    if (this.managedMat) this.managedMat.setTime(this.elapsed)
+
+    const prevTime = this.elapsed
+    this.elapsed += sDt
+    const dur = Math.max(0.05, ps.duration || 1.0)
+    const activeTime = this.elapsed - this.delay
+    const prevActive = prevTime - this.delay
+
+    // Emission
+    if (this.visible && ps.emission && activeTime >= 0) {
+      const canLoop = ps.looping
+      let cycleTime = activeTime
+      let emitting = true
+      if (canLoop) {
+        const prevCycle = prevActive >= 0 ? Math.floor(prevActive / dur) : -1
+        const curCycle = Math.floor(activeTime / dur)
+        if (curCycle > prevCycle) {
+          this.burstFired.fill(0)
+        }
+        cycleTime = activeTime % dur
+      } else if (activeTime > dur) {
+        emitting = false
+        // If globalLoop is enabled for one-shot effects, engine will reset all emitters at cycle boundary
+        void globalLoop
+        void effectDuration
+      }
+
+      const normT = Math.max(0, Math.min(1, cycleTime / dur))
+
+      if (emitting) {
+        const rate = Math.max(0, evalMinMaxCurve(ps.emission.rateOverTime, normT, 0.5, 0))
+        if (rate > 0) {
+          this.emitCarry += rate * sDt
+          const toSpawn = Math.min(32, Math.floor(this.emitCarry))
+          this.emitCarry -= toSpawn
+          for (let i = 0; i < toSpawn; i++) this.spawnOne(normT)
+        }
+      }
+
+      const bursts = ps.emission.bursts
+      if (bursts) {
+        for (let bi = 0; bi < bursts.length; bi++) {
+          const b = bursts[bi]
+          const maxCycles = b.cycles <= 0 ? 9999 : b.cycles
+          const interval = Math.max(0.01, b.interval || 0.01)
+          while (this.burstFired[bi] < maxCycles) {
+            const triggerT = b.time + this.burstFired[bi] * interval
+            if (cycleTime >= triggerT && (canLoop || triggerT <= dur + 0.05)) {
+              const cnt = Math.min(200, Math.max(0, Math.round(evalMinMaxCurve(b.count, normT, Math.random(), 0))))
+              for (let k = 0; k < cnt; k++) this.spawnOne(normT)
+              this.burstFired[bi]++
+            } else {
+              break
+            }
+          }
+        }
+      }
+    }
+
+    // Update & render particles
+    const camQuat = camera.quaternion
+    const psr = this.psr
+    const gravity = evalMinMaxCurve(ps.gravityModifier, 0, 0.5, 0) * -9.81
+    // Precompute inverse host world quaternion so local-space billboards ALWAYS face camera in world space!
+    const invHostQuat = new THREE.Quaternion()
+    const hostWorldPos = new THREE.Vector3()
+    const hostWorldQuat = new THREE.Quaternion()
+    const hostWorldScale = new THREE.Vector3(1, 1, 1)
+    if (!ps.worldSpace) {
+      this.hostGroup.updateMatrixWorld(true)
+      this.hostGroup.matrixWorld.decompose(hostWorldPos, hostWorldQuat, hostWorldScale)
+      invHostQuat.copy(hostWorldQuat).invert()
+    }
+    const localCamPos = new THREE.Vector3().copy(camera.position)
+    if (!ps.worldSpace) {
+      this.hostGroup.worldToLocal(localCamPos)
+    }
+    let count = 0
+
+    for (let i = 0; i < this.maxParticles; i++) {
+      const p = this.particles[i]
+      if (!p.alive) continue
+      p.age += sDt
+      if (p.age >= p.lifetime) {
+        p.alive = false
+        continue
+      }
+
+      const nt = Math.max(0, Math.min(1, p.age / p.lifetime))
+
+      // Gravity
+      if (gravity !== 0) p.vy += gravity * sDt
+
+      // ForceOverLifetime
+      if (ps.forceOverLifetime) {
+        const fx = -evalMinMaxCurve(ps.forceOverLifetime.x, nt, p.seedVel, 0)
+        const fy = evalMinMaxCurve(ps.forceOverLifetime.y, nt, p.seedVel, 0)
+        const fz = evalMinMaxCurve(ps.forceOverLifetime.z, nt, p.seedVel, 0)
+        p.vx += fx * sDt
+        p.vy += fy * sDt
+        p.vz += fz * sDt
+      }
+
+      // LimitVelocity dampen
+      if (ps.limitVelocity) {
+        const mag = evalMinMaxCurve(ps.limitVelocity.mag, nt, p.seedVel, 1e6)
+        const spd = Math.hypot(p.vx, p.vy, p.vz)
+        if (spd > mag && mag >= 0) {
+          const damp = Math.max(0, Math.min(1, ps.limitVelocity.dampen || 0.2))
+          const targetSpd = spd + (mag - spd) * Math.min(1, damp * sDt * 12)
+          const ratio = targetSpd / Math.max(1e-5, spd)
+          p.vx *= ratio; p.vy *= ratio; p.vz *= ratio
+        }
+      }
+
+      // VelocityOverLifetime additive offset
+      let evx = p.vx, evy = p.vy, evz = p.vz
+      if (ps.velocityOverLifetime) {
+        const v = ps.velocityOverLifetime
+        evx += -evalMinMaxCurve(v.x, nt, p.seedVel, 0)
+        evy += evalMinMaxCurve(v.y, nt, p.seedVel, 0)
+        evz += evalMinMaxCurve(v.z, nt, p.seedVel, 0)
+        const spdMod = evalMinMaxCurve(v.speedModifier, nt, p.seedVel, 1)
+        if (Number.isFinite(spdMod) && Math.abs(spdMod - 1) > 1e-3) {
+          evx *= spdMod; evy *= spdMod; evz *= spdMod
+        }
+        const oy = evalMinMaxCurve(v.orbitalY, nt, p.seedVel, 0)
+        if (Math.abs(oy) > 1e-4) {
+          const a = oy * sDt
+          const ca = Math.cos(a), sa = Math.sin(a)
+          const nx = p.px * ca - p.pz * sa
+          const nz = p.px * sa + p.pz * ca
+          p.px = nx; p.pz = nz
+        }
+        const radV = evalMinMaxCurve(v.radial, nt, p.seedVel, 0)
+        if (Math.abs(radV) > 1e-4) {
+          const rLen = Math.hypot(p.px, p.py, p.pz)
+          if (rLen > 1e-4) {
+            evx += (p.px / rLen) * radV
+            evy += (p.py / rLen) * radV
+            evz += (p.pz / rLen) * radV
+          }
+        }
+      }
+
+      // Noise turbulence
+      if (ps.noise) {
+        const str = evalMinMaxCurve(ps.noise.strength, nt, p.seedVel, 0)
+        if (Math.abs(str) > 1e-4) {
+          const freq = ps.noise.frequency || 0.5
+          const scr = evalMinMaxCurve(ps.noise.scrollSpeed, nt, 0.5, 0) * this.elapsed
+          evx += Math.sin(p.py * freq * 3.1 + scr + p.seedVel * 17) * str
+          evy += Math.cos(p.pz * freq * 2.7 + scr + p.seedRot * 13) * str
+          evz += Math.sin(p.px * freq * 3.5 + scr + p.seedSize * 19) * str
+        }
+      }
+
+      p.px += evx * sDt
+      p.py += evy * sDt
+      p.pz += evz * sDt
+
+      // RotationOverLifetime
+      if (ps.rotationOverLifetime) {
+        const rot = ps.rotationOverLifetime
+        p.rz += evalMinMaxCurve(rot.z, nt, p.seedRot, 0) * sDt * p.rotSign
+        if (rot.separateAxes) {
+          p.rx += evalMinMaxCurve(rot.x, nt, p.seedRot, 0) * sDt * p.rotSign
+          p.ry += evalMinMaxCurve(rot.y, nt, p.seedRot, 0) * sDt * p.rotSign
+        }
+      }
+
+      if (!this.mesh || !this.visible) continue
+
+      // SizeOverLifetime
+      let sx = p.sx, sy = p.sy, sz = p.sz
+      if (ps.sizeOverLifetime) {
+        const sol = ps.sizeOverLifetime
+        const mx = Math.max(0, evalMinMaxCurve(sol.x, nt, p.seedSize, 1))
+        if (sol.separateAxes) {
+          sx *= mx
+          sy *= Math.max(0, evalMinMaxCurve(sol.y, nt, p.seedSize, 1))
+          sz *= Math.max(0, evalMinMaxCurve(sol.z, nt, p.seedSize, 1))
+        } else {
+          sx *= mx; sy *= mx; sz *= mx
+        }
+      }
+
+      // ColorOverLifetime
+      let cr = p.r0, cg = p.g0, cb = p.b0, ca = p.a0
+      if (ps.colorOverLifetime) {
+        evalMinMaxGradient(ps.colorOverLifetime, nt, p.seedColor, this._colTmp)
+        cr *= this._colTmp[0]
+        cg *= this._colTmp[1]
+        cb *= this._colTmp[2]
+        ca *= this._colTmp[3]
+      }
+
+      // Orientation by renderMode (properly compensating for hostGroup rotation when in local space!)
+      this._dummyPos.set(p.px, p.py, p.pz)
+      this._dummyScale.set(sx, sy, sz)
+
+      if (psr.renderMode === 4) {
+        // Mesh particle
+        if (psr.alignment === 0 || psr.alignment === 3) {
+          // View / Facing aligned mesh particle
+          this._dummyQuat.copy(camQuat)
+          if (!ps.worldSpace) this._dummyQuat.premultiply(invHostQuat)
+          this._tmpEuler.set(p.rx, -p.ry, -p.rz, 'ZXY')
+          this._tmpQuat.setFromEuler(this._tmpEuler)
+          this._dummyQuat.multiply(this._tmpQuat)
+        } else {
+          this._tmpEuler.set(p.rx, -p.ry, -p.rz, 'ZXY')
+          this._dummyQuat.setFromEuler(this._tmpEuler)
+        }
+      } else if (psr.renderMode === 2) {
+        // Horizontal billboard (world XZ plane)
+        this._tmpEuler.set(-Math.PI / 2, -p.rz, 0, 'YXZ')
+        this._dummyQuat.setFromEuler(this._tmpEuler)
+        if (!ps.worldSpace) this._dummyQuat.premultiply(invHostQuat)
+      } else if (psr.renderMode === 3) {
+        // Vertical billboard (world Y-axis upright facing camera)
+        const camDir = this._tmpVec.copy(camera.position)
+        if (!ps.worldSpace) {
+          const wp = this._tmpVec2.copy(this._dummyPos).applyMatrix4(this.hostGroup.matrixWorld)
+          camDir.sub(wp)
+        } else {
+          camDir.sub(this._dummyPos)
+        }
+        camDir.y = 0
+        const yaw = Math.atan2(camDir.x, camDir.z)
+        this._tmpEuler.set(0, yaw, -p.rz, 'YXZ')
+        this._dummyQuat.setFromEuler(this._tmpEuler)
+        if (!ps.worldSpace) this._dummyQuat.premultiply(invHostQuat)
+      } else if (psr.renderMode === 1) {
+        // Stretched billboard
+        const spd = Math.hypot(evx, evy, evz)
+        const stretch = Math.max(0.25, Math.abs(psr.lengthScale || 1) + spd * (psr.velocityScale || 0))
+        this._dummyScale.set(sx, sy * stretch, 1)
+        if (spd > 1e-3) {
+          this._tmpVec.set(evx, evy, evz).normalize()
+          this._tmpVec2.copy(localCamPos).sub(this._dummyPos).normalize()
+          const right = new THREE.Vector3().crossVectors(this._tmpVec2, this._tmpVec).normalize()
+          if (right.lengthSq() > 1e-4) {
+            const fwd = new THREE.Vector3().crossVectors(right, this._tmpVec).normalize()
+            const rotM = new THREE.Matrix4().makeBasis(right, this._tmpVec, fwd)
+            this._dummyQuat.setFromRotationMatrix(rotM)
+          } else {
+            this._dummyQuat.copy(camQuat)
+            if (!ps.worldSpace) this._dummyQuat.premultiply(invHostQuat)
+          }
+        } else {
+          this._dummyQuat.copy(camQuat)
+          if (!ps.worldSpace) this._dummyQuat.premultiply(invHostQuat)
+        }
+      } else {
+        // Standard Billboard: face camera in world space!
+        this._dummyQuat.copy(camQuat)
+        if (Math.abs(p.rz) > 1e-4) {
+          this._tmpQuat.setFromAxisAngle(this._tmpVec.set(0, 0, 1), -p.rz)
+          this._dummyQuat.multiply(this._tmpQuat)
+        }
+        if (!ps.worldSpace) this._dummyQuat.premultiply(invHostQuat)
+      }
+
+      // Apply Unity ParticleSystemRenderer.pivot offset
+      if (psr.pivot && (psr.pivot[0] || psr.pivot[1] || psr.pivot[2])) {
+        this._tmpVec.set(-psr.pivot[0] * this._dummyScale.x, psr.pivot[1] * this._dummyScale.y, psr.pivot[2] * this._dummyScale.z)
+        this._tmpVec.applyQuaternion(this._dummyQuat)
+        this._dummyPos.add(this._tmpVec)
+      }
+
+      this._dummyMat.compose(this._dummyPos, this._dummyQuat, this._dummyScale)
+      this.mesh.setMatrixAt(count, this._dummyMat)
+
+      const ci = count * 4
+      this.colorArr[ci] = cr
+      this.colorArr[ci + 1] = cg
+      this.colorArr[ci + 2] = cb
+      this.colorArr[ci + 3] = ca
+
+      // TextureSheetAnimation UV rect (supports both WholeSheet animType=0 and SingleRow animType=1 + rowIndex!)
+      if (ps.uv && ps.uv.tilesX > 0 && ps.uv.tilesY > 0) {
+        const tx = Math.max(1, ps.uv.tilesX)
+        const ty = Math.max(1, ps.uv.tilesY)
+        const startF = evalMinMaxCurve(ps.uv.startFrame, nt, p.seedUv, 0)
+        const cycles = ps.uv.cycles || 1
+        const fCurve = evalMinMaxCurve(ps.uv.frameOverTime, nt, p.seedUv, 0)
+        const rawT = Math.abs((startF + fCurve * cycles) % 1)
+        let col = 0
+        let row = 0
+        if (ps.uv.animType === 1) {
+          // SingleRow mode: animate across columns of rowIndex!
+          col = Math.max(0, Math.min(tx - 1, Math.floor(rawT * tx)))
+          row = Math.max(0, Math.min(ty - 1, ps.uv.rowIndex || 0))
+        } else {
+          // WholeSheet mode
+          const total = tx * ty
+          const frameIdx = Math.max(0, Math.min(total - 1, Math.floor(rawT * total)))
+          col = frameIdx % tx
+          row = Math.floor(frameIdx / tx)
+        }
+        this.uvRectArr[ci] = 1 / tx
+        this.uvRectArr[ci + 1] = 1 / ty
+        this.uvRectArr[ci + 2] = col / tx
+        this.uvRectArr[ci + 3] = 1 - (row + 1) / ty
+      } else {
+        this.uvRectArr[ci] = 1
+        this.uvRectArr[ci + 1] = 1
+        this.uvRectArr[ci + 2] = 0
+        this.uvRectArr[ci + 3] = 0
+      }
+
+      count++
+    }
+
+    this.activeCount = count
+    if (this.mesh) {
+      this.mesh.visible = this.visible && count > 0
+      this.mesh.count = count
+      if (count > 0) {
+        this.mesh.instanceMatrix.needsUpdate = true
+        if (this.colorAttr) this.colorAttr.needsUpdate = true
+        if (this.uvRectAttr) this.uvRectAttr.needsUpdate = true
+      }
+    }
+  }
+}
+
+export class VfxViewportEngine {
+  private readonly container: HTMLElement
+  private readonly renderer: THREE.WebGLRenderer
+  private readonly scene = new THREE.Scene()
+  private readonly camera: THREE.PerspectiveCamera
+  private readonly vfxRoot = new THREE.Group()
+  private readonly worldParticlesGroup = new THREE.Group()
+  private readonly helpersGroup = new THREE.Group()
+  private readonly charRefGroup = new THREE.Group()
+
+  // Bloom post-processing
+  private readonly postScene = new THREE.Scene()
+  private readonly postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  private readonly postQuad: THREE.Mesh
+  private readonly hdrTarget: THREE.WebGLRenderTarget
+  private readonly bloomTargets: THREE.WebGLRenderTarget[] = []
+  private readonly prefilterMat: THREE.ShaderMaterial
+  private readonly downMat: THREE.ShaderMaterial
+  private readonly upMat: THREE.ShaderMaterial
+  private readonly compositeMat: THREE.ShaderMaterial
+
+  private readonly textureCache = new Map<string, THREE.Texture>()
+  private readonly meshGeomCache = new Map<string, Promise<THREE.BufferGeometry | null>>()
+  private readonly textureLoader = new THREE.TextureLoader()
+
+  private currentPkg: VfxPackage | null = null
+  private emitters: ParticleEmitterInstance[] = []
+  private staticMats: ManagedVfxMaterial[] = []
+  private nodeGroups = new Map<string, THREE.Group>()
+  private hierarchyMeta: VfxHierarchyItem[] = []
+
+  // Playback state
+  private playing = true
+  private speed = 1.0
+  private loopOverride = true
+  private simTime = 0
+  private effectDuration = 3.0
+  private bloomEnabled = true
+  private bloomStrength = 0.65
+  private envPreset: VfxEnvPreset = 'studio-dark'
+
+  // Camera orbit state
+  private target = new THREE.Vector3(0, 0.4, 0)
+  private spherical = new THREE.Spherical(4.2, Math.PI * 0.44, Math.PI * 0.22)
+  private dragMode: 'none' | 'orbit' | 'pan' = 'none'
+  private lastX = 0
+  private lastY = 0
+
+  private rafId = 0
+  private lastFrameMs = 0
+  private fpsSmooth = 60
+  private telemetryCb?: (t: VfxPlaybackTelemetry) => void
+  private lastTelemetryMs = 0
+  private resizeObs: ResizeObserver
+
+  constructor(container: HTMLElement, onTelemetry?: (t: VfxPlaybackTelemetry) => void) {
+    this.container = container
+    this.telemetryCb = onTelemetry
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance',
+    })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.toneMapping = THREE.NoToneMapping
+    container.appendChild(this.renderer.domElement)
+
+    this.camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500)
+    this.scene.add(this.helpersGroup)
+    this.scene.add(this.charRefGroup)
+    this.scene.add(this.vfxRoot)
+    this.scene.add(this.worldParticlesGroup)
+
+    // Lighting for opaque mesh renderers
+    const amb = new THREE.AmbientLight(0xdce6f5, 0.9)
+    const dir = new THREE.DirectionalLight(0xfff4e0, 1.4)
+    dir.position.set(6, 10, 8)
+    this.scene.add(amb, dir)
+
+    this.buildHelpers()
+    this.buildCharRef()
+    this.charRefGroup.visible = false
+
+    // Setup HDR + Dual Kawase Bloom pipeline
+    this.hdrTarget = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType,
+      colorSpace: THREE.LinearSRGBColorSpace,
+      samples: 2,
+    })
+    for (let i = 0; i < 4; i++) {
+      this.bloomTargets.push(new THREE.WebGLRenderTarget(1, 1, {
+        type: THREE.HalfFloatType,
+        colorSpace: THREE.LinearSRGBColorSpace,
+        depthBuffer: false,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+      }))
+    }
+    const fsVert = `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`
+    this.prefilterMat = new THREE.ShaderMaterial({
+      uniforms: { tInput: { value: null }, uThreshold: { value: 0.72 } },
+      vertexShader: fsVert,
+      fragmentShader: `
+        varying vec2 vUv; uniform sampler2D tInput; uniform float uThreshold;
+        void main() {
+          vec3 c = min(texture2D(tInput, vUv).rgb, vec3(24.0));
+          float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          float w = max(0.0, l - uThreshold) / max(l, 1e-4);
+          gl_FragColor = vec4(c * w, 1.0);
+        }
+      `,
+      depthTest: false, depthWrite: false,
+    })
+    this.downMat = new THREE.ShaderMaterial({
+      uniforms: { tInput: { value: null }, uTexel: { value: new THREE.Vector2() } },
+      vertexShader: fsVert,
+      fragmentShader: `
+        varying vec2 vUv; uniform sampler2D tInput; uniform vec2 uTexel;
+        void main() {
+          vec3 c = texture2D(tInput, vUv).rgb * 0.5;
+          c += (texture2D(tInput, vUv + vec2(-1.0,-1.0)*uTexel).rgb +
+                texture2D(tInput, vUv + vec2( 1.0,-1.0)*uTexel).rgb +
+                texture2D(tInput, vUv + vec2(-1.0, 1.0)*uTexel).rgb +
+                texture2D(tInput, vUv + vec2( 1.0, 1.0)*uTexel).rgb) * 0.125;
+          gl_FragColor = vec4(c, 1.0);
+        }
+      `,
+      depthTest: false, depthWrite: false,
+    })
+    this.upMat = new THREE.ShaderMaterial({
+      uniforms: { tInput: { value: null }, uTexel: { value: new THREE.Vector2() }, uWeight: { value: 1.0 } },
+      vertexShader: fsVert,
+      fragmentShader: `
+        varying vec2 vUv; uniform sampler2D tInput; uniform vec2 uTexel; uniform float uWeight;
+        void main() {
+          vec3 c = texture2D(tInput, vUv).rgb * 4.0;
+          c += (texture2D(tInput, vUv + vec2(-1.0,0.0)*uTexel).rgb +
+                texture2D(tInput, vUv + vec2( 1.0,0.0)*uTexel).rgb +
+                texture2D(tInput, vUv + vec2(0.0,-1.0)*uTexel).rgb +
+                texture2D(tInput, vUv + vec2(0.0, 1.0)*uTexel).rgb) * 2.0;
+          c += texture2D(tInput, vUv + vec2(-1.0,-1.0)*uTexel).rgb +
+               texture2D(tInput, vUv + vec2( 1.0,-1.0)*uTexel).rgb +
+               texture2D(tInput, vUv + vec2(-1.0, 1.0)*uTexel).rgb +
+               texture2D(tInput, vUv + vec2( 1.0, 1.0)*uTexel).rgb;
+          gl_FragColor = vec4(c / 16.0 * uWeight, 1.0);
+        }
+      `,
+      depthTest: false, depthWrite: false,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor,
+      blendEquation: THREE.AddEquation,
+    })
+    this.compositeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tScene: { value: null },
+        tBloom: { value: null },
+        uBloomStrength: { value: this.bloomStrength },
+      },
+      vertexShader: fsVert,
+      fragmentShader: `
+        varying vec2 vUv; uniform sampler2D tScene; uniform sampler2D tBloom; uniform float uBloomStrength;
+        vec3 aces(vec3 x) {
+          return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+        }
+        void main() {
+          vec3 col = texture2D(tScene, vUv).rgb + texture2D(tBloom, vUv).rgb * uBloomStrength;
+          col = aces(col);
+          col = pow(col, vec3(1.0 / 2.2));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      depthTest: false, depthWrite: false,
+    })
+    this.postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.compositeMat)
+    this.postQuad.frustumCulled = false
+    this.postScene.add(this.postQuad)
+
+    this.setEnvPreset(this.envPreset)
+    this.updateCamera()
+    this.bindInput()
+
+    this.resizeObs = new ResizeObserver(() => this.resize())
+    this.resizeObs.observe(container)
+    this.resize()
+
+    this.lastFrameMs = performance.now()
+    this.loop(this.lastFrameMs)
+  }
+
+  private buildHelpers() {
+    const grid = new THREE.GridHelper(20, 20, 0x56565c, 0x35353a)
+    grid.position.y = 0.001
+    this.helpersGroup.add(grid)
+
+    const axes = new THREE.AxesHelper(1.2)
+    axes.position.y = 0.004
+    this.helpersGroup.add(axes)
+  }
+
+  private buildCharRef() {
+    // 1.65m translucent character height silhouette (neutral studio wire tone)
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xa7a7a8,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+    })
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 0.92, 6, 12), mat)
+    body.position.y = 0.72
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), mat)
+    head.position.y = 1.48
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.36, 32), new THREE.MeshBasicMaterial({
+      color: 0xf6c86d, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false,
+    }))
+    ring.rotation.x = -Math.PI / 2
+    ring.position.y = 0.005
+    this.charRefGroup.add(body, head, ring)
+  }
+
+  private bindInput() {
+    const el = this.renderer.domElement
+    el.addEventListener('contextmenu', (e) => e.preventDefault())
+    el.addEventListener('pointerdown', (e) => {
+      el.setPointerCapture(e.pointerId)
+      this.lastX = e.clientX
+      this.lastY = e.clientY
+      this.dragMode = e.button === 0 && !e.shiftKey ? 'orbit' : 'pan'
+    })
+    el.addEventListener('pointermove', (e) => {
+      if (this.dragMode === 'none') return
+      const dx = e.clientX - this.lastX
+      const dy = e.clientY - this.lastY
+      this.lastX = e.clientX
+      this.lastY = e.clientY
+      if (this.dragMode === 'orbit') {
+        this.spherical.theta -= dx * 0.0065
+        this.spherical.phi = Math.max(0.08, Math.min(Math.PI - 0.08, this.spherical.phi - dy * 0.0065))
+      } else {
+        const panScale = this.spherical.radius * 0.0014
+        const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0).multiplyScalar(-dx * panScale)
+        const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 1).multiplyScalar(dy * panScale)
+        this.target.add(right).add(up)
+      }
+      this.updateCamera()
+    })
+    el.addEventListener('pointerup', (e) => {
+      this.dragMode = 'none'
+      if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
+    })
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault()
+      const factor = Math.exp(e.deltaY * 0.0012)
+      this.spherical.radius = Math.max(0.6, Math.min(60, this.spherical.radius * factor))
+      this.updateCamera()
+    }, { passive: false })
+  }
+
+  private updateCamera() {
+    const offset = new THREE.Vector3().setFromSpherical(this.spherical)
+    this.camera.position.copy(this.target).add(offset)
+    this.camera.lookAt(this.target)
+  }
+
+  resetCamera() {
+    this.target.set(0, 0.4, 0)
+    this.spherical.set(4.2, Math.PI * 0.44, Math.PI * 0.22)
+    this.updateCamera()
+  }
+
+  snapView(view: 'iso' | 'top' | 'front' | 'right') {
+    this.target.set(0, 0.4, 0)
+    if (view === 'iso') this.spherical.set(4.2, Math.PI * 0.44, Math.PI * 0.22)
+    else if (view === 'top') this.spherical.set(5.2, 0.09, 0)
+    else if (view === 'front') this.spherical.set(4.0, Math.PI * 0.5, 0)
+    else if (view === 'right') this.spherical.set(4.0, Math.PI * 0.5, Math.PI * 0.5)
+    this.updateCamera()
+  }
+
+  setEnvPreset(preset: VfxEnvPreset) {
+    this.envPreset = preset
+    const colors: Record<VfxEnvPreset, number> = {
+      'studio-dark': 0x1d1d21,
+      'studio-gray': 0x323237,
+      'teyvat-day': 0x5a7fa6,
+      'teyvat-night': 0x131926,
+    }
+    this.scene.background = new THREE.Color(colors[preset])
+  }
+
+  setGridVisible(v: boolean) {
+    this.helpersGroup.visible = v
+  }
+
+  setCharRefVisible(v: boolean) {
+    this.charRefGroup.visible = v
+  }
+
+  setBloom(enabled: boolean, strength?: number) {
+    this.bloomEnabled = enabled
+    if (strength !== undefined) {
+      this.bloomStrength = strength
+      this.compositeMat.uniforms.uBloomStrength.value = strength
+    }
+  }
+
+  setPlaying(p: boolean) { this.playing = p }
+  setSpeed(s: number) { this.speed = Math.max(0.05, Math.min(4, s)) }
+  setLoopOverride(loop: boolean) { this.loopOverride = loop }
+
+  restart() {
+    this.simTime = 0
+    for (const em of this.emitters) {
+      em.reset()
+      em.prewarm(this.camera)
+    }
+    this.playing = true
+  }
+
+  stepOnce(dt = 1 / 30) {
+    this.playing = false
+    this.tickSimulation(dt)
+  }
+
+  scrubTo(targetTime: number) {
+    const clamped = Math.max(0, Math.min(this.effectDuration, targetTime))
+    this.simTime = 0
+    for (const em of this.emitters) {
+      em.reset()
+      em.prewarm(this.camera)
+    }
+    const stepDt = 1 / 30
+    const steps = Math.min(240, Math.ceil(clamped / stepDt))
+    for (let i = 0; i < steps; i++) {
+      const dt = i === steps - 1 ? clamped - i * stepDt : stepDt
+      if (dt > 1e-4) this.tickSimulation(dt)
+    }
+    this.simTime = clamped
+  }
+
+  setNodeVisible(path: string, visible: boolean) {
+    for (const em of this.emitters) {
+      if (em.path === path) em.visible = visible
+    }
+    const grp = this.nodeGroups.get(path)
+    if (grp) grp.visible = visible
+    const item = this.hierarchyMeta.find((h) => h.path === path)
+    if (item) item.visible = visible
+  }
+
+  getHierarchy(): VfxHierarchyItem[] {
+    for (const h of this.hierarchyMeta) {
+      const em = this.emitters.find((e) => e.path === h.path)
+      if (em) h.activeParticles = em.activeCount
+    }
+    return this.hierarchyMeta
+  }
+
+  capturePngDataUrl(): string {
+    this.renderFrame()
+    return this.renderer.domElement.toDataURL('image/png')
+  }
+
+  getCanvas(): HTMLCanvasElement {
+    return this.renderer.domElement
+  }
+
+  private loadTexture(texId: string): THREE.Texture {
+    const cached = this.textureCache.get(texId)
+    if (cached) return cached
+    const tex = this.textureLoader.load(`/vfx-lib/textures/${encodeURIComponent(texId)}.webp`)
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.flipY = true
+    this.textureCache.set(texId, tex)
+    return tex
+  }
+
+  private getMeshGeometry(meshId: string): Promise<THREE.BufferGeometry | null> {
+    const cached = this.meshGeomCache.get(meshId)
+    if (cached) return cached
+
+    const p = (async () => {
+      if (meshId === 'builtin:quad') return new THREE.PlaneGeometry(1, 1)
+      if (meshId === 'builtin:plane') {
+        const g = new THREE.PlaneGeometry(10, 10)
+        g.rotateX(-Math.PI / 2)
+        return g
+      }
+      if (meshId === 'builtin:sphere') return new THREE.SphereGeometry(0.5, 20, 14)
+      if (meshId === 'builtin:cube') return new THREE.BoxGeometry(1, 1, 1)
+      if (meshId === 'builtin:cylinder') return new THREE.CylinderGeometry(0.5, 0.5, 2, 20)
+      if (meshId === 'builtin:capsule') return new THREE.CapsuleGeometry(0.5, 1, 8, 16)
+
+      try {
+        const res = await fetch(`/vfx-lib/meshes/${encodeURIComponent(meshId)}.json`)
+        if (!res.ok) return null
+        const data = (await res.json()) as VfxMeshData
+        const geom = new THREE.BufferGeometry()
+        const pos = new Float32Array(data.p.length)
+        for (let i = 0; i < data.p.length; i += 3) {
+          pos[i] = -data.p[i]
+          pos[i + 1] = data.p[i + 1]
+          pos[i + 2] = data.p[i + 2]
+        }
+        geom.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+        if (data.n && data.n.length === data.p.length) {
+          const norm = new Float32Array(data.n.length)
+          for (let i = 0; i < data.n.length; i += 3) {
+            norm[i] = -data.n[i]
+            norm[i + 1] = data.n[i + 1]
+            norm[i + 2] = data.n[i + 2]
+          }
+          geom.setAttribute('normal', new THREE.BufferAttribute(norm, 3))
+        }
+        if (data.uv && data.uv.length >= data.vc * 2) {
+          geom.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(data.uv), 2))
+        } else {
+          geom.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(data.vc * 2), 2))
+        }
+        if (data.c && data.c.length >= data.vc * 4) {
+          geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(data.c), 4))
+        }
+        if (data.i && data.i.length > 0) {
+          const idx = new Uint32Array(data.i.length)
+          // Flip triangle winding after X mirror
+          for (let i = 0; i + 2 < data.i.length; i += 3) {
+            idx[i] = data.i[i]
+            idx[i + 1] = data.i[i + 2]
+            idx[i + 2] = data.i[i + 1]
+          }
+          geom.setIndex(new THREE.BufferAttribute(idx, 1))
+        }
+        if (!data.n) geom.computeVertexNormals()
+        return geom
+      } catch {
+        return null
+      }
+    })()
+
+    this.meshGeomCache.set(meshId, p)
+    return p
+  }
+
+  clearVfx() {
+    for (const em of this.emitters) em.dispose()
+    this.emitters = []
+    for (const m of this.staticMats) m.material.dispose()
+    this.staticMats = []
+    this.nodeGroups.clear()
+    this.hierarchyMeta = []
+    while (this.vfxRoot.children.length > 0) this.vfxRoot.remove(this.vfxRoot.children[0])
+    while (this.worldParticlesGroup.children.length > 0) this.worldParticlesGroup.remove(this.worldParticlesGroup.children[0])
+    this.currentPkg = null
+  }
+
+  async loadVfx(pkg: VfxPackage): Promise<VfxHierarchyItem[]> {
+    this.clearVfx()
+    this.currentPkg = pkg
+    this.simTime = 0
+
+    // Preload all meshes referenced by this VFX in parallel
+    const neededMeshes = new Set<string>()
+    const scanMeshes = (n: VfxNode) => {
+      if (n.particleRenderer?.meshIds) for (const id of n.particleRenderer.meshIds) neededMeshes.add(id)
+      if (n.particleSystem?.shape?.meshId) neededMeshes.add(n.particleSystem.shape.meshId)
+      if (n.meshRenderer?.meshId) neededMeshes.add(n.meshRenderer.meshId)
+      if (n.children) for (const ch of n.children) scanMeshes(ch)
+    }
+    scanMeshes(pkg.root)
+    const meshMap = new Map<string, THREE.BufferGeometry | null>()
+    await Promise.all([...neededMeshes].map(async (id) => {
+      meshMap.set(id, await this.getMeshGeometry(id))
+    }))
+
+    const quadGeom = new THREE.PlaneGeometry(1, 1)
+    let computedDur = pkg.duration > 0 ? pkg.duration : 0
+
+    const buildTree = (node: VfxNode, parentObj: THREE.Object3D, path: string, depth: number, isRoot: boolean) => {
+      const grp = new THREE.Group()
+      grp.name = node.name
+      if (isRoot) {
+        // Place prefab root at origin (Unity prefab scenes store arbitrary artist offsets like y=330)
+        grp.position.set(0, 0, 0)
+        grp.quaternion.identity()
+        grp.scale.set(1, 1, 1)
+      } else {
+        grp.position.copy(unityPos(node.pos))
+        grp.quaternion.copy(unityQuat(node.rot))
+        grp.scale.set(node.scale[0] || 1, node.scale[1] || 1, node.scale[2] || 1)
+      }
+      parentObj.add(grp)
+      this.nodeGroups.set(path, grp)
+
+      const hItem: VfxHierarchyItem = {
+        path,
+        name: node.name,
+        depth,
+        active: node.active,
+        visible: node.active,
+        hasParticleSystem: Boolean(node.particleSystem),
+        hasMeshRenderer: Boolean(node.meshRenderer),
+        hasTrail: Boolean(node.trailRenderer),
+        hasLine: Boolean(node.lineRenderer),
+        renderMode: node.particleRenderer?.renderMode,
+        materialId: node.particleRenderer?.materialId ?? node.meshRenderer?.materialIds?.[0] ?? node.lineRenderer?.materialId ?? node.trailRenderer?.materialId ?? null,
+        activeParticles: 0,
+        maxParticles: node.particleSystem?.maxParticles ?? 0,
+      }
+      this.hierarchyMeta.push(hItem)
+
+      if (node.particleSystem && node.particleRenderer) {
+        const ps = node.particleSystem
+        const psr = node.particleRenderer
+        const isRenderable = Boolean(psr.materialId) && psr.renderMode !== 5
+        if (isRenderable) {
+          const d = (ps.duration || 1) + evalMinMaxCurve(ps.startDelay, 0, 0.5, 0) + evalMinMaxCurve(ps.startLifetime, 0, 0.5, 0) * 0.5
+          if (d > computedDur) computedDur = Math.min(8, d)
+        }
+
+        const matDef = psr.materialId ? pkg.materials[psr.materialId] : undefined
+        let geom: THREE.BufferGeometry | null = quadGeom
+        if (psr.renderMode === 4) {
+          const mid = psr.meshIds?.[0]
+          geom = (mid ? meshMap.get(mid) : null) || quadGeom
+        }
+        const hasVCol = Boolean(geom && geom.getAttribute('color'))
+        const managedMat = matDef ? buildGenshinVfxMaterial(matDef, (id) => this.loadTexture(id), true, hasVCol) : null
+        const shapeGeom = ps.shape?.meshId ? (meshMap.get(ps.shape.meshId) ?? null) : null
+        const em = new ParticleEmitterInstance(path, node, ps, psr, grp, this.worldParticlesGroup, geom, managedMat, shapeGeom)
+        this.emitters.push(em)
+      }
+
+      if (node.meshRenderer) {
+        const g = meshMap.get(node.meshRenderer.meshId)
+        if (g) {
+          const mid = node.meshRenderer.materialIds?.[0]
+          const matDef = mid ? pkg.materials[mid] : undefined
+          const hasVCol = Boolean(g.getAttribute('color'))
+          const managed = buildGenshinVfxMaterial(matDef, (id) => this.loadTexture(id), false, hasVCol)
+          this.staticMats.push(managed)
+          const m = new THREE.Mesh(g, managed.material)
+          m.frustumCulled = false
+          grp.add(m)
+        }
+      }
+
+      if (node.lineRenderer && node.lineRenderer.positions?.length >= 2) {
+        const pts = node.lineRenderer.positions.map((p) => unityPos(p))
+        const curve = new THREE.CatmullRomCurve3(pts, node.lineRenderer.loop)
+        const radius = Math.max(0.015, (node.lineRenderer.widthMultiplier || 0.1) * 0.5)
+        const tube = new THREE.TubeGeometry(curve, Math.max(8, pts.length * 4), radius, 6, node.lineRenderer.loop)
+        const matDef = node.lineRenderer.materialId ? pkg.materials[node.lineRenderer.materialId] : undefined
+        const managed = buildGenshinVfxMaterial(matDef, (id) => this.loadTexture(id), false, false)
+        this.staticMats.push(managed)
+        const mesh = new THREE.Mesh(tube, managed.material)
+        grp.add(mesh)
+      }
+
+      if (node.children) {
+        node.children.forEach((ch, idx) => buildTree(ch, grp, `${path}/${idx}`, depth + 1, false))
+      }
+    }
+
+    buildTree(pkg.root, this.vfxRoot, '0', 0, true)
+    this.effectDuration = pkg.duration > 0
+      ? Math.max(0.6, Math.min(10.0, pkg.duration + 0.5))
+      : Math.max(1.5, Math.min(8.0, computedDur || 3.0))
+    this.vfxRoot.updateMatrixWorld(true)
+
+    for (const em of this.emitters) em.prewarm(this.camera)
+    // Run 1 tiny step so burst-at-0 effects are immediately visible!
+    this.tickSimulation(0.016)
+    this.playing = true
+    return this.getHierarchy()
+  }
+
+  private tickSimulation(dt: number) {
+    if (!this.currentPkg) return
+    const scaled = dt * this.speed
+    this.simTime += scaled
+
+    for (const m of this.staticMats) m.setTime(this.simTime)
+    for (const em of this.emitters) em.step(scaled, this.camera, this.loopOverride, this.effectDuration)
+
+    // Auto-replay one-shot effects cleanly when loopOverride is enabled
+    const renderableEmitters = this.emitters.filter((e) => e.mesh !== null)
+    const anyLoopingEmitter = renderableEmitters.some((e) => e.ps.looping)
+    if (!anyLoopingEmitter && this.loopOverride) {
+      const totalActive = renderableEmitters.reduce((sum, e) => sum + e.activeCount, 0)
+      if ((this.simTime > this.effectDuration + 0.35 && totalActive === 0) || this.simTime > this.effectDuration + 1.2) {
+        this.simTime = 0
+        for (const em of this.emitters) em.reset()
+      }
+    } else if (anyLoopingEmitter && this.simTime > this.effectDuration) {
+      this.simTime = this.simTime % this.effectDuration
+    }
+  }
+
+  private renderFrame() {
+    if (!this.bloomEnabled) {
+      this.renderer.setRenderTarget(null)
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+      this.renderer.render(this.scene, this.camera)
+      return
+    }
+    this.renderer.toneMapping = THREE.NoToneMapping
+    // 1. Render scene to HDR target
+    this.renderer.setRenderTarget(this.hdrTarget)
+    this.renderer.clear()
+    this.renderer.render(this.scene, this.camera)
+
+    // 2. Prefilter bright HDR pixels
+    this.prefilterMat.uniforms.tInput.value = this.hdrTarget.texture
+    this.postQuad.material = this.prefilterMat
+    this.renderer.setRenderTarget(this.bloomTargets[0])
+    this.renderer.render(this.postScene, this.postCam)
+
+    // 3. Downsample pyramid
+    for (let i = 1; i < this.bloomTargets.length; i++) {
+      const prev = this.bloomTargets[i - 1]
+      const cur = this.bloomTargets[i]
+      this.downMat.uniforms.tInput.value = prev.texture
+      this.downMat.uniforms.uTexel.value.set(1 / Math.max(1, prev.width), 1 / Math.max(1, prev.height))
+      this.postQuad.material = this.downMat
+      this.renderer.setRenderTarget(cur)
+      this.renderer.render(this.postScene, this.postCam)
+    }
+
+    // 4. Upsample & accumulate
+    for (let i = this.bloomTargets.length - 1; i > 0; i--) {
+      const src = this.bloomTargets[i]
+      const dst = this.bloomTargets[i - 1]
+      this.upMat.uniforms.tInput.value = src.texture
+      this.upMat.uniforms.uTexel.value.set(1 / Math.max(1, src.width), 1 / Math.max(1, src.height))
+      this.upMat.uniforms.uWeight.value = 0.85
+      this.postQuad.material = this.upMat
+      this.renderer.setRenderTarget(dst)
+      this.renderer.render(this.postScene, this.postCam)
+    }
+
+    // 5. Filmic composite to screen
+    this.compositeMat.uniforms.tScene.value = this.hdrTarget.texture
+    this.compositeMat.uniforms.tBloom.value = this.bloomTargets[0].texture
+    this.postQuad.material = this.compositeMat
+    this.renderer.setRenderTarget(null)
+    this.renderer.render(this.postScene, this.postCam)
+  }
+
+  private loop = (now: number) => {
+    this.rafId = requestAnimationFrame(this.loop)
+    const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000))
+    this.lastFrameMs = now
+    this.fpsSmooth = this.fpsSmooth * 0.9 + (1 / rawDt) * 0.1
+
+    if (this.playing) {
+      this.tickSimulation(rawDt)
+    }
+    this.renderFrame()
+
+    if (this.telemetryCb && now - this.lastTelemetryMs > 80) {
+      this.lastTelemetryMs = now
+      const totalParticles = this.emitters.reduce((sum, e) => sum + e.activeCount, 0)
+      this.telemetryCb({
+        time: this.simTime,
+        duration: this.effectDuration,
+        playing: this.playing,
+        speed: this.speed,
+        loopOverride: this.loopOverride,
+        totalParticles,
+        emitterCount: this.emitters.length,
+        fps: Math.round(this.fpsSmooth),
+      })
+    }
+  }
+
+  resize() {
+    const w = Math.max(1, this.container.clientWidth)
+    const h = Math.max(1, this.container.clientHeight)
+    const dpr = this.renderer.getPixelRatio()
+    this.renderer.setSize(w, h, false)
+    this.camera.aspect = w / h
+    this.camera.updateProjectionMatrix()
+    const pw = Math.max(1, Math.floor(w * dpr))
+    const ph = Math.max(1, Math.floor(h * dpr))
+    this.hdrTarget.setSize(pw, ph)
+    let bw = Math.max(1, pw >> 1)
+    let bh = Math.max(1, ph >> 1)
+    for (const rt of this.bloomTargets) {
+      rt.setSize(bw, bh)
+      bw = Math.max(1, bw >> 1)
+      bh = Math.max(1, bh >> 1)
+    }
+  }
+
+  dispose() {
+    cancelAnimationFrame(this.rafId)
+    this.resizeObs.disconnect()
+    this.clearVfx()
+    for (const tex of this.textureCache.values()) tex.dispose()
+    this.textureCache.clear()
+    this.hdrTarget.dispose()
+    for (const rt of this.bloomTargets) rt.dispose()
+    this.renderer.dispose()
+    this.renderer.domElement.remove()
+  }
+}

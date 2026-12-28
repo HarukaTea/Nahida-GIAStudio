@@ -9,8 +9,12 @@ onMounted(load)
 </script>
 <template>
   <header>
-    <a class="brand" href="/"><img src="/favicon.png" alt="" />NahidaGIAStudio</a
-    ><a href="/">返回场景编辑器</a>
+    <a class="brand" href="/"><img src="/favicon.png" alt="" />NahidaGIAStudio</a>
+    <span style="display: inline-flex; align-items: center; gap: 14px">
+      <a href="/">返回首页</a>
+      <a href="/editor">场景编辑器</a>
+      <a href="/vfx">VFX 特效预览</a>
+    </span>
   </header>
   <main>
     <section class="hero">

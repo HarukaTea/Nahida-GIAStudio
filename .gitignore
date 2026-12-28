@@ -15,6 +15,8 @@ frontend/.vite/
 *.tsbuildinfo
 web/assets/
 web/index.html
+web/editor.html
+web/vfx.html
 web/guide.html
 web/style.css
 web/guide.css
@@ -46,6 +48,9 @@ venv/
 
 # 大型外部素材库，游戏提取贴图与内嵌运行时（随发行包或在线拉取分发）
 library/
+vfx_library/
+vfx_state.json
+vfx_gia_calibration.json
 runtime/
 web/textures/
 

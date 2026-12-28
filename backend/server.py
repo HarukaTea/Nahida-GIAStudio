@@ -16,6 +16,9 @@ from core.scene import ProjectStore, preflight
 from core.generator import Provider,generate_plan,generate_scene,generate_asset
 from core.gia import export_scene,ExportBlocked
 from core.gia_import import import_gia
+from core.gia_vfx import calibrate_vfx_template, export_vfx_gia, gia_vfx_status
+from core.vfx_library import VfxLibrary
+from core.vfx_pack import VfxPack
 from core.branding import TOOL,DISPLAY_NAME,VERSION
 from core.workspace import client_data_dir, active_record, bundle_root
 from core.workflow import guide as workflow_guide, review as workflow_review, read_doc as workflow_read_doc
@@ -32,6 +35,8 @@ class App:
         self.sync_cond=threading.Condition(self.store.lock)
         self.model_pack = ModelPack(self.catalog, self.data_dir, self.activate_library)
         self.updater = AppUpdater(self.data_dir)
+        self.vfx_library = VfxLibrary(self.data_dir)
+        self.vfx_pack = VfxPack(self.vfx_library, self.data_dir, self.activate_vfx_library)
 
     def _sync_cond(self):
         cond = getattr(self, 'sync_cond', None)
@@ -47,6 +52,11 @@ class App:
         with self.store.lock:
             self.catalog = self.store.catalog = Catalog(root, data_dir=self.data_dir)
             return self.catalog
+
+    def activate_vfx_library(self, root):
+        with self.store.lock:
+            self.vfx_library = VfxLibrary(self.data_dir, root=root)
+            return self.vfx_library
     def catalog_status(self):
         c = self.catalog
         return dict(total=len(c.assets), ready=sum(a['exportable'] for a in c.assets),
@@ -171,6 +181,33 @@ class App:
         c=self.catalog
         return dict(tool=TOOL,displayName=DISPLAY_NAME,version=VERSION,catalog=c.all(),catalogStatus=self.catalog_status(),provider=self.provider.status(),**self.store.workspace())
 
+    def home_status(self):
+        lib=self.vfx_library
+        return dict(
+            tool=TOOL,
+            displayName=DISPLAY_NAME,
+            version=VERSION,
+            catalogStatus=self.catalog_status(),
+            vfxStats=lib.stats,
+            vfxGameVersion=lib.game_version,
+        )
+
+    def vfx_boot(self):
+        lib=self.vfx_library
+        return dict(
+            tool=TOOL,
+            displayName=DISPLAY_NAME,
+            version=VERSION,
+            gameVersion=lib.game_version,
+            stats=lib.stats,
+            tags=lib.tags,
+            sourceGroups=lib.source_groups,
+            favorites=lib.state['favorites'],
+            recent=lib.state['recent'],
+            queue=lib.state['queue'],
+            giaStatus=gia_vfx_status(self.data_dir),
+        )
+
 class Handler(BaseHTTPRequestHandler):
     server_version=TOOL+'/'+VERSION
     def log_message(self,*args):pass
@@ -199,12 +236,12 @@ class Handler(BaseHTTPRequestHandler):
             self.server.app.telemetry(event=(tool,summary,value.get('revision'),status<400,node_ids))
         b=json.dumps(value,ensure_ascii=False,allow_nan=False).encode();self.headers_out(status,'application/json; charset=utf-8',len(b),{'Cache-Control':'no-store'})
         if self.command!='HEAD':self.wfile.write(b)
-    def file(self,path,download=False):
+    def file(self,path,download=False,immutable=False):
         if not path.is_file():raise FileNotFoundError('文件不存在')
         st=path.stat();size=st.st_size;start=0;end=size-1;status=200
         etag=f'"{size:x}-{st.st_mtime_ns:x}"'
         versioned='?v=' in self.path or '&v=' in self.path
-        cache='public, max-age=31536000, immutable' if (path.suffix=='.glb' and versioned) else ('public, max-age=3600' if path.suffix=='.ttf' else 'no-cache')
+        cache='public, max-age=31536000, immutable' if (path.suffix=='.glb' and versioned) else ('public, max-age=86400' if immutable else ('public, max-age=3600' if path.suffix=='.ttf' else 'no-cache'))
         headers={'Accept-Ranges':'bytes','Cache-Control':cache,'ETag':etag}
         if not download and not self.headers.get('Range') and self.headers.get('If-None-Match')==etag:
             self.send_response(304)
@@ -220,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
             if start>=size or start>end:self.headers_out(416,'text/plain',0,{'Content-Range':f'bytes */{size}'});return
             status=206;headers['Content-Range']=f'bytes {start}-{end}/{size}'
         if download:headers['Content-Disposition']="attachment; filename*=UTF-8''"+urllib.parse.quote(path.name)
-        mime={'.js':'text/javascript; charset=utf-8','.json':'application/json; charset=utf-8','.md':'text/plain; charset=utf-8','.ttf':'font/ttf','.glb':'model/gltf-binary'}.get(path.suffix,mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
+        mime={'.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.md':'text/plain; charset=utf-8','.ttf':'font/ttf','.glb':'model/gltf-binary','.webp':'image/webp','.png':'image/png','.svg':'image/svg+xml','.gia':'application/octet-stream','.zip':'application/zip'}.get(path.suffix.lower(),mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
         self.headers_out(status,mime,end-start+1,headers)
         if self.command=='HEAD':return
         with path.open('rb') as f:
@@ -252,8 +289,34 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/mcp/status':return self.json(app.mcp_status(url))
         if path=='/api/editor/status':return self.json(app.editor_status(url))
         if path=='/api/health':return self.json(dict(tool=TOOL,displayName=DISPLAY_NAME,root=str(app.data_dir),pid=os.getpid(),version=VERSION))
+        if path=='/api/home':return self.json(app.home_status())
         if path=='/api/boot':return self.json(app.boot())
+        if path=='/api/vfx/boot':return self.json(app.vfx_boot())
+        if path=='/api/vfx/catalog':
+            raw_tags = qs.get('tags', [''])[0]
+            tag_ids = [int(t) for t in raw_tags.split(',') if t.strip().isdigit()] if raw_tags else []
+            return self.json(app.vfx_library.search(
+                q=qs.get('q', [''])[0],
+                tag_ids=tag_ids,
+                source_group=qs.get('group', [''])[0],
+                loop_mode=qs.get('loop', ['all'])[0],
+                ready_only=qs.get('readyOnly', ['false'])[0].lower() == 'true',
+                fav_only=qs.get('favOnly', ['false'])[0].lower() == 'true',
+                sort=qs.get('sort', ['ready_id'])[0],
+                offset=int(qs.get('offset', ['0'])[0]),
+                limit=int(qs.get('limit', ['80'])[0]),
+            ))
+        if path.startswith('/api/vfx/effect/'):
+            en = path[len('/api/vfx/effect/'):].strip('/')
+            meta = app.vfx_library.by_name.get(en)
+            if not meta:
+                raise FileNotFoundError(f'未找到特效: {en}')
+            vfx_file = app.vfx_library.resolve_asset_file('effects', f'{en}.vfx.json')
+            pkg = json.loads(vfx_file.read_text('utf-8'))
+            return self.json({'meta': {k: v for k, v in meta.items() if not k.startswith('_')}, 'package': pkg})
+        if path=='/api/gia/status':return self.json(gia_vfx_status(app.data_dir))
         if path=='/api/model-pack':return self.json(app.model_pack.status())
+        if path=='/api/vfx-pack':return self.json(app.vfx_pack.status())
         if path=='/api/update':return self.json(app.updater.status())
         if path=='/api/scenes':return self.json(app.store.list_scenes())
         if path=='/api/project':
@@ -300,12 +363,20 @@ class Handler(BaseHTTPRequestHandler):
             raise FileNotFoundError('教程文件不存在')
         if path.startswith('/models/') and re.fullmatch(r'/models/[\w-]+\.glb',path):return self.file(app.catalog.model_path(path[8:-4]))
         if path.startswith('/thumbs/') and re.fullmatch(r'/thumbs/[\w-]+\.webp',path):return self.file(app.catalog.thumb_path(path[8:-5]))
+        if path.startswith('/vfx-lib/'):
+            parts = path[len('/vfx-lib/'):].split('/', 1)
+            if len(parts) != 2:
+                raise FileNotFoundError('资源路径无效')
+            subdir, fname = parts
+            f = app.vfx_library.resolve_asset_file(subdir, fname)
+            return self.file(f, immutable=(subdir in ('textures', 'meshes', 'thumbs')))
         if path.startswith('/download/'):
             file=(app.exports/path[10:]).resolve()
             if not file.is_relative_to(app.exports.resolve()):raise PermissionError('路径无效')
             return self.file(file,True)
         if path.startswith('/api/'):raise FileNotFoundError('接口不存在')
-        file=(BUNDLE/'web'/('index.html' if path=='/' else 'guide.html' if path=='/guide' else path.lstrip('/'))).resolve()
+        page_map = {'/': 'index.html', '/editor': 'editor.html', '/vfx': 'vfx.html', '/guide': 'guide.html'}
+        file=(BUNDLE/'web'/page_map.get(path, path.lstrip('/'))).resolve()
         if not file.is_relative_to((BUNDLE/'web').resolve()):raise PermissionError('路径无效')
         self.file(file)
     def do_GET(self):self.guard(self.get)
@@ -339,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
         if not client or self.headers.get_content_type()!='application/json':raise PermissionError('请求须来自 NahidaGIAStudio 编辑器或其 MCP 客户端')
         try:length=int(self.headers.get('Content-Length','0'))
         except ValueError:raise ValueError('请求长度错误')
-        limit = 32*1024**2 if path=='/api/import/gia' else 12_000_000
+        limit = 32*1024**2 if path in ('/api/import/gia', '/api/gia/calibrate') else 12_000_000
         if not 0<length<=limit:raise ValueError('请求内容超过接口大小限制')
         try:
             data=json.loads(self.rfile.read(length))
@@ -348,6 +419,7 @@ class Handler(BaseHTTPRequestHandler):
         app=self.server.app
         if not isinstance(data,dict):raise ValueError('请求必须为 JSON 对象')
         if path=='/api/model-pack':return self.json(app.model_pack.start())
+        if path=='/api/vfx-pack':return self.json(app.vfx_pack.start())
         if path=='/api/model-pack/check':
             force = bool(data.get('force', False))
             return self.json(app.model_pack.check_hot_update(force=force))
@@ -487,6 +559,35 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/ai/plan':return self.json(dict(plan=generate_plan(data.get('idea',''),data.get('mode','offline'),app.provider,data.get('brief'))))
         if path=='/api/ai/scene':return self.json(dict(project=generate_scene(data.get('plan'),data.get('mode','offline'),app.catalog,app.provider)))
         if path=='/api/ai/asset':return self.json(dict(asset=generate_asset(data.get('idea',''),data.get('mode','offline'),app.provider,app.catalog,data.get('allowPrimitives',False))))
+        if path=='/api/vfx/reload':
+            stats = app.vfx_library.reload()
+            return self.json({'ok': True, 'stats': stats, 'sourceGroups': app.vfx_library.source_groups})
+        if path=='/api/vfx/favorite':
+            en = str(data.get('effectName') or '').strip()
+            fav = bool(data.get('favorite', True))
+            return self.json({'ok': True, 'favorites': app.vfx_library.set_favorite(en, fav)})
+        if path=='/api/vfx/recent':
+            en = str(data.get('effectName') or '').strip()
+            return self.json({'ok': True, 'recent': app.vfx_library.push_recent(en)})
+        if path=='/api/vfx/queue':
+            items = data.get('items') or []
+            return self.json({'ok': True, 'queue': app.vfx_library.set_queue(items)})
+        if path=='/api/gia/export':
+            items = data.get('items') or []
+            pkg_name = str(data.get('packageName') or 'MiliastraVFX')
+            show_marker = bool(data.get('showMarker', False))
+            return self.json(export_vfx_gia(app.data_dir, app.exports, items, package_name=pkg_name, show_marker=show_marker))
+        if path=='/api/gia/calibrate':
+            known_id = int(data.get('effectId') or 0)
+            b64 = str(data.get('fileBase64') or '')
+            if not b64:
+                raise ValueError('缺少样本 .gia 文件数据')
+            try:
+                raw = base64.b64decode(b64, validate=True)
+            except ValueError as exc:
+                raise ValueError('样本 .gia 的 Base64 编码无效') from exc
+            status = calibrate_vfx_template(app.data_dir, raw, known_id)
+            return self.json({'ok': True, 'giaStatus': status})
         if path=='/api/shutdown':
             app.shutting_down=True
             app.notify_sync()

@@ -74,6 +74,9 @@ export const strokes = {
   expand: 'M3 6.5V3h3.5M13 6.5V3H9.5M3 9.5V13h3.5M13 9.5V13H9.5',
   shrink: 'M6.2 3v3.2H3M9.8 3v3.2H13M6.2 13V9.8H3M9.8 13V9.8H13',
   sidebarRight: 'M2 2.5h12v11H2zM10 2.5v11',
+  home: 'M2.2 7.5 8 2.4l5.8 5.1M3.8 6.4V13.6h3v-3.8h2.4v3.8h3V6.4',
+  arrowLeft: 'M13.5 8H2.8M6.8 4 2.8 8l4 4',
+  sparkles: 'M8 1.6 9.3 6.2 13.8 7.5 9.3 8.8 8 13.4 6.7 8.8 2.2 7.5 6.7 6.2ZM12.6 2.2l.45 1.55 1.55.45-1.55.45-.45 1.55-.45-1.55-1.55-.45 1.55-.45Z',
 }
 
 export type IconName = keyof typeof strokes

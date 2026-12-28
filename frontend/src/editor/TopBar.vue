@@ -40,9 +40,22 @@ function navigate(e: KeyboardEvent, key: string) {
     document.getElementById('tab-' + next)?.focus()
   }
 }
+async function goHome(e: MouseEvent) {
+  e.preventDefault()
+  commit()
+  try {
+    await window.flushStudioForClose?.()
+  } catch {
+    // 仍允许用户返回首页
+  }
+  window.location.assign('/')
+}
 </script>
 <template>
   <header class="topbar">
+    <a class="home-back-link" href="/" title="返回功能选择首页" @click="goHome">
+      <StudioIcon name="home" /><span>首页</span>
+    </a>
     <button class="file-button" popovertarget="file-menu" aria-haspopup="menu">
       文件<span data-icon="chevronDown"><StudioIcon name="chevronDown" /></span>
     </button>

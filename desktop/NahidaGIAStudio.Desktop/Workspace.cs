@@ -66,13 +66,14 @@ internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string
         if (closeConfirmed) await main.Dispatcher.InvokeAsync(main.Close);
     }
 
-    internal async Task OpenEditorAsync()
+    internal async Task OpenEditorAsync(string initialPath = "/")
     {
         var local = Environment.GetEnvironmentVariable("LOCALAPPDATA")
             ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var profile = Path.Combine(local, "NahidaGIAStudio", "WebView2");
         environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
-        if (main.IsVisible) await InitializeAsync(main, editor, origin.AbsoluteUri);
+        var initialUri = new Uri(origin, initialPath).AbsoluteUri;
+        if (main.IsVisible) await InitializeAsync(main, editor, initialUri);
     }
 
     private async Task InitializeAsync(Window window, WebView2 view, string address)
@@ -96,10 +97,11 @@ internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string
                 args.Cancel = true;
                 if (target == Destination.External) OpenExternal(args.Uri);
             }
-            else if (window != main && target == Destination.Local && new Uri(args.Uri).AbsolutePath == "/")
+            else if (window != main && target == Destination.Local && new Uri(args.Uri).AbsolutePath is "/" or "/editor" or "/vfx")
             {
                 args.Cancel = true;
-                window.Dispatcher.InvokeAsync(() => ReturnToEditor(window));
+                var targetAddress = args.Uri;
+                window.Dispatcher.InvokeAsync(() => ReturnToEditor(window, targetAddress));
             }
         };
         core.FrameNavigationStarting += (_, args) =>
@@ -137,8 +139,11 @@ internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string
         catch (System.ComponentModel.Win32Exception error) { Program.ShowError(error); }
     }
 
-    private void ReturnToEditor(Window from)
+    private void ReturnToEditor(Window from, string? address = null)
     {
+        if (address != null && editor.CoreWebView2 != null &&
+            !string.Equals(editor.CoreWebView2.Source, address, StringComparison.OrdinalIgnoreCase))
+            editor.CoreWebView2.Navigate(address);
         Program.Activate(main);
         if (from != main && from.IsVisible) from.Close();
     }
@@ -148,7 +153,7 @@ internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string
         if (!main.IsVisible) return;
         var uri = new Uri(address);
         var kind = Navigation.Classify(origin, address);
-        if (kind == Destination.Local && uri.AbsolutePath == "/") { ReturnToEditor(main); return; }
+        if (kind == Destination.Local && uri.AbsolutePath is "/" or "/editor" or "/vfx") { ReturnToEditor(main, address); return; }
         if (kind == Destination.Guide)
         {
             guideAddress = address;

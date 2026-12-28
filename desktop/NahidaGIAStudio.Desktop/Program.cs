@@ -65,7 +65,7 @@ internal static partial class Program
                     {
                         try
                         {
-                            await workspace.OpenEditorAsync();
+                            await workspace.OpenEditorAsync(options.Files.Count > 0 ? "/editor" : "/");
                             if (main.IsVisible && errors.Count > 0) ShowError(new InvalidOperationException(string.Join(Environment.NewLine, errors)));
                         }
                         catch (Exception error) { if (main.IsVisible) { ShowError(error); main.Close(); } }

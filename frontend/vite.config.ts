@@ -15,7 +15,9 @@ function studioFiles(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = (req.url || '/').split('?')[0]
-        if (path === '/guide') req.url = '/guide.html'
+        if (path === '/editor') req.url = '/editor.html'
+        else if (path === '/vfx') req.url = '/vfx.html'
+        else if (path === '/guide') req.url = '/guide.html'
         if (path === '/scene-effects.js') {
           res.writeHead(302, { Location: '/three/scene-effects.ts' })
           res.end()
@@ -40,6 +42,8 @@ function studioFiles(): Plugin {
       for (const name of [
         'assets',
         'index.html',
+        'editor.html',
+        'vfx.html',
         'guide.html',
         'scene-effects.js',
         ...styles,
@@ -78,7 +82,7 @@ export default defineConfig({
     preTransformRequests: false,
     // The typed API client lives under the Vite source root at /api/client.ts.
     proxy: Object.fromEntries(
-      ['^/api/(?!client\\.ts(?:\\?|$))', '/models', '/thumbs', '/tutorial', '/download'].map((prefix) => [
+      ['^/api/(?!client\\.ts(?:\\?|$))', '/models', '/thumbs', '/vfx-lib', '/tutorial', '/download'].map((prefix) => [
         prefix,
         backend,
       ]),
@@ -92,7 +96,9 @@ export default defineConfig({
     rollupOptions: {
       preserveEntrySignatures: 'exports-only',
       input: {
-        editor: resolve(root, 'index.html'),
+        home: resolve(root, 'index.html'),
+        editor: resolve(root, 'editor.html'),
+        vfx: resolve(root, 'vfx.html'),
         guide: resolve(root, 'guide.html'),
         'scene-effects': resolve(root, 'three/scene-effects.ts'),
       },

@@ -1,0 +1,190 @@
+/* Minimal VFX-specific additions strictly using original NahidaGIAStudio --studio-* tokens */
+
+.vfx-timeline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  flex: 0 0 32px;
+  padding: 0 8px;
+  background: var(--studio-tabs);
+  border-top: 1px solid var(--studio-line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.vfx-timeline::-webkit-scrollbar { display: none; }
+.vfx-timeline button { height: 22px; padding: 2px 7px; font-size: 11px; }
+.vfx-scrubber {
+  flex: 1;
+  min-width: 80px;
+  height: 4px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.vfx-time {
+  flex: none;
+  font-size: 11px;
+  color: var(--studio-secondary);
+  font-variant-numeric: tabular-nums;
+  min-width: 86px;
+  text-align: center;
+}
+.vfx-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  background: var(--studio-title);
+  border: 1px solid var(--studio-line);
+  border-radius: 3px;
+  padding: 1px;
+}
+.vfx-speed-group button {
+  height: 18px;
+  padding: 0 5px;
+  font-size: 10px;
+  border-radius: 2px;
+}
+.vfx-bloom-slider {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--studio-muted);
+  flex: none;
+}
+.vfx-bloom-slider input { width: 58px; border: 0; background: transparent; }
+
+.vfx-asset-grid-flow {
+  position: static;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 6px;
+}
+.vfx-asset-grid-flow[data-layout="list"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.vfx-load-more {
+  grid-column: 1 / -1;
+  height: 28px;
+  margin-top: 4px;
+}
+
+.vfx-tag-popover {
+  padding: 6px 8px;
+  max-height: 150px;
+  overflow-y: auto;
+  background: var(--studio-title);
+  border-bottom: 1px solid var(--studio-hover);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vfx-tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.vfx-tag-group-label {
+  font-size: 10px;
+  color: var(--studio-muted);
+  min-width: 58px;
+  flex: none;
+}
+
+.vfx-tex-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+.vfx-tex-slot {
+  background: var(--studio-title);
+  border: 1px solid var(--studio-hover);
+  border-radius: 3px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.vfx-tex-slot img {
+  width: 100%;
+  height: 60px;
+  object-fit: contain;
+  background: repeating-conic-gradient(#2c2c31 0% 25%, #1d1d21 0% 50%) 50% / 10px 10px;
+  border-radius: 2px;
+}
+.vfx-tex-slot span {
+  font-size: 10px;
+  color: var(--studio-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vfx-queue-card {
+  background: var(--studio-tabs);
+  border: 1px solid var(--studio-hover);
+  border-radius: 4px;
+  padding: 6px 7px;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.vfx-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.vfx-rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--studio-error);
+  display: inline-block;
+}
+.vfx-color-swatch {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  border: 1px solid var(--studio-line);
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+.prop-tabs {
+  display: flex;
+  align-self: stretch;
+  margin-left: 6px;
+}
+.prop-tabs button {
+  padding-inline: 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--studio-secondary);
+  font-size: 11px;
+}
+.prop-tabs button.active {
+  background: transparent;
+  border-bottom-color: var(--studio-accent);
+  color: var(--studio-text);
+}
+#selection-toolbar svg { width: 14px; height: 14px; flex: none; }
+.vfx-cal-btn {
+  flex: 1;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 3px 8px;
+  background: var(--studio-raised);
+  border: 1px solid var(--studio-line);
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.vfx-cal-btn:hover { background: var(--studio-hover); border-color: var(--studio-accent); }
+.vfx-cal-btn svg { width: 14px; height: 14px; flex: none; }
+.toolbox-detail .detail-tags { padding-bottom: 6px; }
+

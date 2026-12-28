@@ -61,7 +61,10 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
 <template>
   <EditorApp v-if="skipped || status?.phase === 'ready'" />
   <main v-else class="pack-setup">
-    <header><img src="/favicon.png" alt="" />NahidaGIAStudio</header>
+    <header>
+      <a class="home-back-link" href="/" title="返回功能选择首页"><StudioIcon name="home" /><span>首页</span></a>
+      <img src="/favicon.png" alt="" />NahidaGIAStudio
+    </header>
     <section aria-labelledby="pack-title" class="pack-content">
       <StudioIcon name="meshpart" class="pack-icon" />
       <h1 id="pack-title">{{

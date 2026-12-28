@@ -126,7 +126,7 @@ try {
         if ($name -in 'docs', 'examples', 'licenses' -and !(Test-Path -LiteralPath (Join-Path $PSScriptRoot $name))) { continue }
         Copy-EngineTree (Join-Path $PSScriptRoot $name) (Join-Path $packageBin $name)
     }
-    foreach ($name in 'core/gia_import.py', 'web/scene-effects.js', 'web/favicon.png', 'web/assets/three-LICENSE.txt') {
+    foreach ($name in 'core/gia_import.py', 'core/vfx_library.py', 'core/vfx_pack.py', 'core/gia_vfx.py', 'web/editor.html', 'web/vfx.html', 'web/scene-effects.js', 'web/favicon.png', 'web/assets/three-LICENSE.txt') {
         if (![IO.File]::Exists((Join-Path $packageBin $name))) { throw "Missing package asset: $name" }
     }
 
