@@ -560,8 +560,14 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/ai/scene':return self.json(dict(project=generate_scene(data.get('plan'),data.get('mode','offline'),app.catalog,app.provider)))
         if path=='/api/ai/asset':return self.json(dict(asset=generate_asset(data.get('idea',''),data.get('mode','offline'),app.provider,app.catalog,data.get('allowPrimitives',False))))
         if path=='/api/vfx/reload':
-            stats = app.vfx_library.reload()
-            return self.json({'ok': True, 'stats': stats, 'sourceGroups': app.vfx_library.source_groups})
+            library = app.vfx_library
+            with library.lock:
+                stats = library.reload()
+                row = library.by_name.get(str(data.get('effectName') or ''))
+                selected = {k: v for k, v in row.items() if not k.startswith('_')} if row else None
+                result = dict(ok=True, stats=stats, sourceGroups=library.source_groups, tags=library.tags,
+                              gameVersion=library.game_version, selected=selected)
+            return self.json(result)
         if path=='/api/vfx/favorite':
             en = str(data.get('effectName') or '').strip()
             fav = bool(data.get('favorite', True))
@@ -570,7 +576,7 @@ class Handler(BaseHTTPRequestHandler):
             en = str(data.get('effectName') or '').strip()
             return self.json({'ok': True, 'recent': app.vfx_library.push_recent(en)})
         if path=='/api/vfx/queue':
-            items = data.get('items') or []
+            items = data.get('items')
             return self.json({'ok': True, 'queue': app.vfx_library.set_queue(items)})
         if path=='/api/gia/export':
             items = data.get('items') or []
@@ -578,7 +584,7 @@ class Handler(BaseHTTPRequestHandler):
             show_marker = bool(data.get('showMarker', False))
             return self.json(export_vfx_gia(app.data_dir, app.exports, items, package_name=pkg_name, show_marker=show_marker))
         if path=='/api/gia/calibrate':
-            known_id = int(data.get('effectId') or 0)
+            known_id = data.get('effectId')
             b64 = str(data.get('fileBase64') or '')
             if not b64:
                 raise ValueError('缺少样本 .gia 文件数据')

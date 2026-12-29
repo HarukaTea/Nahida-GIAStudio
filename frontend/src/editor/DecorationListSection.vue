@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import * as THREE from 'three'
+import { childTransform } from '../three/modelLibrary'
+import { messageOf } from '../api/client'
 import StudioIcon from '../components/StudioIcon.vue'
-import { assets, catalog, edit, notify, project } from './useEditorStore'
+import { assets, catalog, edit, MAX_DECORATIONS, MAX_NODES, notify, project, uid } from './useEditorStore'
 import type { ColorBlendMode, DecorationNode, FinishApplyMode, SceneNode, Vec3 } from '../types'
 
 const props = defineProps<{
@@ -13,7 +14,11 @@ const expandedId = ref<string>('')
 const adding = ref(false)
 const pickerQuery = ref('')
 
-const decorations = computed(() => props.node.decorations ?? [])
+const decorations = computed(() => {
+  // The editor mutates raw nodes in place and triggers its shallow project ref on edit.
+  project.value
+  return props.node.decorations?.slice() ?? []
+})
 
 const fillMaterialOptions = [
   { value: 6710, label: '冰材质' },
@@ -21,7 +26,7 @@ const fillMaterialOptions = [
 ]
 
 const pickerResults = computed(() => {
-  const q = pickerQuery.value.trim().toLowerCase()
+  const q = pickerQuery.value.trim().toLowerCase().replace(/^#/, '')
   const list = catalog.value.filter((a) => a.exportable)
   if (!q) return list.slice(0, 24)
   return list
@@ -29,6 +34,8 @@ const pickerResults = computed(() => {
       (a) =>
         a.name.toLowerCase().includes(q) ||
         a.id.toLowerCase().includes(q) ||
+        String(a.templateId ?? '').includes(q) ||
+        a.aliases.some((x) => x.id.toLowerCase().includes(q) || x.name.toLowerCase().includes(q)) ||
         a.internalName.toLowerCase().includes(q),
     )
     .slice(0, 30)
@@ -49,7 +56,8 @@ function decHex(d: DecorationNode) {
 function addDecoration(assetId: string) {
   const a = assets.get(assetId)
   if (!a) return
-  const id = 'dec_' + Math.random().toString(16).slice(2, 10)
+  if (decorations.value.length >= MAX_DECORATIONS) return notify('单个实体最多挂接 999 个装饰物', true)
+  const id = uid('dec')
   edit(() => {
     const list = props.node.decorations ?? (props.node.decorations = [])
     const item: DecorationNode = {
@@ -71,13 +79,14 @@ function addDecoration(assetId: string) {
 }
 
 function duplicateDecoration(d: DecorationNode) {
-  const id = 'dec_' + Math.random().toString(16).slice(2, 10)
+  if (decorations.value.length >= MAX_DECORATIONS) return notify('单个实体最多挂接 999 个装饰物', true)
+  const id = uid('dec')
   edit(() => {
     const list = props.node.decorations ?? (props.node.decorations = [])
     const copy: DecorationNode = structuredClone(d)
     copy.id = id
     copy.name = `${d.name}_复制`
-    copy.position = [d.position[0] + 0.5, d.position[1], d.position[2]]
+    copy.position = [d.position[0] + (d.position[0] > 1e6 - 0.5 ? -0.5 : 0.5), d.position[1], d.position[2]]
     list.push(copy)
   })
   expandedId.value = id
@@ -94,48 +103,19 @@ function removeDecoration(id: string) {
 
 function detachDecoration(d: DecorationNode) {
   const p = props.node
-  const pMat = new THREE.Matrix4().compose(
-    new THREE.Vector3(...p.position),
-    new THREE.Quaternion().setFromEuler(
-      new THREE.Euler(
-        THREE.MathUtils.degToRad(p.rotation[0]),
-        THREE.MathUtils.degToRad(p.rotation[1]),
-        THREE.MathUtils.degToRad(p.rotation[2]),
-        'ZYX',
-      ),
-    ),
-    new THREE.Vector3(...p.scale),
-  )
-  const dMat = new THREE.Matrix4().compose(
-    new THREE.Vector3(...d.position),
-    new THREE.Quaternion().setFromEuler(
-      new THREE.Euler(
-        THREE.MathUtils.degToRad(d.rotation[0]),
-        THREE.MathUtils.degToRad(d.rotation[1]),
-        THREE.MathUtils.degToRad(d.rotation[2]),
-        'ZYX',
-      ),
-    ),
-    new THREE.Vector3(...d.scale),
-  )
-  const world = pMat.multiply(dMat)
-  const pos = new THREE.Vector3()
-  const quat = new THREE.Quaternion()
-  const scl = new THREE.Vector3()
-  world.decompose(pos, quat, scl)
-  const eul = new THREE.Euler().setFromQuaternion(quat, 'ZYX')
-  const newNode: SceneNode = {
-    ...structuredClone(d),
-    id: 'n_' + Math.random().toString(16).slice(2, 14),
-    layer: p.layer,
-    locked: false,
-    position: [pos.x, pos.y, pos.z],
-    rotation: [
-      THREE.MathUtils.radToDeg(eul.x),
-      THREE.MathUtils.radToDeg(eul.y),
-      THREE.MathUtils.radToDeg(eul.z),
-    ],
-    scale: [Math.max(0.001, scl.x), Math.max(0.001, scl.y), Math.max(0.001, scl.z)],
+  if (p.locked) return notify('请先解锁父物件', true)
+  if (project.value.nodes.length >= MAX_NODES) return notify('已达到场景物件上限', true)
+  let newNode: SceneNode
+  try {
+    newNode = {
+      ...structuredClone(d),
+      id: uid(),
+      layer: p.layer,
+      locked: false,
+      ...childTransform(p, d, 'world'),
+    }
+  } catch (error) {
+    return notify(messageOf(error), true)
   }
   edit(() => {
     project.value.nodes.push(newNode)

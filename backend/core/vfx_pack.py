@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .branding import TOOL, VERSION, environment
+from .library_files import publish_library
+from .vfx_library import VfxLibrary
 
 VFX_PACK_VERSION = '7.3.0-261228'
 VFX_EXPECTED_SCHEMA = 'genshin-vfx-library/1'
@@ -106,6 +108,8 @@ class VfxPack:
 
     def _activate(self):
         updated = self.activate(self.root)
+        if not vfx_library_ready(updated if updated is not None else self.library):
+            raise ValueError('特效库激活失败，请检查安装目录。')
         if updated is not None:
             self.library = updated
 
@@ -126,14 +130,13 @@ class VfxPack:
 
     def status(self) -> dict:
         with self.lock:
-            if self.state is None:
+            if self.state is None or self.state['phase'] in ('missing', 'ready'):
                 ready = vfx_library_ready(self.library)
-                if ready:
-                    self.root = Path(self.library.root).resolve()
-                self.report('ready' if ready else 'missing')
-            elif self.state['phase'] == 'missing' and vfx_library_ready(self.library):
-                self.root = Path(self.library.root).resolve()
-                self.report('ready')
+                root = Path(self.library.root).resolve() if ready else self.data_dir / 'vfx_library'
+                phase = 'ready' if ready else 'missing'
+                if self.state is None or self.state['phase'] != phase or self.root != root:
+                    self.root = root
+                    self.report(phase)
             res = dict(self.state)
             res['packState'] = read_vfx_pack_state(self.root, self.library)
             res['stats'] = dict(getattr(self.library, 'stats', None) or {})
@@ -190,7 +193,8 @@ class VfxPack:
         self.report('extract', 0, self.size)
         with tempfile.TemporaryDirectory(dir=self.root) as stage, self.cache.open('rb') as packed, \
                 tarfile.open(fileobj=packed, mode='r|xz', bufsize=64 * 1024) as archive:
-            staged_catalog: Path | None = None
+            staged = Path(stage)
+            pending = []
             for item in archive:
                 if item.isdir():
                     continue
@@ -201,31 +205,43 @@ class VfxPack:
                     rel = Path(*rel.parts[1:])
                 if not rel.parts:
                     continue
+                if rel.anchor or '..' in rel.parts:
+                    raise ValueError(f'VFX 资源包包含非法路径：{item.name}')
                 target = (self.root / rel).resolve()
                 if not target.is_relative_to(self.root) or target == self.root:
                     raise ValueError(f'VFX 资源包包含非法路径：{item.name}')
-                target.parent.mkdir(parents=True, exist_ok=True)
-                is_catalog = rel == Path('catalog.json')
-                partial = Path(stage) / ('catalog.json' if is_catalog else 'entry')
-                with archive.extractfile(item) as src, partial.open('wb') as out:
+                partial = staged / rel
+                partial.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(item) as src, partial.open('xb') as out:
                     while chunk := src.read(CHUNK):
                         out.write(chunk)
-                if is_catalog:
-                    staged_catalog = partial
-                else:
-                    os.replace(partial, target)
+                if rel not in (Path('catalog.json'), Path(VFX_STATE_FILE)):
+                    pending.append(rel)
                 self.report('extract', packed.tell(), self.size)
-            if staged_catalog is None:
+            staged_catalog = staged / 'catalog.json'
+            if not staged_catalog.is_file():
                 raise ValueError('VFX 资源包缺少 catalog.json 索引文件。')
-            os.replace(staged_catalog, self.root / 'catalog.json')
+            # Validate against the staged files alone, never an older installation.
+            candidate = VfxLibrary(self.data_dir, root=staged)
+            if candidate.schema != VFX_EXPECTED_SCHEMA or not vfx_library_ready(candidate):
+                raise ValueError('VFX 资源包索引格式无效或缺少可播放的特效文件。')
+            for row in candidate.effects:
+                if not row['hasVfx']:
+                    continue
+                filename = row['effectName'] + '.vfx.json'
+                effect = candidate.resolve_asset_file('effects', filename)
+                package = json.loads(effect.read_text('utf-8'))
+                if not isinstance(package, dict) or not isinstance(package.get('root'), dict):
+                    raise ValueError(f'特效文件缺少有效的根节点：{filename}')
+            write_vfx_pack_state(staged, VFX_PACK_VERSION)
+            pending.extend((Path('catalog.json'), Path(VFX_STATE_FILE)))
+            publish_library(self.root, staged, pending, (), self._activate)
 
     def install(self):
         try:
             self._download()
             self._verify()
             self._unpack()
-            write_vfx_pack_state(self.root, VFX_PACK_VERSION)
-            self._activate()
             try:
                 self.cache.unlink(missing_ok=True)
             except OSError:

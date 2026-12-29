@@ -16,6 +16,8 @@ const download = computed(() => (antiZFight.value ? optimized.value : result.val
 const giaFile = computed(() => {
   const path = download.value?.giaUrl
   if (!path) return
+  if (download.value?.giaFile) return { name: download.value.giaFile, href: path }
+  // Earlier servers returned the unescaped filename in giaUrl.
   const start = path.lastIndexOf('/') + 1
   const name = path.slice(start)
   return { name, href: path.slice(0, start) + encodeURIComponent(name) }
@@ -31,7 +33,9 @@ const counts = computed(() => {
       isStatic.value ? (r.staticEntities ?? r.checks.entities ?? r.expandedComponents) : r.expandedComponents,
       isStatic.value ? '独立静态单位' : '原生装饰组件',
     ],
-    [r.checks.parents || 0, isStatic.value ? '动态父实体' : '场景分组'],
+    isStatic.value && r.decorationComponents
+      ? [r.decorationComponents, '挂接装饰物']
+      : [isStatic.value ? r.dynamicEntities : r.checks.parents, isStatic.value ? '动态父实体' : '场景分组'],
   ]
 })
 async function run() {

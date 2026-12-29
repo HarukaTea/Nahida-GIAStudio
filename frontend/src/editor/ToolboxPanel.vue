@@ -82,7 +82,7 @@ interface IndexedAsset {
   tagsLower: string
   catLower: string
   internalLower: string
-  aliasesLower: string
+  aliasIds: string[]
   idLower: string
   templateLower: string
   searchBlob: string
@@ -238,6 +238,7 @@ const catalogIndex = computed<IndexedAsset[]>(() =>
     const catLower = a.category.toLowerCase()
     const internalLower = a.internalName.toLowerCase()
     const aliasesLower = a.aliases.map((x) => x.name).join(' ').toLowerCase()
+    const aliasIds = a.aliases.map((x) => x.id.toLowerCase())
     const idLower = a.id.toLowerCase()
     const templateLower = a.templateId ? String(a.templateId) : ''
     return {
@@ -247,10 +248,10 @@ const catalogIndex = computed<IndexedAsset[]>(() =>
       tagsLower,
       catLower,
       internalLower,
-      aliasesLower,
+      aliasIds,
       idLower,
       templateLower,
-      searchBlob: [idLower, templateLower, nameLower, descLower, tagsLower, catLower, internalLower, aliasesLower].join(' '),
+      searchBlob: [idLower, templateLower, ...aliasIds, nameLower, descLower, tagsLower, catLower, internalLower, aliasesLower].join(' '),
       maxDim: Math.max(dims[0] || 0, dims[1] || 0, dims[2] || 0),
       volume: Math.max(0, (dims[0] || 0) * (dims[1] || 0) * (dims[2] || 0)),
       fns,
@@ -316,7 +317,8 @@ function scoreMatch(item: IndexedAsset, tokens: string[]): number {
   let score = 0
   for (const t of tokens) {
     if (!item.searchBlob.includes(t)) return 0
-    if (item.idLower === t || item.templateLower === t || item.nameLower === t) score += 20
+    if (item.idLower === t || item.templateLower === t || item.aliasIds.includes(t)) score += 30
+    else if (item.nameLower === t) score += 20
     else if (item.nameLower.includes(t)) score += 6
     else if (item.descLower.includes(t)) score += 4
     else if (item.tagsLower.includes(t) || item.catLower.includes(t)) score += 3

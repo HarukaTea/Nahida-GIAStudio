@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, triggerRef } from 'vue'
-import * as THREE from 'three'
+import { childTransform } from '../three/modelLibrary'
 import StudioIcon from '../components/StudioIcon.vue'
 import DecorationListSection from './DecorationListSection.vue'
 import {
   project,
+  MAX_DECORATIONS,
+  uid,
   ui,
   assets,
   catalog,
@@ -410,53 +412,21 @@ function attachSelectionAsDecorations() {
   const ns = selectedNodes.value
   if (ns.length < 2) return
   const host = ns[0]
-  const hostMat = new THREE.Matrix4().compose(
-    new THREE.Vector3(...host.position),
-    new THREE.Quaternion().setFromEuler(
-      new THREE.Euler(
-        THREE.MathUtils.degToRad(host.rotation[0]),
-        THREE.MathUtils.degToRad(host.rotation[1]),
-        THREE.MathUtils.degToRad(host.rotation[2]),
-        'ZYX',
-      ),
-    ),
-    new THREE.Vector3(...host.scale),
-  )
-  const hostInv = hostMat.clone().invert()
-  const removeIds = new Set<string>()
+  const children = ns.slice(1)
+  if (ns.some((n) => n.locked)) return notify('请先解锁选中的物件', true)
+  if (children.some((n) => n.decorations?.length)) return notify('装饰物不能嵌套挂接，请先拆出子装饰物', true)
+  if (children.some((n) => n.modelVisible === false)) return notify('装饰物不支持隐藏模型，请先开启模型可见性', true)
+  if ((host.decorations?.length ?? 0) + children.length > MAX_DECORATIONS)
+    return notify('单个实体最多挂接 999 个装饰物', true)
+  const removeIds = new Set(children.map((child) => child.id))
   const additions: DecorationNode[] = []
-  for (const child of ns.slice(1)) {
-    const cMat = new THREE.Matrix4().compose(
-      new THREE.Vector3(...child.position),
-      new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(
-          THREE.MathUtils.degToRad(child.rotation[0]),
-          THREE.MathUtils.degToRad(child.rotation[1]),
-          THREE.MathUtils.degToRad(child.rotation[2]),
-          'ZYX',
-        ),
-      ),
-      new THREE.Vector3(...child.scale),
-    )
-    const local = hostInv.clone().multiply(cMat)
-    const pos = new THREE.Vector3()
-    const quat = new THREE.Quaternion()
-    const scl = new THREE.Vector3()
-    local.decompose(pos, quat, scl)
-    const eul = new THREE.Euler().setFromQuaternion(quat, 'ZYX')
-    const { locked: _l, layer: _ly, decorations: _d, ...rest } = structuredClone(child)
-    additions.push({
-      ...rest,
-      id: 'dec_' + Math.random().toString(16).slice(2, 10),
-      position: [pos.x, pos.y, pos.z],
-      rotation: [
-        THREE.MathUtils.radToDeg(eul.x),
-        THREE.MathUtils.radToDeg(eul.y),
-        THREE.MathUtils.radToDeg(eul.z),
-      ],
-      scale: [Math.max(0.001, scl.x), Math.max(0.001, scl.y), Math.max(0.001, scl.z)],
-    })
-    removeIds.add(child.id)
+  try {
+    for (const child of children) {
+      const { locked: _l, layer: _ly, decorations: _d, modelVisible: _v, ...rest } = structuredClone(child)
+      additions.push({ ...rest, id: uid('dec'), ...childTransform(host, child, 'local') })
+    }
+  } catch (error) {
+    return notify(messageOf(error), true)
   }
   edit(() => {
     host.decorations = [...(host.decorations ?? []), ...additions]
@@ -585,7 +555,7 @@ async function bind(a: CatalogAsset) {
           /><button class="secondary" @click="bind(s.bind)">保存编号绑定</button>
         </div>
       </details>
-      <DecorationListSection v-if="singleEntity && !query" :node="singleEntity" />
+      <DecorationListSection v-if="singleEntity && !query" :key="singleEntity.id" :node="singleEntity" />
       <p v-if="query && panel.sections.length && !visibleSections.length" class="inspector-hint" role="status">没有匹配的属性</p>
       <p v-else-if="panel.hint && (!query || !panel.sections.length)" class="inspector-hint">{{ panel.hint }}</p>
       <button v-if="selectedNodes.length > 1" class="wide secondary" @click="groupSelection">

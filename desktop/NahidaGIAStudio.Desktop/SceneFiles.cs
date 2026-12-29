@@ -15,11 +15,18 @@ internal sealed record LaunchOptions(string? Root, bool Development, List<string
         for (int i = 0; i < args.Length; i++)
         {
             var arg = args[i];
+#if DEBUG
             if (arg == "--dev") development = true;
-            else if (arg == "--root" && i + 1 < args.Length && !args[i + 1].StartsWith('-'))
+            else
+#endif
+            if (arg == "--root" && i + 1 < args.Length && !args[i + 1].StartsWith('-'))
                 root = args[++i];
             else if (arg.StartsWith('-'))
+#if DEBUG
                 throw new ArgumentException($"无效参数 {arg}。用法：NahidaGIAStudio.exe [--root <工作目录>] [--dev] [场景文件...]");
+#else
+                throw new ArgumentException($"无效参数 {arg}。用法：NahidaGIAStudio.exe [--root <工作目录>] [场景文件...]");
+#endif
             else if (Path.GetExtension(arg).ToLowerInvariant() is ".gia" or ".zip" or ".json" or ".nahidagia" or ".maplemw")
                 files.Add(Path.GetFullPath(arg));
             else throw new ArgumentException("不支持的场景文件：" + arg);

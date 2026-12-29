@@ -147,40 +147,50 @@ def validate(scene,catalog):
     return s
 
 def flatten(scene,catalog):
-    return _flatten_validated(validate(scene,catalog),catalog)
+    objects, blocked, _ = _flatten_validated(validate(scene,catalog),catalog)
+    return objects, blocked
 
 
 def _flatten_validated(s,catalog):
-    out=[];blocked=[];visited=0
+    out=[];blocked=[];visited=0;expanded=0
     def visit(n,parent=None,path='',depth=0,root_id=None):
-        nonlocal visited
+        nonlocal visited, expanded
         visited+=1
         if visited>40000:raise ValueError('展开后的场景超过本工具预算，请分场景导出')
         if not n.get('visible',True):return
         root_id=root_id or n['id']
         transform=combine(parent,n);key=n['assetId'];name=path+n['name']
+        decorations = [d for d in n.get('decorations') or () if d['visible']]
         if key in s['definitions']:
+            if decorations:
+                raise ValueError(f'组合节点「{name}」不能直接挂接装饰物，请将装饰物挂接到组内实体')
             for c in s['definitions'][key]['components']:visit(c,transform,name+' / ',depth+1,root_id)
             return
+        # Count each visible instance, including its attachments, even when unbound.
+        expanded += 1 + len(decorations)
+        if expanded > COMPONENT_BUDGET:
+            raise ValueError(f'展开后的场景超过本工具 {COMPONENT_BUDGET} 组件预算，请分场景导出')
         template_id = native_template(key)
         if template_id is None:
             asset = catalog.by_id[key]
             template_id = int(key) if key != asset['id'] and key.isdecimal() else asset['templateId']
-        if len(out)+len(blocked)>=COMPONENT_BUDGET:raise ValueError(f'展开后的场景超过本工具 {COMPONENT_BUDGET} 组件预算，请分场景导出')
         trs=decompose(transform)
-        if not template_id:blocked.append(dict(id=root_id,componentId=n['id'],name=name,assetId=key,position=trs['position']));return
+        if not template_id:
+            blocked.append(dict(id=root_id,componentId=n['id'],name=name,assetId=key,position=trs['position']))
         item=dict(name=name[:180],template_id=template_id,asset_id=key,source_id=n['id'],**trs,collision=bool(n.get('collision',True)),climb=bool(n.get('climb',False)),model_visible=bool(n.get('modelVisible',True)),**export_appearance_fields(n))
-        if n.get('decorations'):
+        if decorations:
             dec_items=[]
-            for d in n['decorations']:
-                if not d.get('visible',True):continue
+            for d in decorations:
+                if d.get('decorations'):
+                    raise ValueError(f'装饰物「{d["name"]}」不能嵌套挂接其他装饰物')
                 dk=d['assetId']
                 dtid=native_template(dk)
                 if dtid is None:
                     dasset=catalog.by_id[dk]
                     dtid=int(dk) if dk!=dasset['id'] and dk.isdecimal() else dasset['templateId']
                 if not dtid:
-                    blocked.append(dict(id=root_id,componentId=d['id'],name=f"{name} / {d['name']}",assetId=dk,position=trs['position']))
+                    position = add(transform[1], mv(transform[0], d['position']))
+                    blocked.append(dict(id=root_id,componentId=d['id'],name=f"{name} / {d['name']}",assetId=dk,position=position))
                     continue
                 dec_items.append(dict(
                     name=d['name'][:180],
@@ -196,9 +206,10 @@ def _flatten_validated(s,catalog):
                 ))
             if dec_items:
                 item['decorations']=dec_items
-        out.append(item)
+        if template_id:
+            out.append(item)
     for n in s['nodes']:visit(n)
-    return out,blocked
+    return out,blocked,expanded
 
 def world_aabb(node_data, catalog, definitions=None, parent=None, depth=0):
     if depth > 8:
@@ -257,7 +268,7 @@ def preflight(scene, catalog):
     try:
         scene = validate(scene, catalog)
         report['visibleObjects'] = sum(n['visible'] for n in scene['nodes'])
-        objects, blocked = _flatten_validated(scene, catalog)
+        objects, blocked, expanded = _flatten_validated(scene, catalog)
     except (TypeError, ValueError) as error:
         report['warnings'].append(str(error))
         return report
@@ -349,7 +360,7 @@ def preflight(scene, catalog):
     report['diagnostics'] = dict(duplicates=dup_items[:30], floating=floating[:30],
                                  buried=buried[:30], intersections=intersections)
     report.update(valid=True, exportReady=bool(objects) and not blocked, blocked=blocked,
-                  expandedComponents=len(objects)+len(blocked), staticEntities=len(objects))
+                  expandedComponents=expanded, staticEntities=len(objects))
     return report
 
 
@@ -554,11 +565,11 @@ class ProjectStore:
             position = list(self.entries).index(key)
             entries = self.entries.copy()
             del entries[key]
-            self.history.pop(key, None)
             if not entries:
                 entries[uid('s')] = dict(project=validate(empty(),self.catalog),revision=self.workspace_seq,source='web-new')
             active = self.active_id if self.active_id in entries else list(entries)[min(position,len(entries)-1)]
             self._commit(entries,active)
+            self.history.pop(key, None)
             return self.workspace()
 
     def put(self,scene,revision=None,source='web',scene_id=None):
@@ -579,11 +590,12 @@ class ProjectStore:
                          project=copy.deepcopy(state['project'])))
 
     def _save(self, key, scene, source):
-        if key in self.entries:
-            self._record_history(key, self.entries[key])
+        previous = self.entries[key]
         revision = self.workspace_seq  # Distinct across tabs, including legacy MCP clients without sceneId.
         state = dict(project=scene,revision=revision,source=source)
         self._commit({**self.entries,key:state}, self.active_id)
+        # A failed commit must not consume an undo slot or evict a valid revision.
+        self._record_history(key, previous)
 
     def recent_revisions(self, scene_id=None):
         with self.lock:

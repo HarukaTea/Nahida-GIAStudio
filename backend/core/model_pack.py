@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .branding import TOOL, VERSION, environment
+from .library_files import publish_library
 from .updater import is_newer
 
 PACK_VERSION = '7.3.0-261220'
@@ -60,8 +61,6 @@ LEGACY_FILES = (
     '来源与转换说明.md',
 )
 LEGACY_DIRS = ('assets',)
-MANAGED_FILES = (*LEGACY_FILES, 'catalog.json', 'SOURCES.md', STATE_FILE)
-MANAGED_DIRS = (*LEGACY_DIRS, 'models', 'thumbs')
 
 
 def has_legacy_files(root: Path) -> bool:
@@ -192,29 +191,41 @@ def _normalize_digest(raw: str | None) -> str:
     return val if len(val) == 64 and all(c in '0123456789abcdef' for c in val) else ''
 
 
-def _validate_catalog_doc(doc, library_root: Path):
+def _validate_catalog_doc(doc, library_root: Path, staged: Path | None = None) -> set[Path]:
     if not isinstance(doc, dict):
         raise ValueError('索引文件格式无效：根节点必须是 JSON 对象。')
     if doc.get('schema') != EXPECTED_SCHEMA:
         raise ValueError(f"不支持的素材索引规范：{doc.get('schema')}")
+    if not _game_version_compatible(doc.get('gameVersion')):
+        raise ValueError('素材索引版本与当前编辑器不兼容。')
     assets = doc.get('assets')
     if not isinstance(assets, list) or not assets:
         raise ValueError('索引文件缺少有效的模型清单。')
     missing: list[str] = []
     resolved_root = library_root.resolve()
+    referenced = set()
     for item in assets:
         if not isinstance(item, dict):
-            continue
+            raise ValueError('索引中的模型记录必须为对象。')
         rel = item.get('file') or item.get('glb')
         if not rel:
             continue
+        if not isinstance(rel, str) or Path(rel).anchor or '..' in Path(rel).parts:
+            raise ValueError('索引中的模型路径无效。')
         target = (resolved_root / rel).resolve()
-        if not target.is_relative_to(resolved_root) or not target.is_file():
+        referenced.add(Path(rel))
+        internal = item.get('internalName') or item.get('internal_name') or item.get('id')
+        if internal:
+            referenced.add(Path('thumbs') / f'{internal}.webp')
+        if not target.is_relative_to(resolved_root) or not (target.is_file() or (staged and (staged / rel).is_file())):
             missing.append(str(rel))
             if len(missing) >= 5:
                 break
     if missing:
         raise ValueError(f'新索引引用了本机缺失的模型文件（如 {missing[0]}），已取消替换以保护现有素材库。')
+    if not referenced:
+        raise ValueError('索引文件未引用任何模型。')
+    return referenced
 
 
 def plan_hot_update(manifest: dict, local_state: dict) -> dict:
@@ -312,10 +323,14 @@ class ModelPack:
         self.auto_check_cooldown = AUTO_CHECK_COOLDOWN_SECONDS
         self.activate = activate
         self.lock = threading.RLock()
+        self._check_lock = threading.Lock()
         self.state = None
         self._manifest_cache = self._load_manifest_cache()
         self._hot_plan: dict | None = None
-        self.hot_state: dict = {
+        self.hot_state = self._initial_hot_state()
+
+    def _initial_hot_state(self) -> dict:
+        return {
             'phase': 'idle',
             'done': 0,
             'total': 0,
@@ -426,7 +441,7 @@ class ModelPack:
                 legacy = current['phase'] == 'outdated' or has_legacy_files(self.root) or is_outdated_library(self.catalog)
                 thumbs_only = (not legacy) and models_ready(self.catalog) and not thumbs_ready(self.catalog)
                 self.report(
-                    'cleanup' if legacy else 'download',
+                    'download',
                     total=THUMBS_SIZE if thumbs_only else SIZE,
                     legacy_detected=legacy,
                     thumbs_only=thumbs_only,
@@ -457,6 +472,7 @@ class ModelPack:
                 self._save_manifest_cache()
                 return doc
         except urllib.error.HTTPError as exc:
+            exc.close()
             if exc.code == 304 and isinstance(cached_manifest, dict):
                 self._manifest_cache['checkedAt'] = datetime.now(timezone.utc).isoformat()
                 self._save_manifest_cache()
@@ -480,16 +496,23 @@ class ModelPack:
         return cached if 0 <= age < self.auto_check_cooldown else None
 
     def check_hot_update(self, *, force: bool = False) -> dict:
+        # Automatic and manual checks share the manifest cache and the pending plan.
+        with self._check_lock:
+            return self._check_hot_update(force)
+
+    def _check_hot_update(self, force: bool) -> dict:
         with self.lock:
             if self.hot_state['phase'] in ('downloading', 'verifying', 'applying'):
                 return self.status()
+            # No previous plan may be started during a recheck or after it fails.
+            self._hot_plan = None
+            self.hot_state = self._initial_hot_state()
             if not library_ready(self.catalog):
-                self._update_hot_state(phase='idle', hasUpdate=False, error='')
                 return self.status()
             if not self.manifest_url:
-                self._update_hot_state(phase='up-to-date', hasUpdate=False, error='')
+                self._update_hot_state(phase='up-to-date')
                 return self.status()
-            self._update_hot_state(phase='checking', error='')
+            self._update_hot_state(phase='checking')
 
         try:
             manifest = None if force else self._cached_manifest_fresh()
@@ -605,12 +628,9 @@ class ModelPack:
             file_path.unlink(missing_ok=True)
             raise ValueError(f'素材热更新校验失败（{item_label} SHA-256 不匹配），未修改本地素材库。')
 
-    def _apply_patch_archive(self, archive_path: Path) -> Path | None:
-        """Extract patch models/thumbs into library/ safely; return staged catalog.json path if present."""
-        self.root.mkdir(parents=True, exist_ok=True)
-        staged_catalog_bytes: bytes | None = None
-        with tempfile.TemporaryDirectory(dir=self.root) as stage, archive_path.open('rb') as packed, \
-                tarfile.open(fileobj=packed, mode='r|xz', bufsize=64 * 1024) as archive:
+    def _stage_patch_archive(self, archive_path: Path, stage: Path):
+        """Merge patches in order, keeping the last version of each entry."""
+        with tarfile.open(archive_path, mode='r|xz', bufsize=64 * 1024) as archive:
             for item in archive:
                 if item.isdir():
                     continue
@@ -619,25 +639,14 @@ class ModelPack:
                 rel = Path(item.name)
                 if rel.parts and rel.parts[0] == 'library':
                     rel = rel.relative_to('library')
-                target = (self.root / rel).resolve()
-                if not target.is_relative_to(self.root) or target == self.root:
+                if not rel.parts or rel.anchor or '..' in rel.parts:
                     raise ValueError(f'增量补丁包含非法路径：{item.name}')
-                if rel == Path('catalog.json'):
-                    with archive.extractfile(item) as src:
-                        staged_catalog_bytes = src.read()
-                    continue
-                if rel.parts[0] not in ('models', 'thumbs') and rel != Path('SOURCES.md'):
+                if rel.parts[0] not in ('models', 'thumbs') and rel not in (Path('SOURCES.md'), Path('catalog.json')):
                     raise ValueError(f'增量补丁包含不允许覆盖的文件：{rel}')
-                target.parent.mkdir(parents=True, exist_ok=True)
-                partial = Path(stage) / 'entry'
+                partial = stage / rel
+                partial.parent.mkdir(parents=True, exist_ok=True)
                 with archive.extractfile(item) as src, partial.open('wb') as out:
                     shutil.copyfileobj(src, out, CHUNK)
-                os.replace(partial, target)
-        if staged_catalog_bytes is not None:
-            cat_tmp = self.root / '.catalog.patch.tmp'
-            cat_tmp.write_bytes(staged_catalog_bytes)
-            return cat_tmp
-        return None
 
     def _decode_catalog_artifact(self, path: Path) -> bytes:
         raw = path.read_bytes()
@@ -655,7 +664,6 @@ class ModelPack:
             return
 
         downloaded_files: list[Path] = []
-        staged_patch_catalog: Path | None = None
         try:
             self.hot_dir.mkdir(parents=True, exist_ok=True)
             pending_patches = list(plan.get('pendingPatches') or [])
@@ -684,66 +692,42 @@ class ModelPack:
                 catalog_file = dest
                 downloaded_files.append(dest)
 
-            # Phase 2: Apply verified patch archives (models & thumbs first, catalog held back)
+            # Stage even model replacements until the final index is known to be usable.
             self._update_hot_state(phase='applying', currentItem='apply')
+            self.root.mkdir(parents=True, exist_ok=True)
             local_state = read_pack_state(self.root, self.catalog)
-            pending_removals: list[str] = []
-            applied_now: list[str] = []
-            for patch, archive_path in patch_files:
-                self._update_hot_state(phase='applying', currentItem=f"patch:{patch['id']}")
-                maybe_cat = self._apply_patch_archive(archive_path)
-                if maybe_cat is not None:
-                    if staged_patch_catalog is not None and staged_patch_catalog.exists():
-                        staged_patch_catalog.unlink(missing_ok=True)
-                    staged_patch_catalog = maybe_cat
-                applied_now.append(patch['id'])
-                pending_removals.extend(patch.get('remove') or [])
+            with tempfile.TemporaryDirectory(dir=self.root) as temp:
+                staged = Path(temp)
+                pending_removals = set()
+                for patch, archive_path in patch_files:
+                    self._update_hot_state(phase='applying', currentItem=f"patch:{patch['id']}")
+                    self._stage_patch_archive(archive_path, staged)
+                    pending_removals.update(Path(name) for name in patch.get('remove') or [])
+                    if patch['id'] not in local_state['appliedPatches']:
+                        local_state['appliedPatches'].append(patch['id'])
 
-            # Phase 3: Validate new catalog.json against disk files BEFORE atomic publish
-            new_catalog_bytes: bytes | None = None
-            if catalog_file is not None:
-                new_catalog_bytes = self._decode_catalog_artifact(catalog_file)
-            elif staged_patch_catalog is not None and staged_patch_catalog.is_file():
-                new_catalog_bytes = staged_patch_catalog.read_bytes()
-
-            referenced_files: set[Path] = set()
-            if new_catalog_bytes is not None:
-                doc = json.loads(new_catalog_bytes.decode('utf-8-sig'))
-                _validate_catalog_doc(doc, self.root)
-                for item in doc.get('assets', []):
-                    rel = item.get('file') or item.get('glb')
-                    if rel:
-                        referenced_files.add((self.root / rel).resolve())
-                cat_tmp = self.root / '.catalog.next.tmp'
-                cat_tmp.write_bytes(new_catalog_bytes)
-                os.replace(cat_tmp, self.root / 'catalog.json')
-                if catalog_update:
+                index = staged / 'catalog.json'
+                if catalog_file is not None:
+                    index.write_bytes(self._decode_catalog_artifact(catalog_file))
                     local_state['catalogVersion'] = catalog_update['version']
-            for pid in applied_now:
-                if pid not in local_state['appliedPatches']:
-                    local_state['appliedPatches'].append(pid)
+                # A model-only patch is still constrained by the current live index.
+                active_index = index if index.is_file() else self.root / 'catalog.json'
+                doc = json.loads(active_index.read_text('utf-8-sig'))
+                referenced = _validate_catalog_doc(doc, self.root, staged)
 
-            # Phase 4: Remove obsolete files strictly AFTER new catalog is published & never delete referenced files
-            if pending_removals:
-                resolved_root = self.root.resolve()
-                for rel_str in pending_removals:
-                    rel = Path(rel_str)
-                    if not rel.parts or rel.parts[0] not in ('models', 'thumbs'):
-                        continue
-                    target = (resolved_root / rel).resolve()
-                    if not target.is_relative_to(resolved_root) or target in referenced_files:
-                        continue
-                    if target.is_file():
-                        target.unlink(missing_ok=True)
+                if not local_state.get('baseVersion'):
+                    local_state['baseVersion'] = PACK_VERSION
+                if not local_state.get('thumbsVersion') and thumbs_ready(self.catalog):
+                    local_state['thumbsVersion'] = THUMBS_VERSION
+                write_pack_state(staged, local_state)
+                replacements = {p.relative_to(staged) for p in staged.rglob('*') if p.is_file()}
+                removals = [rel for rel in pending_removals - referenced - replacements
+                            if len(rel.parts) > 1 and rel.parts[0] in ('models', 'thumbs')
+                            and '..' not in rel.parts and (self.root / rel).is_file()]
+                # Models first, then catalog, state and obsolete files. Keep old data until reload succeeds.
+                ordered = sorted(replacements, key=lambda p: (p == Path(STATE_FILE), p == Path('catalog.json'), p))
+                publish_library(self.root, staged, ordered, removals, self._activate)
 
-            if not local_state.get('baseVersion'):
-                local_state['baseVersion'] = PACK_VERSION
-            if not local_state.get('thumbsVersion') and thumbs_ready(self.catalog):
-                local_state['thumbsVersion'] = THUMBS_VERSION
-            write_pack_state(self.root, local_state)
-
-            # Phase 5: Hot-reload in-memory Catalog immediately
-            self._activate()
             for f in downloaded_files:
                 try:
                     f.unlink(missing_ok=True)
@@ -770,32 +754,8 @@ class ModelPack:
                 )
         except Exception as exc:
             self._update_hot_state(phase='error', error=str(exc))
-        finally:
-            if staged_patch_catalog is not None and staged_patch_catalog.exists():
-                staged_patch_catalog.unlink(missing_ok=True)
 
     # ── Initial Full/Thumbs Install ──────────────────────────────────────
-
-    def cleanup_old_library(self):
-        """Remove legacy v1 or outdated v2 library files inside self.root before installing."""
-        if not self.root.is_dir():
-            return
-        targets = [self.root / name for name in (*MANAGED_FILES, *MANAGED_DIRS) if (self.root / name).exists()]
-        if not targets:
-            return
-        self.report('cleanup', 0, len(targets), legacy_detected=True, thumbs_only=False, current_item='models')
-        for index, target in enumerate(targets, 1):
-            resolved = target.resolve()
-            if not resolved.is_relative_to(self.root) or resolved == self.root:
-                continue
-            if target.is_symlink():
-                target.unlink(missing_ok=True)
-            elif target.is_dir():
-                shutil.rmtree(target)
-            else:
-                target.unlink(missing_ok=True)
-            self.report('cleanup', index, len(targets), legacy_detected=True, thumbs_only=False, current_item='models')
-        self._activate()
 
     def _download_archive(self, url: str, cache_path: Path, size: int, item_name: str):
         cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -831,42 +791,41 @@ class ModelPack:
             cache_path.unlink(missing_ok=True)
             raise ValueError('资源包校验失败，请重新下载。')
 
-    def _unpack_archive(self, cache_path: Path, size: int, item_name: str, *, thumbs_only_prefix: bool = False):
-        self.root.mkdir(parents=True, exist_ok=True)
+    def _stage_archive(self, stage: Path, cache_path: Path, size: int, item_name: str):
         self.report('extract', 0, size, current_item=item_name)
-        with tempfile.TemporaryDirectory(dir=self.root) as stage, cache_path.open('rb') as packed, \
+        thumbs_only = item_name == 'thumbs'
+        found_thumb = False
+        with cache_path.open('rb') as packed, \
                 tarfile.open(fileobj=packed, mode='r|xz', bufsize=64 * 1024) as archive:
-            staged_indexes = {}
             for item in archive:
                 if item.isdir():
                     continue
                 if not item.isfile():
                     raise ValueError('资源包包含无效的文件类型。')
                 relative = Path(item.name).relative_to('library')
-                if thumbs_only_prefix and (not relative.parts or relative.parts[0] != 'thumbs'):
-                    raise ValueError('缩略图包包含无效的文件路径。')
-                target = (self.root / relative).resolve()
-                if not target.is_relative_to(self.root) or target == self.root:
+                if not relative.parts or relative.anchor or '..' in relative.parts:
                     raise ValueError('资源包内的文件路径无效。')
+                if thumbs_only and relative.parts[0] != 'thumbs':
+                    raise ValueError('缩略图包包含无效的文件路径。')
+                if relative.parts[0] not in ('models', 'thumbs') and relative not in (Path('catalog.json'), Path('SOURCES.md')):
+                    raise ValueError(f'模型包中存在未识别的文件：{relative}')
+                target = stage / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
-                is_index = relative in (Path('catalog.json'), Path('inventory.json'))
-                partial = (Path(stage) / relative.name) if is_index else (Path(stage) / 'entry')
-                with archive.extractfile(item) as source, partial.open('wb') as output:
+                with archive.extractfile(item) as source, target.open('wb') as output:
                     shutil.copyfileobj(source, output, CHUNK)
-                if is_index:
-                    staged_indexes[relative.name] = partial
-                else:
-                    os.replace(partial, target)
+                if thumbs_only and relative.parent == Path('thumbs') and relative.suffix == '.webp' and item.size:
+                    found_thumb = True
                 self.report('extract', packed.tell(), size, current_item=item_name)
-            # Publish the index file(s) last once every model is in place.
-            for name, partial in staged_indexes.items():
-                os.replace(partial, self.root / name)
-            if thumbs_only_prefix:
-                thumbs_dir = self.root / 'thumbs'
-                thumbs_dir.mkdir(parents=True, exist_ok=True)
-                marker_tmp = Path(stage) / THUMBS_MARKER
-                marker_tmp.write_text(THUMBS_VERSION + '\n', 'utf-8')
-                os.replace(marker_tmp, thumbs_dir / THUMBS_MARKER)
+        if thumbs_only:
+            if not found_thumb:
+                raise ValueError('缩略图包缺少可用的缩略图。')
+            (stage / 'thumbs' / THUMBS_MARKER).write_text(THUMBS_VERSION + '\n', 'utf-8')
+        else:
+            index = stage / 'catalog.json'
+            if not index.is_file():
+                raise ValueError('模型包缺少 catalog.json 索引文件。')
+            doc = json.loads(index.read_text('utf-8-sig'))
+            _validate_catalog_doc(doc, stage)
 
     def download(self):
         self._download_archive(URL, self.cache, SIZE, 'models')
@@ -874,59 +833,58 @@ class ModelPack:
     def verify(self):
         self._verify_archive(self.cache, SIZE, DIGEST, 'models')
 
-    def unpack(self):
-        self._unpack_archive(self.cache, SIZE, 'models', thumbs_only_prefix=False)
-
     def download_thumbs(self):
         self._download_archive(THUMBS_URL, self.thumbs_cache, THUMBS_SIZE, 'thumbs')
 
     def verify_thumbs(self):
         self._verify_archive(self.thumbs_cache, THUMBS_SIZE, THUMBS_DIGEST, 'thumbs')
 
-    def unpack_thumbs(self):
-        self._unpack_archive(self.thumbs_cache, THUMBS_SIZE, 'thumbs', thumbs_only_prefix=True)
-
     def install(self):
         try:
             outdated = has_legacy_files(self.root) or is_outdated_library(self.catalog)
-            if outdated:
-                self.cleanup_old_library()
             need_models = outdated or not models_ready(self.catalog)
             need_thumbs = bool(THUMBS_URL) and (need_models or not thumbs_ready(self.catalog))
             thumbs_only = (not need_models) and need_thumbs
             self.report(
                 'download',
-                done=0,
                 total=THUMBS_SIZE if thumbs_only else SIZE,
                 legacy_detected=outdated,
                 thumbs_only=thumbs_only,
                 current_item='thumbs' if thumbs_only else 'models',
             )
-            state = read_pack_state(self.root, self.catalog)
+            caches = []
             if need_models:
                 self.download()
                 self.verify()
-                self.unpack()
-                state['baseVersion'] = PACK_VERSION
-                state['catalogVersion'] = ''
-                state['appliedPatches'] = []
-                write_pack_state(self.root, state)
-                self._activate()
-                try:
-                    self.cache.unlink(missing_ok=True)
-                except OSError:
-                    pass  # The installed library is usable even if the cache is busy.
+                caches.append(self.cache)
             if need_thumbs:
                 self.download_thumbs()
                 self.verify_thumbs()
-                self.unpack_thumbs()
-                state['thumbsVersion'] = THUMBS_VERSION
-                write_pack_state(self.root, state)
-                self._activate()
+                caches.append(self.thumbs_cache)
+
+            if caches:
+                self.root.mkdir(parents=True, exist_ok=True)
+                state = read_pack_state(self.root, self.catalog)
+                with tempfile.TemporaryDirectory(dir=self.root) as temp:
+                    staged = Path(temp)
+                    if need_models:
+                        self._stage_archive(staged, self.cache, SIZE, 'models')
+                        state.update(baseVersion=PACK_VERSION, catalogVersion='', appliedPatches=[])
+                    if need_thumbs:
+                        self._stage_archive(staged, self.thumbs_cache, THUMBS_SIZE, 'thumbs')
+                        state['thumbsVersion'] = THUMBS_VERSION
+                    write_pack_state(staged, state)
+                    # Replace only supplied files. Keep unrelated models and user additions intact.
+                    replacements = [p.relative_to(staged) for p in staged.rglob('*') if p.is_file()]
+                    replacements.sort(key=lambda p: (p == Path(STATE_FILE), p == Path('catalog.json'), p))
+                    obsolete = (*LEGACY_FILES, *LEGACY_DIRS) if outdated else ()
+                    publish_library(self.root, staged, replacements, obsolete, self._activate)
+
+            for cache in caches:
                 try:
-                    self.thumbs_cache.unlink(missing_ok=True)
+                    cache.unlink(missing_ok=True)
                 except OSError:
-                    pass
+                    pass  # The installed library is usable even if the cache is busy.
             self.report('ready', legacy_detected=False, thumbs_only=False)
         except Exception as error:
             self.report('error', error=str(error))

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import StudioIcon from '../components/StudioIcon.vue'
 import { watch, ref, onMounted, onUnmounted } from 'vue'
-import { ui, project, saveText, tabs, telemetry, renameProject, registerNameCommit } from './useEditorStore'
+import { ui, project, saveText, tabs, telemetry, renameProject, registerNameCommit, notify } from './useEditorStore'
 import { command } from './commands'
 import { hasAvailableLibraryUpdate, hasAvailableUpdate, updateState } from './useUpdater'
 const ribbons = { home: '主页', model: '模型', view: '视图', mcp: 'MCP 协作' }
@@ -44,9 +44,10 @@ async function goHome(e: MouseEvent) {
   e.preventDefault()
   commit()
   try {
-    await window.flushStudioForClose?.()
+    if ((await window.flushStudioForClose?.()) === false)
+      return notify('工程尚未保存，请处理保存错误或冲突后再返回首页', true)
   } catch {
-    // 仍允许用户返回首页
+    return notify('工程保存失败，请稍后重试', true)
   }
   window.location.assign('/')
 }

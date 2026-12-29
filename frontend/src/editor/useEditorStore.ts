@@ -1,7 +1,7 @@
 import { computed, reactive, ref, shallowReactive, shallowRef, triggerRef } from 'vue'
-import { Vector3, Object3D, Matrix4 } from 'three'
+import { Vector3 } from 'three'
 import type { StudioViewportEngine } from '../three/StudioViewportEngine'
-import { applyTransform, readTransform } from '../three/modelLibrary'
+import { childTransform } from '../three/modelLibrary'
 import { api, ApiError, download, safeName, messageOf } from '../api/client'
 import type {
   ProjectDocument,
@@ -25,6 +25,7 @@ import type {
 import type { IconName } from '../icons/icons'
 
 export const MAX_NODES = 16000
+export const MAX_DECORATIONS = 999
 export const defaultShading: ShadingOptions = {
   mode: 'material',
   previous: 'material',
@@ -260,7 +261,7 @@ export function timeTravel(back: boolean) {
   select([...selected.value], false, ui.special)
   markDirty()
 }
-const uid = (prefix = 'n') => prefix + '_' + crypto.randomUUID().slice(0, 12)
+export const uid = (prefix = 'n') => prefix + '_' + crypto.randomUUID().slice(0, 12)
 export async function placeAsset(
   id: string,
   position = new Vector3(0, project.value.settings.groundHeight || 0, 0),
@@ -333,6 +334,7 @@ export function groupSelection() {
     doc = project.value
   if (ns.length < 2 || ns.some((n) => n.locked)) return
   if (ns.length > 999) return notify('单个组合最多 999 个直接组件', true)
+  if (Object.keys(doc.definitions).length >= 300) return notify('自定义资产已达到 300 个上限', true)
   const center = new Vector3()
   ns.forEach((n) => center.add(new Vector3(...n.position)))
   center.divideScalar(ns.length)
@@ -370,18 +372,14 @@ export function ungroup() {
     doc = project.value,
     def = n && doc.definitions[n.assetId]
   if (!def || n.locked) return
-  const base = new Object3D()
-  applyTransform(base, n)
+  if (doc.nodes.length + def.components.length - 1 > MAX_NODES) return notify('拆分后将超过场景物件上限', true)
+  if (n.decorations?.length) return notify('请先移除直接挂接在组合上的装饰物', true)
   const parts: SceneNode[] = []
-  for (const c of def.components) {
-    const o = new Object3D()
-    applyTransform(o, c)
-    const m = new Matrix4().multiplyMatrices(base.matrix, o.matrix)
-    const [x, y, z] = [0, 1, 2].map((i) => new Vector3().setFromMatrixColumn(m, i).normalize())
-    if (Math.abs(x.dot(y)) + Math.abs(x.dot(z)) + Math.abs(y.dot(z)) > 1e-5)
-      return notify('该组合含剪切变形，请先改为等比缩放', true)
-    m.decompose(o.position, o.quaternion, o.scale)
-    parts.push({ ...structuredClone(c), id: uid(), ...readTransform(o), layer: n.layer })
+  try {
+    for (const c of def.components)
+      parts.push({ ...structuredClone(c), id: uid(), ...childTransform(n, c, 'world'), layer: n.layer })
+  } catch (error) {
+    return notify(messageOf(error), true)
   }
   edit(() => {
     doc.nodes = doc.nodes.filter((node) => node !== n).concat(parts)

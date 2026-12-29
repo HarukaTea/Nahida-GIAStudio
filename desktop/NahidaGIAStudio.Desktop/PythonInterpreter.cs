@@ -37,6 +37,12 @@ internal sealed record PythonInterpreter(string Executable, bool Launcher = fals
         var configured = Environment.GetEnvironmentVariable("NAHIDAGIASTUDIO_PYTHON")
             ?? Environment.GetEnvironmentVariable("NAHIDAGIA_PYTHON");
         if (!string.IsNullOrWhiteSpace(configured)) yield return new(Path.GetFullPath(configured));
+        // --root relocates the workspace, but the bundled interpreter stays beside the launcher.
+        var engine = new DirectoryInfo(paths.EngineDir);
+        if (engine.Name.Equals("bin", StringComparison.OrdinalIgnoreCase) && engine.Parent is { } package &&
+            !HostPaths.SameDirectory(package.FullName, paths.DataDir) &&
+            File.Exists(Path.Combine(package.FullName, "NahidaGIAStudio.exe")))
+            yield return new(Path.Combine(package.FullName, @"runtime\python\python.exe"));
         yield return new(Path.Combine(paths.DataDir, @"runtime\python\python.exe"));
         if (paths.DistributionRepo is string repo)
             yield return new(Path.Combine(repo, @"runtime\python\python.exe"));

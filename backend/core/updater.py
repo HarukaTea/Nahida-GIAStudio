@@ -35,7 +35,10 @@ AUTO_CHECK_COOLDOWN_SECONDS = 4 * 3600
 MANIFEST_SCHEMA = 'nahidagia-release-manifest/1'
 CHUNK = 256 * 1024
 USER_AGENT = f'{TOOL}/{VERSION}'
-PRESERVED_ROOT_ENTRIES = frozenset({'library', 'projects', 'exports', '.runtime', 'config.local.json'})
+PRESERVED_ROOT_ENTRIES = frozenset({
+    'library', 'vfx_library', 'projects', 'exports', '.runtime',
+    'config.local.json', 'vfx_state.json', 'vfx_gia_calibration.json',
+})
 _ATOM_NS = {'atom': 'http://www.w3.org/2005/Atom'}
 _HTML_TAG_RE = re.compile(r'<[^>]+>')
 
@@ -298,6 +301,7 @@ class AppUpdater:
         self.updates_dir = self.data_dir / '.runtime' / 'updates'
         self.cache_path = self.updates_dir / 'release-cache.json'
         self.lock = threading.RLock()
+        self._check_lock = threading.Lock()
         self.repo = self._resolve_repo(repo)
         self.custom_url = self._resolve_manifest_url(manifest_url)
         self.auto_check_cooldown = AUTO_CHECK_COOLDOWN_SECONDS
@@ -367,11 +371,15 @@ class AppUpdater:
                 pass
         return defaults
 
-    def _save_settings(self):
+    def _save_settings(self, settings: dict):
         self.settings_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.settings_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), 'utf-8')
-        tmp.replace(self.settings_path)
+        try:
+            tmp.write_text(json.dumps(settings, ensure_ascii=False, indent=2), 'utf-8')
+            tmp.replace(self.settings_path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        self.settings = settings
 
     def _load_cache(self) -> dict:
         defaults = {'etags': {}, 'payloads': {}, 'channels': {}}
@@ -437,23 +445,20 @@ class AppUpdater:
 
     def update_settings(self, data: dict) -> dict:
         with self.lock:
-            if 'autoCheck' in data:
-                if not isinstance(data['autoCheck'], bool):
-                    raise ValueError('autoCheck 必须为布尔值')
-                self.settings['autoCheck'] = data['autoCheck']
-            if 'enablePreview' in data:
-                if not isinstance(data['enablePreview'], bool):
-                    raise ValueError('enablePreview 必须为布尔值')
-                self.settings['enablePreview'] = data['enablePreview']
+            settings = dict(self.settings)
+            for key in ('autoCheck', 'enablePreview'):
+                if key in data:
+                    if not isinstance(data[key], bool):
+                        raise ValueError(f'{key} 必须为布尔值')
+                    settings[key] = data[key]
             if 'ignoreVersion' in data:
                 if not isinstance(data['ignoreVersion'], str):
                     raise ValueError('ignoreVersion 必须为字符串')
-                self.settings['ignoreVersion'] = data['ignoreVersion'].strip()[:80]
-                if self.release and self.settings['ignoreVersion'] == self.release['version']:
-                    self.ignored_active = True
-                elif not self.settings['ignoreVersion']:
-                    self.ignored_active = False
-            self._save_settings()
+                settings['ignoreVersion'] = data['ignoreVersion'].strip()[:80]
+            self._save_settings(settings)
+            if 'ignoreVersion' in data:
+                self.ignored_active = bool(self.release and settings['ignoreVersion']
+                                           and settings['ignoreVersion'] == self.release['version'])
             return self.status()
 
     def _http_get_text(self, url: str, *, accept: str) -> str:
@@ -473,6 +478,7 @@ class AppUpdater:
                 self._save_cache()
                 return body
         except urllib.error.HTTPError as exc:
+            exc.close()
             if exc.code == 304 and has_cached_payload:
                 cached = self._cache['payloads'][url]
                 return cached if isinstance(cached, str) else json.dumps(cached, ensure_ascii=False)
@@ -555,6 +561,11 @@ class AppUpdater:
         return self.status()
 
     def check(self, *, force: bool = False, include_preview: bool | None = None) -> dict:
+        # Serialize automatic and manual checks without blocking status reads during I/O.
+        with self._check_lock:
+            return self._check(force, include_preview)
+
+    def _check(self, force: bool, include_preview: bool | None) -> dict:
         with self.lock:
             if self.phase in ('downloading', 'verifying', 'applying'):
                 return self.status()
@@ -575,8 +586,7 @@ class AppUpdater:
             release, source = self._fetch_latest_release(preview)
             with self.lock:
                 now_iso = datetime.now(timezone.utc).isoformat()
-                self.settings['lastCheckedAt'] = now_iso
-                self._save_settings()
+                self._save_settings({**self.settings, 'lastCheckedAt': now_iso})
                 self._cache.setdefault('channels', {})[channel] = {
                     'checkedAt': now_iso,
                     'release': release,
@@ -598,6 +608,8 @@ class AppUpdater:
 
     def start_download(self) -> dict:
         with self.lock:
+            if self.phase == 'checking':
+                raise ValueError('正在检查更新，请等待检查完成后再下载。')
             if self.phase in ('downloading', 'verifying', 'applying'):
                 return self.status()
             if not self.release or not self.release.get('downloadUrl'):
@@ -700,7 +712,12 @@ class AppUpdater:
                 raise ValueError('更新包 SHA-256 校验失败，请重新下载。')
 
             if filename.lower().endswith('.zip'):
-                self._verify_zip(part_path)
+                try:
+                    self._verify_zip(part_path)
+                except (ValueError, zipfile.BadZipFile, RuntimeError, EOFError):
+                    # A complete but invalid .part would otherwise be reused on every retry.
+                    part_path.unlink(missing_ok=True)
+                    raise
 
             os.replace(part_path, final_path)
             with self.lock:
@@ -713,35 +730,42 @@ class AppUpdater:
                 self.phase = 'error'
                 self.error = str(exc)
 
+    @staticmethod
+    def _payload_root(zf: zipfile.ZipFile) -> str:
+        files = set()
+        roots = set()
+        for info in zf.infolist():
+            name = info.filename.replace('\\', '/').removesuffix('/')
+            parts = name.split('/')
+            if any(p in ('..', '.', '') or ':' in p for p in parts):
+                raise ValueError(f'更新压缩包包含非法路径：{info.filename}')
+            roots.add(parts[0])
+            if not info.is_dir():
+                files.add(name.casefold())
+        root = next(iter(roots)) if len(roots) == 1 else ''
+        prefix = root.casefold() + '/' if root else ''
+        if prefix + 'nahidagiastudio.exe' not in files or prefix + 'bin/server.py' not in files:
+            raise ValueError('更新压缩包缺少配套的 NahidaGIAStudio.exe 或 bin/server.py。')
+        return root
+
     def _verify_zip(self, zip_path: Path):
         with zipfile.ZipFile(zip_path) as zf:
+            self._payload_root(zf)
             bad = zf.testzip()
             if bad is not None:
                 raise ValueError(f'更新压缩包损坏：{bad}')
-            has_entry = False
-            for info in zf.infolist():
-                parts = Path(info.filename).parts
-                if any(p in ('..', '') or p.endswith(':') for p in parts):
-                    raise ValueError(f'更新压缩包包含非法路径：{info.filename}')
-                low = info.filename.lower().replace('\\', '/')
-                if low.endswith('nahidagiastudio.exe') or low.endswith('server.py'):
-                    has_entry = True
-            if not has_entry:
-                raise ValueError('更新压缩包缺少 NahidaGIAStudio 主程序文件。')
 
     def _extract_staged(self, zip_path: Path) -> Path:
         staged = self.updates_dir / 'staged'
-        if staged.exists():
-            shutil.rmtree(staged)
-        staged.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(zip_path) as zf:
+            payload = staged / self._payload_root(zf)
+            if staged.exists():
+                shutil.rmtree(staged)
+            staged.mkdir(parents=True, exist_ok=True)
             zf.extractall(staged)
-        children = [p for p in staged.iterdir()]
-        if len(children) == 1 and children[0].is_dir() and (children[0] / 'NahidaGIAStudio.exe').is_file():
-            return children[0]
-        if (staged / 'NahidaGIAStudio.exe').is_file():
-            return staged
-        raise ValueError('更新包中未找到 NahidaGIAStudio.exe，请手动解压安装。')
+        if not (payload / 'NahidaGIAStudio.exe').is_file() or not (payload / 'bin/server.py').is_file():
+            raise ValueError('更新包中未找到主程序或后端，请手动解压安装。')
+        return payload
 
     def apply(self, shutdown_callback=None) -> dict:
         with self.lock:
@@ -768,7 +792,7 @@ $backupDir = '{str(backup_dir).replace("'", "''")}'
 $exePath = '{str(exe_path).replace("'", "''")}'
 $logPath = '{str(log_path).replace("'", "''")}'
 $serverPid = {pid}
-$preserved = @('library', 'projects', 'exports', '.runtime', 'config.local.json')
+$preserved = @({', '.join(repr(name) for name in sorted(PRESERVED_ROOT_ENTRIES))})
 
 function Write-Log([string]$msg) {{
     $ts = [DateTimeOffset]::Now.ToString('yyyy-MM-dd HH:mm:ss.fff')

@@ -7,10 +7,37 @@ import threading
 from pathlib import Path
 
 from .branding import environment
+from .scene import vec
 from .workspace import bundle_root
 
 
 SAFE_NAME_RE = re.compile(r'^[A-Za-z0-9_\-\.]+$')
+MAX_QUEUE_ITEMS = 200
+
+
+def effect_id(value) -> int:
+    if isinstance(value, str) and value.isdecimal():
+        value = int(value)
+    if type(value) is not int or not 0 < value <= 0xffffffff:
+        raise ValueError('请提供有效的特效 ID（正整数）')
+    return value
+
+
+def normalize_vfx_item(item: dict, meta: dict | None = None) -> dict:
+    """Keep queue entries and exported anchor transforms in the same format."""
+    if not isinstance(item, dict):
+        raise ValueError('特效条目必须为对象')
+    meta = meta or {}
+    ident = effect_id(item.get('id', meta.get('id')))
+    name = str(item.get('effectName') or '').strip() or f'Effect_{ident}'
+    return {
+        'effectName': name,
+        'id': ident,
+        'name': str(item.get('name') or meta.get('name') or name),
+        'position': vec(item.get('position'), [0, 0, 0]),
+        'rotation': vec(item.get('rotation'), [0, 0, 0]),
+        'scale': vec(item.get('scale'), [1, 1, 1], scale=True),
+    }
 
 
 def _is_vfx_library_dir(path: Path) -> bool:
@@ -20,7 +47,8 @@ def _is_vfx_library_dir(path: Path) -> bool:
     if (path / 'effects').is_dir():
         return True
     try:
-        head = cat.read_text('utf-8-sig')[:512]
+        with cat.open(encoding='utf-8-sig') as stream:
+            head = stream.read(512)
         return 'genshin-vfx-library' in head or '"effects"' in head
     except OSError:
         return False
@@ -108,17 +136,26 @@ class VfxLibrary:
                 pass
         return {'favorites': [], 'recent': [], 'queue': []}
 
-    def _save_state(self) -> None:
+    def _save_state(self, **changes) -> None:
+        updated = {**self.state, **changes}
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.state_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), 'utf-8')
-        tmp.replace(self.state_path)
+        try:
+            tmp.write_text(json.dumps(updated, ensure_ascii=False, allow_nan=False, indent=2), 'utf-8')
+            tmp.replace(self.state_path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        self.state = updated
 
     def reload(self) -> dict:
         with self.lock:
-            self.root = self._explicit_root or resolve_vfx_library_root(self.data_dir)
-            cat_path = self.root / 'catalog.json'
-            if not _is_vfx_library_dir(self.root):
+            root = self._explicit_root or resolve_vfx_library_root(self.data_dir)
+            cat_path = root / 'catalog.json'
+            if not _is_vfx_library_dir(root):
+                self.root = root
+                self.schema = 'genshin-vfx-library/1'
+                self.game_version = '7.3'
+                self.generated_at = ''
                 self.effects = []
                 self.by_name = {}
                 self.by_id = {}
@@ -136,12 +173,10 @@ class VfxLibrary:
                 return self.stats
 
             raw = json.loads(cat_path.read_text('utf-8-sig'))
-            self.schema = raw.get('schema', 'genshin-vfx-library/1')
-            self.game_version = str(raw.get('gameVersion', '7.3'))
-            self.generated_at = str(raw.get('generatedAt', ''))
-            self.tags = list(raw.get('tags') or [])
-            effects_dir = self.root / 'effects'
-            thumbs_dir = self.root / 'thumbs'
+            if not isinstance(raw, dict) or not isinstance(raw.get('effects'), list):
+                raise ValueError('特效库索引缺少有效的 effects 列表。')
+            effects_dir = root / 'effects'
+            thumbs_dir = root / 'thumbs'
 
             effects = []
             by_name = {}
@@ -150,15 +185,18 @@ class VfxLibrary:
             ready_count = 0
             thumb_count = 0
 
-            for item in raw.get('effects') or []:
+            for item in raw['effects']:
+                if not isinstance(item, dict):
+                    raise ValueError('特效库索引中的条目必须为对象。')
                 en = str(item.get('effectName') or '').strip()
                 if not en:
                     continue
                 row = dict(item)
-                # Live-check disk so newly unpacked effects appear immediately on reload
-                has_vfx = bool(row.get('hasVfx')) or (effects_dir / f'{en}.vfx.json').is_file()
+                # A copied or partially installed catalog may describe files that are missing.
+                row['effectName'] = en
+                has_vfx = (effects_dir / f'{en}.vfx.json').is_file()
                 icon_name = str(row.get('iconName') or f'UI_{en}')
-                has_thumb = bool(row.get('thumbUrl')) or (thumbs_dir / f'{icon_name}.webp').is_file()
+                has_thumb = (thumbs_dir / f'{icon_name}.webp').is_file()
                 row['hasVfx'] = has_vfx
                 row['vfxUrl'] = f'/vfx-lib/effects/{en}.vfx.json' if has_vfx else None
                 row['thumbUrl'] = f'/vfx-lib/thumbs/{icon_name}.webp' if has_thumb else None
@@ -167,6 +205,7 @@ class VfxLibrary:
                 if has_thumb:
                     thumb_count += 1
                 sg = str(row.get('sourceGroup') or '其他特效')
+                row['sourceGroup'] = sg
                 group_counts[sg] = group_counts.get(sg, 0) + 1
                 # Precompute lowercase search string
                 row['_search'] = f"{row.get('id', '')} {row.get('name', '')} {en} {' '.join(row.get('tags') or [])} {sg}".lower()
@@ -175,24 +214,32 @@ class VfxLibrary:
                 if isinstance(row.get('id'), int):
                     by_id[row['id']] = row
 
-            self.effects = effects
-            self.by_name = by_name
-            self.by_id = by_id
-            self.source_groups = [
+            source_groups = [
                 {'name': k, 'count': v}
                 for k, v in sorted(group_counts.items(), key=lambda kv: (-kv[1], kv[0]))
             ]
-            tex_dir = self.root / 'textures'
-            mesh_dir = self.root / 'meshes'
-            self.stats = {
+            tex_dir = root / 'textures'
+            mesh_dir = root / 'meshes'
+            stats = {
                 'totalEffects': len(effects),
                 'readyEffects': ready_count,
                 'thumbsCount': thumb_count,
                 'texturesCount': len(list(tex_dir.glob('*.webp'))) if tex_dir.is_dir() else 0,
                 'meshesCount': len(list(mesh_dir.glob('*.json'))) if mesh_dir.is_dir() else 0,
-                'libraryRoot': str(self.root),
+                'libraryRoot': str(root),
                 'available': len(effects) > 0,
             }
+            # Publish the new index and its metadata together only after the complete scan succeeds.
+            self.tags = list(raw.get('tags') or [])
+            self.schema = raw.get('schema', 'genshin-vfx-library/1')
+            self.game_version = str(raw.get('gameVersion', '7.3'))
+            self.generated_at = str(raw.get('generatedAt', ''))
+            self.root = root
+            self.effects = effects
+            self.by_name = by_name
+            self.by_id = by_id
+            self.source_groups = source_groups
+            self.stats = stats
             return self.stats
 
     def _public_item(self, row: dict, fav_set: set[str]) -> dict:
@@ -260,37 +307,33 @@ class VfxLibrary:
             favs = [x for x in self.state['favorites'] if x != effect_name]
             if favorite:
                 favs.insert(0, effect_name)
-            self.state['favorites'] = favs
-            self._save_state()
+            self._save_state(favorites=favs)
             return list(favs)
 
     def push_recent(self, effect_name: str) -> list[str]:
         with self.lock:
             rec = [x for x in self.state['recent'] if x != effect_name]
             rec.insert(0, effect_name)
-            self.state['recent'] = rec[:40]
-            self._save_state()
+            self._save_state(recent=rec[:40])
             return list(self.state['recent'])
 
     def set_queue(self, items: list[dict]) -> list[dict]:
         with self.lock:
+            if not isinstance(items, list) or len(items) > MAX_QUEUE_ITEMS:
+                raise ValueError(f'特效队列必须为列表，最多 {MAX_QUEUE_ITEMS} 项')
             cleaned = []
-            for it in (items or [])[:200]:
-                en = str(it.get('effectName') or '').strip()
+            uids = set()
+            for it in items:
+                en = it.get('effectName') if isinstance(it, dict) else None
+                en = en.strip() if isinstance(en, str) else ''
                 if not en:
-                    continue
-                meta = self.by_name.get(en)
-                cleaned.append({
-                    'uid': str(it.get('uid') or f'{en}_{len(cleaned)}'),
-                    'effectName': en,
-                    'id': int(it.get('id') or (meta['id'] if meta else 0)),
-                    'name': str(it.get('name') or (meta['name'] if meta else en)),
-                    'position': [float(v) for v in (it.get('position') or [0, 0, 0])[:3]],
-                    'rotation': [float(v) for v in (it.get('rotation') or [0, 0, 0])[:3]],
-                    'scale': [max(0.01, float(v)) for v in (it.get('scale') or [1, 1, 1])[:3]],
-                })
-            self.state['queue'] = cleaned
-            self._save_state()
+                    raise ValueError('特效队列条目缺少 effectName')
+                uid = str(it.get('uid') or f'{en}_{len(cleaned)}')
+                if uid in uids:
+                    raise ValueError('特效队列条目标识重复')
+                uids.add(uid)
+                cleaned.append({'uid': uid, **normalize_vfx_item(it, self.by_name.get(en))})
+            self._save_state(queue=cleaned)
             return list(cleaned)
 
     def resolve_asset_file(self, subdir: str, filename: str) -> Path:

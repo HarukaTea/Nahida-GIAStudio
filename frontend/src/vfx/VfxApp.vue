@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, toRaw, watch } from 'vue'
 import StudioIcon from '../components/StudioIcon.vue'
 import { VfxViewportEngine } from './VfxViewportEngine'
 import { vfxApi, type GiaExportResult, type GiaStatus, type VfxBootData, type VfxQueueItem } from './vfxApi'
@@ -24,6 +24,8 @@ const boot = ref<VfxBootData | null>(null)
 const items = ref<(VfxCatalogItem & { favorite?: boolean })[]>([])
 const totalCount = ref(0)
 const loadingList = ref(false)
+const libraryQuery = ref('')
+let reloading = false
 const loadingVfx = ref(false)
 const toasts = ref<{ id: number; text: string; error?: boolean }[]>([])
 let nextToastId = 1
@@ -171,8 +173,15 @@ const isCurrentFav = computed(() =>
   selectedMeta.value ? favorites.value.includes(selectedMeta.value.effectName) : false,
 )
 
-let searchDebounce: number | null = null
+let searchDebounce: number | undefined
+let catalogRequest: AbortController | undefined
+let effectRequest: AbortController | undefined
+let disposed = false
 async function fetchCatalog(append = false) {
+  if (disposed || (append && loadingList.value)) return
+  window.clearTimeout(searchDebounce)
+  catalogRequest?.abort()
+  const request = catalogRequest = new AbortController()
   loadingList.value = true
   try {
     const res = await vfxApi.catalog({
@@ -185,20 +194,24 @@ async function fetchCatalog(append = false) {
       sort: sortBy.value,
       offset: append ? items.value.length : 0,
       limit: 60,
-    })
+    }, request.signal)
+    if (request.signal.aborted) return
     totalCount.value = res.total
     items.value = append ? [...items.value, ...res.items] : res.items
+    return true
   } catch (err) {
-    notify(String((err as Error).message || err), true)
+    if (!request.signal.aborted) notify(String((err as Error).message || err), true)
   } finally {
-    loadingList.value = false
+    if (!request.signal.aborted) loadingList.value = false
   }
 }
 
 watch([query, selectedGroup, loopMode, readyOnly, favOnly, sortBy], () => {
-  if (searchDebounce) window.clearTimeout(searchDebounce)
+  catalogRequest?.abort()
+  loadingList.value = true
+  window.clearTimeout(searchDebounce)
   searchDebounce = window.setTimeout(() => void fetchCatalog(false), 120)
-})
+}, { flush: 'sync' })
 
 function toggleTag(id: number) {
   const idx = selectedTags.value.indexOf(id)
@@ -217,62 +230,147 @@ function clearFilters() {
 }
 
 async function selectEffect(item: VfxCatalogItem) {
+  if (disposed) return
+  effectRequest?.abort()
+  const request = effectRequest = new AbortController()
+  engine?.clearVfx()
+  activePkg.value = null
+  hierarchy.value = []
+  selectedNodePath.value = '0'
   selectedMeta.value = item
+  loadingVfx.value = item.hasVfx
   if (!item.hasVfx) {
-    activePkg.value = null
-    hierarchy.value = []
-    engine?.clearVfx()
     notify('该特效暂未解包实时数据，仅显示官方缩略图与属性')
     return
   }
-  loadingVfx.value = true
   try {
-    const res = await vfxApi.effect(item.effectName)
+    const res = await vfxApi.effect(item.effectName, request.signal)
+    if (request.signal.aborted || !engine) return
+    const loaded = await engine.loadVfx(res.package)
+    if (request.signal.aborted) return
     activePkg.value = res.package
-    selectedNodePath.value = '0'
-    if (engine) {
-      hierarchy.value = await engine.loadVfx(res.package)
-    }
+    hierarchy.value = loaded
     void vfxApi.pushRecent(item.effectName).catch(() => {})
   } catch (err) {
+    if (request.signal.aborted) return
+    engine?.clearVfx()
     notify(`加载特效失败: ${(err as Error).message}`, true)
   } finally {
-    loadingVfx.value = false
+    if (!request.signal.aborted) loadingVfx.value = false
   }
 }
 
-async function toggleFav(item: VfxCatalogItem) {
-  const next = !favorites.value.includes(item.effectName)
-  const res = await vfxApi.setFavorite(item.effectName, next)
-  favorites.value = res.favorites
-  const row = items.value.find((x) => x.effectName === item.effectName)
-  if (row) row.favorite = next
-  notify(next ? `已收藏「${item.name}」` : `已取消收藏「${item.name}」`)
+// Each write returns a full list. Serialize writes so a slow reply cannot erase later edits.
+let favoriteWrites = Promise.resolve(true)
+function toggleFav(item: VfxCatalogItem) {
+  favoriteWrites = favoriteWrites.then(async () => {
+    const next = !favorites.value.includes(item.effectName)
+    const res = await vfxApi.setFavorite(item.effectName, next)
+    favorites.value = res.favorites
+    if (favOnly.value) void fetchCatalog(false)
+    notify(next ? `已收藏「${item.name}」` : `已取消收藏「${item.name}」`)
+    return true
+  }).catch((err) => {
+    notify(`收藏保存失败：${err.message}`, true)
+    return false
+  })
 }
 
-async function addToQueue(item: VfxCatalogItem) {
-  const nextItem: VfxQueueItem = {
-    uid: `${item.effectName}_${Date.now().toString(36)}`,
-    effectName: item.effectName,
-    id: item.id,
-    name: item.name,
-    position: [0, 0, 0],
-    rotation: [0, 0, 0],
-    scale: [1, 1, 1],
+let queueWrites = Promise.resolve(true)
+const queueError = ref('')
+const retryingQueue = ref(false)
+const axisDrafts = reactive<Record<string, string>>({})
+const axisKey = (uid: string, field: string, axis: number) => `${uid}:${field}:${axis}`
+function editQueue(change: (rows: VfxQueueItem[]) => void, message?: string) {
+  queueWrites = queueWrites.then(async () => {
+    const next = structuredClone(toRaw(queue.value))
+    try {
+      change(next)
+    } catch (err) {
+      notify((err as Error).message, true)
+      return !queueError.value
+    }
+    lastExport.value = null
+    try {
+      const res = await vfxApi.saveQueue(next)
+      queue.value = res.queue
+      queueError.value = ''
+      if (message) notify(message)
+      return true
+    } catch (err) {
+      // Keep the attempted changes as a local draft. The next edit or retry saves all of them.
+      queue.value = next
+      queueError.value = (err as Error).message || '本机服务连接失败'
+      notify(`队列保存失败：${queueError.value}`, true)
+      return false
+    }
+  })
+  return queueWrites
+}
+
+async function retryQueueSave() {
+  if (retryingQueue.value) return
+  retryingQueue.value = true
+  try {
+    await editQueue(() => {}, '特效队列已保存')
+  } finally {
+    retryingQueue.value = false
   }
-  const res = await vfxApi.saveQueue([...queue.value, nextItem])
-  queue.value = res.queue
-  notify(`已加入 GIA 导出队列：${item.name} (#${item.id})`)
 }
 
-async function removeQueueItem(uid: string) {
-  const res = await vfxApi.saveQueue(queue.value.filter((q) => q.uid !== uid))
-  queue.value = res.queue
+function addToQueue(item: VfxCatalogItem) {
+  editQueue((rows) => {
+    if (rows.length >= 200) throw new Error('特效队列最多 200 项')
+    rows.push({
+      uid: crypto.randomUUID(),
+      effectName: item.effectName,
+      id: item.id,
+      name: item.name,
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+      scale: [1, 1, 1],
+    })
+  }, `已加入 GIA 导出队列：${item.name} (#${item.id})`)
 }
 
-async function syncQueue() {
-  const res = await vfxApi.saveQueue(queue.value)
-  queue.value = res.queue
+function removeQueueItem(uid: string) {
+  editQueue((rows) => {
+    const index = rows.findIndex((q) => q.uid === uid)
+    if (index >= 0) rows.splice(index, 1)
+  })
+}
+
+function setQueueAxis(item: VfxQueueItem, key: 'position' | 'scale', axis: number, event: Event) {
+  const input = event.target as HTMLInputElement
+  const draft = axisKey(item.uid, key, axis)
+  const raw = input.value
+  const value = input.valueAsNumber
+  if (!Number.isFinite(value) || (key === 'scale' ? value < 0.001 || value > 1e4 : Math.abs(value) > 1e6)) {
+    delete axisDrafts[draft]
+    input.value = String(item[key][axis])
+    return notify(key === 'scale' ? '缩放范围为 0.001 到 10000' : '位置超出允许范围', true)
+  }
+  editQueue((rows) => {
+    const row = rows.find((q) => q.uid === item.uid)
+    if (row) row[key][axis] = value
+  }).then(() => {
+    if (axisDrafts[draft] === raw) delete axisDrafts[draft]
+  })
+}
+
+async function flushVfxEdits() {
+  if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+  // More edits can be queued while a slow save is in flight.
+  while (true) {
+    const queueSave = queueWrites, favoriteSave = favoriteWrites
+    const saved = await Promise.all([queueSave, favoriteSave])
+    if (queueSave === queueWrites && favoriteSave === favoriteWrites) return saved.every(Boolean)
+  }
+}
+
+async function goHome() {
+  if (!await flushVfxEdits() && !window.confirm('特效队列或收藏未能保存。仍要返回首页吗？')) return
+  window.location.assign('/')
 }
 
 function openExportDialog() {
@@ -284,6 +382,8 @@ function closeExportDialog() {
 }
 
 async function exportCurrentOrQueue(singleOnly: boolean) {
+  if (!singleOnly && !await queueWrites) return
+  if (exportingGia.value) return
   const list: VfxQueueItem[] = singleOnly
     ? selectedMeta.value
       ? [{
@@ -303,6 +403,7 @@ async function exportCurrentOrQueue(singleOnly: boolean) {
     return
   }
   exportingGia.value = true
+  lastExport.value = null
   try {
     const pkgName = singleOnly && selectedMeta.value
       ? `${selectedMeta.value.name}_${selectedMeta.value.id}`
@@ -313,7 +414,8 @@ async function exportCurrentOrQueue(singleOnly: boolean) {
       showMarker: giaShowMarker.value,
     })
     lastExport.value = res
-    notify(`已导出 ${res.giaFile}（${res.count} 个特效）`)
+    const mode = res.nativeEffectComponentInjected ? '已写入特效组件' : '仅静态锚点，特效清单见 ZIP'
+    notify(`已导出 ${res.giaFile}（${mode}）`)
     const a = document.createElement('a')
     a.href = res.giaUrl
     a.download = res.giaFile
@@ -352,16 +454,40 @@ async function onCalibrateFile(e: Event) {
 }
 
 async function reloadLibrary() {
+  if (reloading || disposed) return
+  reloading = true
+  const previous = selectedMeta.value
   try {
-    const res = await vfxApi.reload()
+    const res = await vfxApi.reload(previous?.effectName)
+    if (disposed) return
     if (boot.value) {
       boot.value.stats = res.stats
       boot.value.sourceGroups = res.sourceGroups
+      boot.value.gameVersion = res.gameVersion
+      boot.value.tags = res.tags
     }
-    await fetchCatalog(false)
+    if (!res.sourceGroups.some((g) => g.name === selectedGroup.value)) selectedGroup.value = ''
+    selectedTags.value = selectedTags.value.filter(id => res.tags.some(t => t.id === id))
+    // Keep the current preview even if it is outside the active search results.
+    const focus = previous === selectedMeta.value ? res.selected : selectedMeta.value
+    effectRequest?.abort()
+    libraryQuery.value = '?refresh=' + Date.now()
+    engine?.resetLibrary(libraryQuery.value)
+    selectedMeta.value = null
+    activePkg.value = null
+    hierarchy.value = []
+    loadingVfx.value = false
+    if (focus) void selectEffect(focus)
+    if (!await fetchCatalog(false) || disposed) return
+    if (!selectedMeta.value) {
+      const first = items.value.find(x => x.hasVfx) || items.value[0]
+      if (first) void selectEffect(first)
+    }
     notify(`已刷新特效库：${res.stats.readyEffects}/${res.stats.totalEffects} 实时可用`)
   } catch (err) {
     notify(`刷新失败: ${(err as Error).message}`, true)
+  } finally {
+    reloading = false
   }
 }
 
@@ -501,6 +627,7 @@ function colorCss(c?: number[]) {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeyDown)
+  window.flushStudioForClose = flushVfxEdits
   if (canvasHost.value) {
     engine = new VfxViewportEngine(canvasHost.value, (t) => {
       Object.assign(telemetry, t)
@@ -511,19 +638,25 @@ onMounted(async () => {
   }
   try {
     const b = await vfxApi.boot()
+    if (disposed) return
     boot.value = b
     favorites.value = b.favorites || []
     queue.value = b.queue || []
     giaStatus.value = b.giaStatus
     await fetchCatalog(false)
     const firstPlayable = items.value.find((x) => x.hasVfx) || items.value[0]
-    if (firstPlayable) void selectEffect(firstPlayable)
+    if (firstPlayable && !selectedMeta.value) void selectEffect(firstPlayable)
   } catch (err) {
     notify(`初始化失败: ${(err as Error).message}`, true)
   }
 })
 
 onUnmounted(() => {
+  disposed = true
+  delete window.flushStudioForClose
+  window.clearTimeout(searchDebounce)
+  catalogRequest?.abort()
+  effectRequest?.abort()
   window.removeEventListener('keydown', onKeyDown)
   engine?.dispose()
   engine = null
@@ -533,7 +666,7 @@ onUnmounted(() => {
 <template>
   <!-- Row 1: Studio TopBar (34px) -->
   <header class="topbar">
-    <a class="home-back-link" href="/" title="返回功能选择首页">
+    <a class="home-back-link" href="/" title="返回功能选择首页" @click.prevent="goHome">
       <StudioIcon name="home" /><span>首页</span>
     </a>
     <button class="file-button" popovertarget="vfx-file-menu" aria-haspopup="menu">
@@ -920,7 +1053,7 @@ onUnmounted(() => {
                   @click="selectEffect(item)"
                 >
                   <div class="thumb">
-                    <img v-if="item.thumbUrl" :src="item.thumbUrl" :alt="item.name" loading="lazy" />
+                    <img v-if="item.thumbUrl" :src="item.thumbUrl + libraryQuery" :alt="item.name" loading="lazy" />
                     <StudioIcon v-else name="sun" />
                   </div>
                   <div class="card-body">
@@ -983,7 +1116,7 @@ onUnmounted(() => {
           <!-- Toolbox Right Detail Preview Drawer -->
           <div class="toolbox-detail" v-if="selectedMeta">
             <div class="detail-preview">
-              <img v-if="selectedMeta.thumbUrl" :src="selectedMeta.thumbUrl" :alt="selectedMeta.name" />
+              <img v-if="selectedMeta.thumbUrl" :src="selectedMeta.thumbUrl + libraryQuery" :alt="selectedMeta.name" />
               <StudioIcon v-else name="sun" />
               <span class="detail-badge">{{ selectedMeta.isLoop ? '循环特效' : `${selectedMeta.duration}s 单次` }}</span>
             </div>
@@ -1158,7 +1291,7 @@ onUnmounted(() => {
             </div>
             <div class="vfx-tex-grid" v-if="Object.keys(mat.textures || {}).length">
               <div v-for="(slot, sname) in mat.textures" :key="sname" class="vfx-tex-slot">
-                <img :src="`/vfx-lib/textures/${encodeURIComponent(slot.texId)}.webp`" :alt="sname" loading="lazy" />
+                <img :src="`/vfx-lib/textures/${encodeURIComponent(slot.texId)}.webp${libraryQuery}`" :alt="sname" loading="lazy" />
                 <span :title="slot.texId">{{ sname }}</span>
               </div>
             </div>
@@ -1173,29 +1306,29 @@ onUnmounted(() => {
             </template>
             <template v-else>
               <strong>静态锚点 + 特效清单模式</strong><br />
-              点击右上角「导出 GIA」可导出并校准原生特效组件。
+              {{ giaStatus?.hint }} 点击右上角「导出 GIA」进行校准。
             </template>
           </div>
 
+          <div v-if="queueError" class="binding-box" role="alert">
+            <p>队列修改暂存在当前窗口。{{ queueError }}</p>
+            <button :disabled="retryingQueue" @click="retryQueueSave">重试保存队列</button>
+          </div>
           <div v-for="q in queue" :key="q.uid" class="vfx-queue-card">
             <div class="vfx-queue-head">
               <span><strong>{{ q.name }}</strong> <small>#{{ q.id }}</small></span>
               <button @click="removeQueueItem(q.uid)" title="移除"><StudioIcon name="trash" /></button>
             </div>
-            <div class="vector-row">
-              <span class="prop-label">位置</span>
+            <div v-for="key in (['position', 'scale'] as const)" :key="key" class="vector-row">
+              <span class="prop-label">{{ key === 'position' ? '位置' : '缩放' }}</span>
               <div class="vector-fields">
-                <div class="axis-field" data-axis="X"><span>X</span><input type="number" step="0.5" v-model.number="q.position[0]" @change="syncQueue" /></div>
-                <div class="axis-field" data-axis="Y"><span>Y</span><input type="number" step="0.5" v-model.number="q.position[1]" @change="syncQueue" /></div>
-                <div class="axis-field" data-axis="Z"><span>Z</span><input type="number" step="0.5" v-model.number="q.position[2]" @change="syncQueue" /></div>
-              </div>
-            </div>
-            <div class="vector-row">
-              <span class="prop-label">缩放</span>
-              <div class="vector-fields">
-                <div class="axis-field" data-axis="X"><span>X</span><input type="number" step="0.1" v-model.number="q.scale[0]" @change="syncQueue" /></div>
-                <div class="axis-field" data-axis="Y"><span>Y</span><input type="number" step="0.1" v-model.number="q.scale[1]" @change="syncQueue" /></div>
-                <div class="axis-field" data-axis="Z"><span>Z</span><input type="number" step="0.1" v-model.number="q.scale[2]" @change="syncQueue" /></div>
+                <label v-for="(axis, i) in ['X', 'Y', 'Z']" :key="axis" class="axis-field" :data-axis="axis">
+                  <span>{{ axis }}</span>
+                  <input type="number" :step="key === 'position' ? 0.5 : 0.1"
+                    :value="axisDrafts[axisKey(q.uid, key, i)] ?? q[key][i]"
+                    @input="axisDrafts[axisKey(q.uid, key, i)] = ($event.target as HTMLInputElement).value"
+                    @change="setQueueAxis(q, key, i, $event)" />
+                </label>
               </div>
             </div>
           </div>
@@ -1255,7 +1388,12 @@ onUnmounted(() => {
     <div class="export-file">
       <span data-icon="meshpart"><StudioIcon name="meshpart" /></span>
       <span class="export-name">队列包：{{ giaPkgName }}.gia（{{ queue.length }} 项）</span>
-      <button class="primary" :disabled="!queue.length || exportingGia" @click="exportCurrentOrQueue(false)">保存 GIA</button>
+      <button class="primary" :disabled="!queue.length || exportingGia || !!queueError" @click="exportCurrentOrQueue(false)">保存 GIA</button>
+    </div>
+
+    <div v-if="queueError" class="export-file" role="alert">
+      <span class="export-warning">队列尚未保存，重试成功后即可导出。{{ queueError }}</span>
+      <button class="secondary" :disabled="retryingQueue" @click="retryQueueSave">重试保存队列</button>
     </div>
 
     <div class="export-file" v-if="lastExport">
@@ -1267,7 +1405,7 @@ onUnmounted(() => {
     <hr />
     <h3>原生特效组件自动校准</h3>
     <p style="margin-top:6px;color:var(--studio-secondary);line-height:1.5;">
-      在千星编辑器中给任意空实体挂接 1 个已知 ID 的千星特效并导出 <code>.gia</code>，在下方填入该特效 ID 并选择文件，即可永久解锁原生特效组件直写。
+      在千星编辑器中给空实体挂接 1 个已知 ID 的特效并导出 <code>.gia</code>。输入该 ID 并选择样本后，请在千星编辑器中验证导出效果。
     </p>
     <div style="display:flex;gap:6px;margin-top:8px;align-items:center;">
       <input v-model="calEffectId" placeholder="样本特效 ID（如 6）" style="width:140px;height:28px;padding:4px 8px;" />

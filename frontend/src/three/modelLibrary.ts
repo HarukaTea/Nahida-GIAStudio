@@ -32,6 +32,24 @@ export function readTransform(o: THREE.Object3D): Pick<SceneNode, 'position' | '
   }
 }
 
+/** Convert between editor world space and an entity's local space without losing shear or scale. */
+export function childTransform(parent: SceneNode, child: DecorationNode, space: 'local' | 'world') {
+  const base = new THREE.Object3D(), part = new THREE.Object3D()
+  applyTransform(base, parent)
+  applyTransform(part, child)
+  if (space === 'local') base.matrix.invert()
+  const matrix = base.matrix.multiply(part.matrix)
+  const [x, y, z] = [0, 1, 2].map((i) => new THREE.Vector3().setFromMatrixColumn(matrix, i).normalize())
+  if (Math.max(Math.abs(x.dot(y)), Math.abs(x.dot(z)), Math.abs(y.dot(z))) > 1e-5)
+    throw new Error('该操作会产生剪切变形，请先改为等比缩放')
+  matrix.decompose(part.position, part.quaternion, part.scale)
+  if (part.position.toArray().some((v) => !Number.isFinite(v) || Math.abs(v) > 1e6) ||
+      part.scale.toArray().some((v) => !Number.isFinite(v) || v < 0.001 - 1e-12 || v > 1e4 + 1e-8))
+    throw new Error('转换后的位置或缩放超出工程范围，请先调整物件变换')
+  part.scale.clampScalar(0.001, 1e4)
+  return readTransform(part)
+}
+
 export function createModelLibrary(assets: Map<string, CatalogAsset>, definitions: () => Definitions) {
   let disposed = false
   const loader = new GLTFLoader(),

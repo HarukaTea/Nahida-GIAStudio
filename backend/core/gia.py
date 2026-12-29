@@ -5,6 +5,7 @@ Validation does not claim that a native editor accepted the generated file.
 """
 import collections,datetime,hashlib,json,math,secrets,struct,sys,zipfile
 from pathlib import Path
+from urllib.parse import quote
 from .scene import flatten,validate
 from .math3d import affine
 from .coordinates import native_affine,native_object,reflected_affine
@@ -167,6 +168,8 @@ def export_scene(scene,catalog,directory,*,mode='static_entities',anti_z_fight=F
     scene=validate(scene,catalog);objects,blocked=flatten(scene,catalog)
     if blocked:raise ExportBlocked(blocked)
     if not objects:raise ValueError('请先在场景中放置可见物件')
+    if mode == 'decorations' and any(obj.get('decorations') for obj in objects):
+        raise ValueError('旧版导出模式无法保留实体挂接的装饰物，请使用静态实体导出')
     if anti_z_fight:
         from .anti_z_fight import optimize
         relief=optimize(objects)
@@ -208,4 +211,6 @@ def export_scene(scene,catalog,directory,*,mode='static_entities',anti_z_fight=F
     archive=root/(token+'.zip')
     with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
         for p in folder.iterdir():z.write(p,p.name)
-    return dict(url='/download/'+archive.name,filename=name+'.zip',giaUrl='/download/'+token+'/'+gia.name,giaPath=str(gia.resolve()),zipPath=str(archive.resolve()),report=report)
+    return dict(url='/download/'+archive.name, filename=name+'.zip', giaFile=gia.name,
+                giaUrl='/download/'+token+'/'+quote(gia.name), giaPath=str(gia.resolve()),
+                zipPath=str(archive.resolve()), report=report)

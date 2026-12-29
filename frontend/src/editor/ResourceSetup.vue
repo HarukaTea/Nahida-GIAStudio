@@ -73,7 +73,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       <p>
         {{
           status?.legacyDetected
-            ? '检测到旧版或不兼容的模型库，确认后将清理旧版文件并下载新版模型库与缩略图包（工程文件与自定义绑定不受影响）。'
+            ? '检测到旧版或不兼容的模型库。新版模型和缩略图下载并校验完成后，将替换旧版文件。工程和自定义绑定会保留。'
             : status?.thumbsOnly
               ? '主模型库已就绪，仅需补充下载独立缩略图包即可加速工具箱浏览（无需重下 704.9 MB 主模型包）。'
               : '安装模型库与缩略图包后，即可在工具箱中快速浏览并使用房屋，植被和场景模型。'
@@ -104,7 +104,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
       <div v-if="(!activeStep && status) || error" class="pack-actions">
         <button class="primary" :disabled="pending" @click="refresh(!requestError)">
           <StudioIcon name="download" />{{
-            requestError ? '重新连接' : error ? '重试安装' : status?.legacyDetected ? '删除旧版并下载新版' : status?.thumbsOnly ? '下载缩略图包' : '下载并安装'
+            requestError ? '重新连接' : error ? '重试安装' : status?.legacyDetected ? '下载并更新' : status?.thumbsOnly ? '下载缩略图包' : '下载并安装'
           }}
         </button>
         <button :disabled="pending" @click="skipped = true">暂时跳过</button>

@@ -88,7 +88,7 @@ export const vfxApi = {
     sort?: string
     offset?: number
     limit?: number
-  }) => {
+  }, signal?: AbortSignal) => {
     const qs = new URLSearchParams()
     if (params.q) qs.set('q', params.q)
     if (params.tags?.length) qs.set('tags', params.tags.join(','))
@@ -99,14 +99,16 @@ export const vfxApi = {
     if (params.sort) qs.set('sort', params.sort)
     if (params.offset) qs.set('offset', String(params.offset))
     if (params.limit) qs.set('limit', String(params.limit))
-    return req<VfxCatalogPage>(`/api/vfx/catalog?${qs.toString()}`)
+    return req<VfxCatalogPage>(`/api/vfx/catalog?${qs.toString()}`, { signal })
   },
-  effect: (effectName: string) =>
-    req<{ meta: VfxCatalogItem; package: VfxPackage }>(`/api/vfx/effect/${encodeURIComponent(effectName)}`),
-  reload: () =>
-    req<{ ok: boolean; stats: VfxBootData['stats']; sourceGroups: VfxBootData['sourceGroups'] }>('/api/vfx/reload', {
+  effect: (effectName: string, signal?: AbortSignal) =>
+    req<{ meta: VfxCatalogItem; package: VfxPackage }>(`/api/vfx/effect/${encodeURIComponent(effectName)}`, { signal }),
+  reload: (effectName?: string) =>
+    req<Pick<VfxBootData, 'stats' | 'sourceGroups' | 'gameVersion' | 'tags'> & {
+      ok: boolean; selected: VfxCatalogItem | null
+    }>('/api/vfx/reload', {
       method: 'POST',
-      body: '{}',
+      body: JSON.stringify({ effectName }),
     }),
   setFavorite: (effectName: string, favorite: boolean) =>
     req<{ ok: boolean; favorites: string[] }>('/api/vfx/favorite', {

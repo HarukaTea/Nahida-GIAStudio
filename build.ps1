@@ -47,8 +47,10 @@ function Copy-EngineTree([string]$source, [string]$destination) {
     Assert-LocalPath $source
     [IO.Directory]::CreateDirectory($destination) | Out-Null
     foreach ($item in Get-ChildItem -LiteralPath $source -Force) {
-        if ($item.Name -in '__pycache__', 'node_modules', '.runtime', 'artifacts' -or $item.Name -like '*.local.json' -or
-            $item.Extension -in '.pyc', '.pdb' -or $item.Name -like 'Microsoft.Web.WebView2.*.xml') { continue }
+        if ($item.Name -in '__pycache__', 'node_modules', '.runtime', 'artifacts', '_remote_debugging.pyd' -or
+            $item.Name -like '*.local.json' -or
+            $item.Extension -in '.pyc', '.pdb', '.map' -or
+            $item.Name -like 'Microsoft.Web.WebView2.*.xml') { continue }
         if ($item.Extension -eq '.gia' -and $item.FullName.Substring($PSScriptRoot.Length + 1) -notin
             'vendor\miliastra_tools\Template\GPT2Gia_entities.gia', 'vendor\miliastra_tools\Template\GPT2Gia_decorations.gia') { continue }
         Assert-LocalPath $item.FullName
@@ -99,9 +101,9 @@ try {
     $published = Join-Path $work 'published'
     Push-Location -LiteralPath (Join-Path $PSScriptRoot 'desktop')
     try {
-        dotnet build NahidaGIAStudio.Patcher -c Release
+        dotnet build NahidaGIAStudio.Patcher -c Release -p:DebugType=None -p:DebugSymbols=false
         if ($LASTEXITCODE -ne 0) { throw 'Patcher build failed' }
-        $publishArgs = @('publish', 'NahidaGIAStudio.Desktop', '-c', 'Release', '--self-contained', 'false', '-p:DebugType=None', '-p:DebugSymbols=false', '-o', $published)
+        $publishArgs = @('publish', 'NahidaGIAStudio.Desktop', '-c', 'Release', '--self-contained', 'false', '-p:DebugType=None', '-p:DebugSymbols=false', '-p:GenerateDocumentationFile=false', '-o', $published)
         if ($BuildDate) { $publishArgs += "-p:BuildDate=$BuildDate" }
         dotnet @publishArgs
         if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
@@ -112,6 +114,10 @@ try {
     if ([IO.File]::Exists($duplicate) -and [IO.File]::Exists($loader) -and
         (Get-FileHash -LiteralPath $loader).Hash -eq (Get-FileHash -LiteralPath $duplicate).Hash) {
         Remove-Item -LiteralPath $duplicate
+        $runtimesDir = Join-Path $packageBin 'runtimes'
+        if ([IO.Directory]::Exists($runtimesDir) -and !(Get-ChildItem -LiteralPath $runtimesDir -Recurse -File -Force)) {
+            Remove-Item -LiteralPath $runtimesDir -Recurse -Force
+        }
     }
 
     $backendRoot = Join-Path $PSScriptRoot 'backend'

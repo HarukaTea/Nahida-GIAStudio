@@ -173,7 +173,7 @@ class Catalog:
     def search_page(self,query='',category='',ready=False,limit=60,offset=0,style='',exclude_primitives=False,min_size=None,max_size=None,sort='relevance'):
         q_clean=str(query or '').strip()
         q_low=q_clean.casefold()
-        tokens=[x.casefold() for x in re.split(r'[\s,，]+',q_clean) if x]
+        tokens=[x.removeprefix('#') for x in re.split(r'[\s,，]+',q_low) if x and x != '#']
         style_low=str(style or '').strip().casefold()
         all_hits=[]
         partial_hits=[]
@@ -188,18 +188,21 @@ class Catalog:
             max_dim=max(dims)
             if min_size is not None and max_dim < float(min_size):continue
             if max_size is not None and max_dim > float(max_size):continue
-            name_low=a['name'].casefold()
-            desc_low=a.get('desc','').casefold()
-            tag_low=' '.join([a['category'],*a['tags']]).casefold()
-            alias_low=' '.join([a['id'],a['internalName'],*[x['name'] for x in a['aliases']]]).casefold()
-            full_text=f'{name_low} {desc_low} {tag_low} {alias_low}'
             if tokens:
+                name_low=a['name'].casefold()
+                desc_low=a.get('desc','').casefold()
+                tag_low=' '.join([a['category'],*a['tags']]).casefold()
+                ids=[a['id'].casefold(),*[x['id'].casefold() for x in a['aliases']]]
+                if a.get('templateId'):ids.append(str(a['templateId']))
+                alias_low=' '.join([*ids,a['internalName'],*[x['name'] for x in a['aliases']]]).casefold()
+                full_text=f'{name_low} {desc_low} {tag_low} {alias_low}'
                 matched=0
                 score=0
                 for t in tokens:
                     if t not in full_text:continue
                     matched+=1
-                    if t in name_low:score+=8
+                    if t in ids:score+=80
+                    elif t in name_low:score+=8
                     elif t in tag_low:score+=5
                     elif t in desc_low:score+=3
                     else:score+=2
@@ -253,7 +256,15 @@ class Catalog:
         if str(ident) not in self.by_id:raise ValueError('未找到这个模型')
         if isinstance(tid,bool) or not isinstance(tid,int) or not 1<=tid<=0xffffffff:raise ValueError('模板编号必须是有效的整数')
         with self.lock:
-            a=self.by_id[str(ident)];self.bindings[a['id']]=tid;tmp=self.path.with_suffix('.tmp');tmp.write_text(json.dumps(self.bindings,ensure_ascii=False,indent=2),'utf-8');tmp.replace(self.path)
+            a = self.by_id[str(ident)]
+            bindings = {**self.bindings, a['id']: tid}
+            tmp = self.path.with_suffix('.tmp')
+            try:
+                tmp.write_text(json.dumps(bindings, ensure_ascii=False, indent=2), 'utf-8')
+                tmp.replace(self.path)
+            finally:
+                tmp.unlink(missing_ok=True)
+            self.bindings = bindings
             a.update(templateId=tid,exportable=True,userBinding=True)
             self.by_template.clear()
             for asset in self.assets:

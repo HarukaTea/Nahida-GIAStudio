@@ -15,16 +15,45 @@ internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string
     private WebView2? guideBrowser;
     private string? guideAddress;
     private string? lastDownloadFolder;
-    private bool closing;
+    private bool flushing;
     private bool closeConfirmed;
+    private bool scenePending;
+
+    internal async void ShowOpenedScene()
+    {
+        var core = editor.CoreWebView2;
+        // A second launch can finish importing while the first WebView is starting.
+        scenePending = core == null || string.IsNullOrEmpty(core.Source) || core.Source == "about:blank";
+        if (scenePending || core == null || flushing || closeConfirmed || !main.IsVisible) return;
+        if (Navigation.Classify(origin, core.Source) != Destination.Local) return;
+        var path = new Uri(core.Source).AbsolutePath;
+        // The active editor synchronizes new tabs itself. Reloading it could discard local edits.
+        if (path is not ("/" or "/index.html" or "/vfx" or "/vfx.html")) return;
+        if (path is "/vfx" or "/vfx.html" && !await FlushEditsAsync(core))
+        {
+            MessageBox.Show(main, "特效修改尚未保存。工程已打开，请保存特效修改后再进入场景编辑器。",
+                Program.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (main.IsVisible) core.Navigate(new Uri(origin, "/editor").AbsoluteUri);
+    }
 
     internal async void OnEditorClosing(object? sender, CancelEventArgs args)
     {
         var core = editor.CoreWebView2;
         if (closeConfirmed || core == null) return;
         args.Cancel = true;
-        if (closing) return;
-        closing = true;
+        if (flushing) return;
+        closeConfirmed = await FlushEditsAsync(core);
+        if (!closeConfirmed)
+            closeConfirmed = MessageBox.Show(main, "部分修改尚未保存。仍要关闭编辑器吗？", Program.Title,
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+        if (closeConfirmed) await main.Dispatcher.InvokeAsync(main.Close);
+    }
+
+    private async Task<bool> FlushEditsAsync(CoreWebView2 core)
+    {
+        flushing = true;
         main.IsEnabled = false;
         var token = Guid.NewGuid().ToString("N");
         var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -47,23 +76,19 @@ internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string
                   return true;
                 })()
                 """).WaitAsync(TimeSpan.FromSeconds(10));
-            closeConfirmed = started == "false" ||
+            return started == "false" ||
                 (started == "true" && await reply.Task.WaitAsync(TimeSpan.FromSeconds(30)));
         }
         catch (Exception e) when (e is TimeoutException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            closeConfirmed = false;
+            return false;
         }
         finally
         {
             core.WebMessageReceived -= OnMessage;
             main.IsEnabled = true;
-            closing = false;
+            flushing = false;
         }
-        if (!closeConfirmed)
-            closeConfirmed = MessageBox.Show(main, "部分修改尚未保存。仍要关闭编辑器吗？", Program.Title,
-                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
-        if (closeConfirmed) await main.Dispatcher.InvokeAsync(main.Close);
     }
 
     internal async Task OpenEditorAsync(string initialPath = "/")
@@ -81,14 +106,22 @@ internal sealed class Workspace(Window main, WebView2 editor, Uri origin, string
         await view.EnsureCoreWebView2Async(environment);
         if (!window.IsVisible) return;
         var core = view.CoreWebView2;
+        if (window == main)
+            core.NavigationCompleted += (_, _) => { if (scenePending && main.IsVisible) ShowOpenedScene(); };
         core.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark;
         var settings = core.Settings;
         settings.AreHostObjectsAllowed = false;
         settings.AreDefaultContextMenusEnabled = false;
         settings.IsStatusBarEnabled = false;
         settings.IsZoomControlEnabled = false;
+#if DEBUG
         settings.AreDevToolsEnabled = development;
         settings.AreBrowserAcceleratorKeysEnabled = development;
+#else
+        _ = development;
+        settings.AreDevToolsEnabled = false;
+        settings.AreBrowserAcceleratorKeysEnabled = false;
+#endif
         core.NavigationStarting += (_, args) =>
         {
             var target = Navigation.Classify(origin, args.Uri);

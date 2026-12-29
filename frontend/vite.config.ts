@@ -88,11 +88,15 @@ export default defineConfig({
       ]),
     ),
   },
+  esbuild: {
+    drop: ['debugger'],
+  },
   build: {
     outDir: web,
     emptyOutDir: false,
     target: 'es2022',
-    cssMinify: false,
+    sourcemap: false,
+    cssMinify: true,
     rollupOptions: {
       preserveEntrySignatures: 'exports-only',
       input: {

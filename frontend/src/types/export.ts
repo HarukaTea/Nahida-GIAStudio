@@ -10,6 +10,7 @@ export interface ExportBlockedItem {
 export interface GiaExportPayload {
   url: string
   filename: string
+  giaFile?: string
   giaUrl: string
   report: {
     tool: string

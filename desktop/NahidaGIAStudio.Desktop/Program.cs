@@ -28,6 +28,7 @@ internal static partial class Program
             var paths = HostPaths.Resolve(options.Root, AppContext.BaseDirectory, Environment.ProcessPath!);
             var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(paths.DataDir.ToUpperInvariant())));
             using var signal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\NahidaGIAStudio.Activate." + key);
+            using var opened = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\NahidaGIAStudio.Opened." + key);
             using var mutex = new Mutex(false, @"Local\NahidaGIAStudio.Instance." + key);
             using var ownerMap = MemoryMappedFile.CreateOrOpen(@"Local\NahidaGIAStudio.Owner." + key, sizeof(int));
             using var owner = ownerMap.CreateViewAccessor(0, sizeof(int));
@@ -38,12 +39,11 @@ internal static partial class Program
             {
                 int pid = owner.ReadInt32(0);
                 if (pid > 0) AllowSetForegroundWindow(pid);
+                List<string> errors = options.Files.Count == 0 ? [] :
+                    SceneFiles.Open(PythonBackend.WaitForExisting(paths.DataDir), options.Files);
+                if (errors.Count < options.Files.Count) opened.Set();
                 signal.Set();
-                if (options.Files.Count > 0)
-                {
-                    var errors = SceneFiles.Open(PythonBackend.WaitForExisting(paths.DataDir), options.Files);
-                    if (errors.Count > 0) throw new InvalidOperationException(string.Join(Environment.NewLine, errors));
-                }
+                if (errors.Count > 0) throw new InvalidOperationException(string.Join(Environment.NewLine, errors));
                 return 0;
             }
             int exitCode;
@@ -58,7 +58,11 @@ internal static partial class Program
                 var workspace = new Workspace(main, browser, backend.Origin, paths.DataDir, options.Development);
                 main.Closing += workspace.OnEditorClosing;
                 var activation = ThreadPool.RegisterWaitForSingleObject(signal,
-                    (_, _) => main.Dispatcher.InvokeAsync(() => Activate(main)), null, -1, false);
+                    (_, _) => main.Dispatcher.InvokeAsync(() =>
+                    {
+                        Activate(main);
+                        if (opened.WaitOne(0)) workspace.ShowOpenedScene();
+                    }), null, -1, false);
                 try
                 {
                     main.Loaded += async (_, _) =>

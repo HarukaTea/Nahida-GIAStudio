@@ -37,19 +37,33 @@ internal static class Program
             var paths = HostPaths.Resolve(null, Path.Combine(package, "bin"), Path.Combine(package, "NahidaGIAStudio.exe"));
             Check(paths.DataDir == package && paths.EngineDir == Path.Combine(package, "bin"), "Published engine and workspace");
             var work = Directory.CreateDirectory(Path.Combine(repo, "artifacts", "smoke-" + Guid.NewGuid().ToString("N"))).FullName;
-            var original = AssetKeys.ToDictionary(key => key, key => Environment.GetEnvironmentVariable(key));
+            var original = AssetKeys.Concat(["NAHIDAGIASTUDIO_PYTHON", "NAHIDAGIA_PYTHON"])
+                .ToDictionary(key => key, key => Environment.GetEnvironmentVariable(key));
             var localAppData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
             try
             {
                 Environment.SetEnvironmentVariable("LOCALAPPDATA", Path.Combine(work, "local"));
-                foreach (var key in AssetKeys) Environment.SetEnvironmentVariable(key, null);
+                foreach (var key in original.Keys) Environment.SetEnvironmentVariable(key, null);
+                var bundled = Path.Combine(package, "runtime", "python", "python.exe");
+                if (File.Exists(bundled))
+                    Check(PythonInterpreter.Find(new(paths.EngineDir, work)).Executable == bundled,
+                        "A separate --root should still use the bundled Python interpreter");
                 Paths(work);
                 NavigationRules();
-                var inventory = Path.Combine(repo, "library", "inventory.json");
-                if (File.Exists(inventory)) Environment.SetEnvironmentVariable("NAHIDAGIASTUDIO_ASSET_ROOT", Path.GetDirectoryName(inventory));
+                var library = Path.Combine(repo, "library");
+                int? expectedCount = null;
+                if (File.Exists(Path.Combine(library, "catalog.json")))
+                {
+                    using var catalog = JsonDocument.Parse(File.ReadAllText(Path.Combine(library, "catalog.json")));
+                    expectedCount = catalog.RootElement.GetProperty("assets").GetArrayLength();
+                }
+                else if (File.Exists(Path.Combine(library, "inventory.json"))) expectedCount = 2996;
+                if (expectedCount != null) Environment.SetEnvironmentVariable("NAHIDAGIASTUDIO_ASSET_ROOT", library);
                 else Console.WriteLine("Repository library absent; full catalog count skipped.");
-                Lifecycle(paths.EngineDir, Path.Combine(work, "user data"), File.Exists(inventory));
+                Lifecycle(paths.EngineDir, Path.Combine(work, "user data"), expectedCount);
                 DesktopFileOpen(repo, package, Path.Combine(work, "file open"));
+                OpenFromHome(package, Path.Combine(work, "home open"));
+                OpenFromHome(package, Path.Combine(work, "vfx open"), viaVfx: true);
                 CrashCleanup(paths.EngineDir, Path.Combine(work, "crash"));
             }
             finally
@@ -75,7 +89,9 @@ internal static class Program
         foreach (var name in new[] { "NahidaGIAStudio.exe", "bin/NahidaGIAStudio.Desktop.dll", "bin/WebView2Loader.dll",
                      "bin/web/fonts/DreamHanSansSC-W17.ttf", "bin/web/fonts/DreamHanSans-OFL.txt",
                      "bin/web/favicon.png", "bin/web/guide.html", "bin/server.py", "bin/web/index.html", "bin/mcp_server.py", "bin/launch.py",
-                     "bin/core/gia_import.py", "bin/web/scene-effects.js", "bin/web/assets/three-LICENSE.txt" })
+                     "bin/core/gia_import.py", "bin/web/scene-effects.js", "bin/web/assets/three-LICENSE.txt",
+                     "bin/web/editor.html", "bin/web/vfx.html", "bin/core/vfx_library.py",
+                     "bin/core/vfx_pack.py", "bin/core/gia_vfx.py" })
             Check(File.Exists(Path.Combine(package, name)), "Missing " + name);
         Check(!Directory.EnumerateFiles(package, "*.pdb", SearchOption.AllDirectories).Any(), "Unexpected symbols");
         var exe = Path.Combine(package, "NahidaGIAStudio.exe");
@@ -103,10 +119,19 @@ internal static class Program
                 frame[1..4].SequenceEqual("PNG"u8) && resources.AsSpan().IndexOf(frame) >= 0, $"Embedded {sizes[i]}px PNG icon");
         }
         using var zip = ZipFile.OpenRead(package + ".zip");
-        var entries = zip.Entries.Select(entry => entry.FullName.Replace('\\','/')).ToHashSet();
-        foreach (var dir in new[] { "projects", "exports", "library", "runtime", ".runtime" })
-            Check(!entries.Any(path => path.StartsWith("net11.0-windows/" + dir + "/")), "Private data in ZIP: " + dir);
-        Check(!entries.Contains("net11.0-windows/config.local.json"), "Local config in ZIP");
+        var entries = zip.Entries.Where(entry => entry.Name.Length > 0)
+            .Select(entry => entry.FullName.Replace('\\','/')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var dir in new[] { "projects", "exports", "library", "vfx_library", ".runtime" })
+            Check(!entries.Any(path => path.StartsWith("net11.0-windows/" + dir + "/", StringComparison.OrdinalIgnoreCase)),
+                "Private data in ZIP: " + dir);
+        foreach (var name in new[] { "config.local.json", "vfx_state.json", "vfx_gia_calibration.json" })
+            Check(!entries.Contains("net11.0-windows/" + name), "Local data in ZIP: " + name);
+        const string runtime = "net11.0-windows/runtime/";
+        var runtimeFiles = entries.Where(path => path.StartsWith(runtime, StringComparison.OrdinalIgnoreCase)).ToArray();
+        Check(runtimeFiles.All(path => path.StartsWith(runtime + "python/", StringComparison.OrdinalIgnoreCase)) &&
+              (runtimeFiles.Length == 0 || entries.Contains(runtime + "python/python.exe")), "Unexpected runtime contents");
+        Check(!entries.Any(path => path.Contains("/__pycache__/") || path.Contains("/.runtime/") ||
+              path.EndsWith(".pdb") || path.EndsWith("/_remote_debugging.pyd")), "Build artifacts in ZIP");
         const string web = "net11.0-windows/bin/web/";
         Check(!entries.Any(path => path.StartsWith(web + "vendor/three/")), "Unexpected standalone Three.js files");
         Check(Directory.EnumerateFiles(Path.Combine(repo, "web/assets"))
@@ -182,7 +207,7 @@ internal static class Program
         return record.RootElement.GetProperty("pid").GetInt32();
     }
 
-    private static void Lifecycle(string engine, string data, bool fullLibrary)
+    private static void Lifecycle(string engine, string data, int? expectedCount)
     {
         using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false });
         using var owner = PythonBackend.Start(new(engine, data));
@@ -212,7 +237,7 @@ internal static class Program
               "Served studio font and cache policy");
         PackagedMcp(engine, data, owner.Origin);
         var count = boot.RootElement.GetProperty("catalogStatus").GetProperty("total").GetInt32();
-        if (fullLibrary) Check(count == 2996, $"Full library expected 2996 assets, found {count}");
+        if (expectedCount != null) Check(count == expectedCount, $"Full library expected {expectedCount} assets, found {count}");
         using var icon = client.GetAsync(new Uri(owner.Origin, "favicon.png")).Result;
         Check(icon.IsSuccessStatusCode && icon.Content.Headers.ContentType?.MediaType == "image/png", "Packaged PNG favicon");
         Check(Directory.Exists(Path.Combine(data, "projects")), "Workspace project directory");
@@ -277,9 +302,106 @@ internal static class Program
         using var response = http.PostAsync("api/mcp/selftest", body).Result;
         response.EnsureSuccessStatusCode();
         var test = response.Content.ReadFromJsonAsync<JsonElement>().Result;
-        Check(test.GetProperty("ok").GetBoolean() && test.GetProperty("toolCount").GetInt32() == 14, "Live packaged stdio selftest");
+        Check(test.GetProperty("ok").GetBoolean() && test.GetProperty("toolCount").GetInt32() == 18, "Live packaged stdio selftest");
         Check(http.GetStringAsync("guide").Result.Contains("NahidaGIAStudio"), "Packaged MCP guide");
         Console.WriteLine("PASS packaged NDJSON, Content-Length, patch, preflight, doctor, selftest and MCP guide");
+    }
+
+    private static ProcessStartInfo DesktopStart(string package, string data)
+    {
+        Directory.CreateDirectory(Path.Combine(data, "projects"));
+        File.WriteAllText(Path.Combine(data, "projects", "update-settings.json"), """{"autoCheck":false}""");
+        var info = new ProcessStartInfo(Path.Combine(package, "NahidaGIAStudio.exe"))
+        {
+            UseShellExecute = false, WorkingDirectory = data, WindowStyle = ProcessWindowStyle.Hidden
+        };
+        info.Environment["LOCALAPPDATA"] = data;
+        info.Environment["WEBVIEW2_USER_DATA_FOLDER"] = Path.Combine(data, "profile");
+        info.ArgumentList.Add("--root");
+        info.ArgumentList.Add(data);
+        return info;
+    }
+
+    private static void ForwardToDesktop(ProcessStartInfo info)
+    {
+        using var second = Process.Start(info)!;
+        try
+        {
+            if (!second.WaitForExit(15000))
+            {
+                second.Refresh();
+                string details = second.MainWindowHandle == 0 ? "no window" : string.Join(" ", AutomationElement
+                    .FromHandle(second.MainWindowHandle).FindAll(TreeScope.Descendants, Condition.TrueCondition)
+                    .Cast<AutomationElement>().Take(10).Select(e => e.Current.Name));
+                throw new TimeoutException("File forwarding to running desktop: " + details);
+            }
+            Check(second.ExitCode == 0, $"File forwarding failed with exit code {second.ExitCode}");
+        }
+        finally { if (!second.HasExited) second.Kill(true); }
+    }
+
+    private static void WaitForField(AutomationElement window, string label, string? expected = null, string? change = null)
+    {
+        bool dismissed = false;
+        Check(SpinWait.SpinUntil(() => {
+            try
+            {
+                if (!dismissed)
+                {
+                    var skip = window.FindFirst(TreeScope.Descendants,
+                        new PropertyCondition(AutomationElement.NameProperty, "暂时跳过"));
+                    if (skip?.TryGetCurrentPattern(InvokePattern.Pattern, out var action) == true)
+                    {
+                        ((InvokePattern)action).Invoke();
+                        dismissed = true;
+                        return false;
+                    }
+                }
+                var field = window.FindFirst(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.NameProperty, label));
+                if (field?.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) != true) return false;
+                var value = (ValuePattern)pattern;
+                if (expected != null && value.Current.Value != expected) return false;
+                if (change != null)
+                {
+                    field.SetFocus();
+                    value.SetValue(change);
+                }
+                return true;
+            }
+            // The WebView can replace its accessibility tree while the startup dialog closes.
+            catch (ElementNotAvailableException) { return false; }
+        }, 25000), $"Editor did not display {label} {expected}");
+    }
+
+    private static void OpenFromHome(string package, string data, bool viaVfx = false)
+    {
+        var info = DesktopStart(package, data);
+        using var first = Process.Start(info)!;
+        try
+        {
+            Check(SpinWait.SpinUntil(() => { first.Refresh(); return first.MainWindowHandle != 0; }, 15000), "Home window");
+            var window = AutomationElement.FromHandle(first.MainWindowHandle);
+            var prompt = new PropertyCondition(AutomationElement.NameProperty, "选择你要进入的功能");
+            Check(SpinWait.SpinUntil(() => window.FindFirst(TreeScope.Descendants, prompt) != null, 20000), "Home screen");
+            ForwardToDesktop(info);
+            Check(window.FindFirst(TreeScope.Descendants, prompt) != null, "Plain activation should stay on home");
+            if (viaVfx)
+            {
+                var link = window.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty,
+                    ControlType.Hyperlink)).Cast<AutomationElement>().Single(e => e.Current.Name.Contains("VFX 特效预览"));
+                ((InvokePattern)link.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+                WaitForField(window, "导出包名称");
+            }
+            var file = Path.Combine(data, "首页转发.json");
+            File.WriteAllText(file, """{"schema":"nahidagia/1","name":"首页转发测试","nodes":[]}""", Encoding.UTF8);
+            info.ArgumentList.Add(file);
+            ForwardToDesktop(info);
+            WaitForField(window, "工程名称", "首页转发测试");
+            Check(first.CloseMainWindow() && first.WaitForExit(45000) && first.ExitCode == 0, "Close after opening from home");
+            Console.WriteLine(viaVfx ? "PASS opening files from the VFX viewer" : "PASS home activation and file open");
+        }
+        finally { if (!first.HasExited) { first.Kill(true); first.WaitForExit(); } }
     }
 
     private static void DesktopFileOpen(string repo, string package, string data)
@@ -306,13 +428,8 @@ internal static class Program
         var zip = Path.Combine(data, "场景 包.zip");
         using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create)) archive.CreateEntryFromFile(scene, "copy.nahidagia.json");
         var pond = Path.Combine(repo, "tests", "fixtures", "pond.gia");
-        var info = new ProcessStartInfo(Path.Combine(package, "NahidaGIAStudio.exe"))
-        {
-            UseShellExecute = false, WorkingDirectory = data, WindowStyle = ProcessWindowStyle.Hidden
-        };
-        info.Environment["LOCALAPPDATA"] = data;
-        info.Environment["WEBVIEW2_USER_DATA_FOLDER"] = Path.Combine(data, "profile");
-        foreach (var arg in new[] { "--root", data, Path.GetFileName(json), scene, zip, pond }) info.ArgumentList.Add(arg);
+        var info = DesktopStart(package, data);
+        foreach (var arg in new[] { Path.GetFileName(json), scene, zip, pond }) info.ArgumentList.Add(arg);
         using var first = Process.Start(info)!;
         try
         {
@@ -320,9 +437,7 @@ internal static class Program
             using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = origin };
             JsonElement State() => JsonSerializer.Deserialize<JsonElement>(client.GetStringAsync("api/scenes").Result);
             Check(SpinWait.SpinUntil(() => State().GetProperty("scenes").GetArrayLength() == 5, 15000), "Cold launch did not open four files");
-            using var second = Process.Start(info)!;
-            try { Check(second.WaitForExit(15000) && second.ExitCode == 0, "File forwarding to running desktop"); }
-            finally { if (!second.HasExited) second.Kill(true); }
+            ForwardToDesktop(info);
             var state = State();
             var tabs = state.GetProperty("scenes").EnumerateArray().ToArray();
             Check(tabs.Length == 9 && tabs.Skip(1).Select(t => t.GetProperty("name").GetString()).SequenceEqual(
@@ -333,17 +448,7 @@ internal static class Program
             using var python = Process.GetProcessById(ServerPid(data));
             Check(SpinWait.SpinUntil(() => { first.Refresh(); return first.MainWindowHandle != 0; }, 10000), "Desktop window did not open");
             var window = AutomationElement.FromHandle(first.MainWindowHandle);
-            ValuePattern? title = null;
-            Check(SpinWait.SpinUntil(() => {
-                var field = window.FindFirst(TreeScope.Descendants,
-                    new PropertyCondition(AutomationElement.NameProperty, "工程名称"));
-                if (field?.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) != true) return false;
-                title = (ValuePattern)pattern;
-                if (title.Current.Value != "池畔测试") return false;
-                field.SetFocus();
-                return true;
-            }, 25000), "Editor did not display the imported GIA tab");
-            title!.SetValue("退出前最后修改");
+            WaitForField(window, "工程名称", "池畔测试", "退出前最后修改");
             Check(first.CloseMainWindow() && first.WaitForExit(45000) && first.ExitCode == 0 &&
                 python.WaitForExit(2000), "Window close and owned backend shutdown");
             using var saved = JsonDocument.Parse(File.ReadAllText(Path.Combine(data, "projects/current.nahidagia.json")));
