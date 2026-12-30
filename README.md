@@ -1,15 +1,24 @@
-# NahidaGIAStudio
+<h1 align="center">NahidaGIAStudio</h1>
+
+<p align="center">
+  <a href="https://github.com/HarukaTea/Nahida-GIAStudio/releases"><img src="https://img.shields.io/github/v/release/HarukaTea/Nahida-GIAStudio?include_prereleases&label=Release&color=f0b949" alt="Latest Release"></a>
+  <a href="https://github.com/HarukaTea/Nahida-GIAStudio/releases"><img src="https://img.shields.io/github/downloads/HarukaTea/Nahida-GIAStudio/total?label=Downloads&color=4c9aff" alt="Total Downloads"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078d4" alt="Windows 10/11">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/HarukaTea/Nahida-GIAStudio?color=8b5cf6" alt="GPL-3.0 License"></a>
+</p>
 
 <p align="center">
   <img src="assets/nahida-chips.gif" width="200" height="200" alt="纳西妲吃薯片">
 </p>
 
-面向原神千星奇域的本地三维场景编辑器。使用游戏内现有模型在本地搭建场景，一键导出可直接载入千星编辑器的 **GIA** 文件，或导出带材质与贴图的 **GLB** 文件用于 Blender 等外部三维软件渲染与精修。
+面向原神千星奇域的本地 **3D / 三维场景编辑器**。提供**三渲二风格化实时渲染**与昼夜光照预览，支持一键导入导出可直接载入千星编辑器的 **GIA** 文件，内置 **MCP Server** 接入外部 AI 实时协同搭建，也可导出带材质与贴图的 **GLB** 文件用于 Blender 等外部三维软件渲染与精修。
+
+*Local 3D scene editor for Genshin Impact Miliastra Wonderland — cel-shaded viewport rendering, `.gia` import/export, `.glb` export for Blender, and built-in MCP Server for AI-assisted level building.*
 
 > 本项目基于 [Crazyfourrrrrrrrrrr/XingGou](https://github.com/Crazyfourrrrrrrrrrr/XingGou) 深度改造而来，延续原项目的 **GPL-3.0** 开源协议。
 
 <p align="center">
-  <img src="assets/snowy-liyue-courtyard.jpg" alt="NahidaGIAStudio 编辑器中的冬日雪景璃月院落场景，展示原神风格着色、轮廓线、泛光与晴朗昼景光照">
+  <img src="assets/snowy-liyue-courtyard.jpg" alt="NahidaGIAStudio 3D 场景编辑器中的冬日雪景璃月院落场景，展示三渲二风格化渲染、轮廓线、泛光与晴朗昼景光照">
 </p>
 
 ## 核心特性
@@ -17,7 +26,7 @@
 - **所见即所得的三维搭建**：支持多标签场景工作区，平移/旋转/缩放操作轴，网格与角度吸附，多选打组与拆分，撤销重做以及本机自动保存。
 - **高效模型工具箱**：内置虚拟滚动浏览全部 3,412 个模型，支持官方缩略图预览，按用途/官方分类/地区风格筛选，按名称/用途/尺寸检索，收藏夹，最近使用记录与右侧详情预览栏。
 - **装饰物与外观定制**：支持为实体挂接或拆出子装饰物，支持自定义颜色，不透明度，覆盖/正片叠底混合模式，节点图颜色码一键复制，冰/石化填充材质，金属度与平滑度质感，碰撞/攀爬与模型可见性（可用于空气墙）。
-- **多模式视口着色**：提供线框，实体，材质预览，渲染以及原神风格着色（含风格化天空，泛光与光束，轮廓线与植被风动），搭配工作室默认，晴朗昼景，夕照暖阳，静谧夜色四套光照预设。
+- **三渲二与多模式视口着色**：提供线框，实体，材质预览，渲染以及三渲二风格化着色（含风格化天空，泛光与光束，轮廓线与植被风动），搭配工作室默认，晴朗昼景，夕照暖阳，静谧夜色四套光照预设。
 - **原生静态 GIA 导出与导入**：支持导入现有 `.gia` 文件继续编辑，导出时默认将每个物件写入为独立静态单位，不额外挂接动态父实体，并提供可选的拼模防闪烁优化。
 - **带贴图 GLB 导出**：将当前场景中所有可见模型，材质与地形一键打包为 `.glb`，可直接导入 Blender 进行二次渲染。
 - **MCP 外部 AI 协作**：内置 18 个工具，6 项资源和 3 个提示词，支持免路径配置的本机 Streamable HTTP 与标准 stdio 接入，可连接 Codex，Claude Code，Cursor，Antigravity，Windsurf，VS Code Copilot 等客户端。AI 与你在同一工程上实时同步（保留本地 Ctrl+Z 撤销栈），并支持 AI 看图选品，自动贴地，批量阵列，快照回退以及一键取景截图。

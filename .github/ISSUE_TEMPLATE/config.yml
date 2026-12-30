@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用文档与常见问题排查
+    url: https://github.com/HarukaTea/Nahida-GIAStudio/blob/main/README.md
+    about: 安装说明、GIA 导入路径与 MCP 接入自检指南请先查阅 README
+  - name: 贡献指南（CONTRIBUTING）
+    url: https://github.com/HarukaTea/Nahida-GIAStudio/blob/main/CONTRIBUTING.md
+    about: 计划提交代码或文档 PR 前请先阅读本项目开发规范与红线说明

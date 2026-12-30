@@ -1,0 +1,63 @@
+name: Bug 反馈 / Bug Report
+description: 反馈软件崩溃、功能异常、渲染错误、GIA 导出或 MCP 连接问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈问题！请尽量填写以下信息以便快速定位。提交前请先搜索已有 Issue，避免重复提交。
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 涉及模块
+      options:
+        - 3D 视口 / 三渲二渲染与光照
+        - 千星 GIA 导入 / 导出
+        - MCP 外部 AI 协作
+        - 模型工具箱与素材库管理
+        - 桌面端启动、安装与自动更新
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本与系统环境
+      description: 可在软件标题栏查看版本号
+      placeholder: 例如：v0.5.0 / Windows 11 24H2 / 发行包运行或源码运行
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请按顺序写清如何触发该问题
+      placeholder: |
+        1. 打开软件并新建/打开场景...
+        2. 执行某某操作...
+        3. 出现异常现象...
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 实际结果与预期结果
+      placeholder: |
+        实际结果：...
+        预期结果：...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错日志、截图或补充说明（可选）
+      description: 可直接粘贴截图、报错信息或 `python backend/mcp_server.py --doctor` 输出。请勿上传包含个人隐私信息或大型素材包的文件。
+      placeholder: 粘贴日志或拖入截图...
+    validations:
+      required: false

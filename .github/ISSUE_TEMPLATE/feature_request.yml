@@ -1,0 +1,45 @@
+name: 功能建议 / Feature Request
+description: 提出新功能想法、交互优化或 MCP / 渲染增强建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎分享你的想法！如果你计划自行开发大型功能，建议先通过此模板对齐方案再提交 PR。
+
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景与痛点
+      description: 你在搭建千星奇域场景或使用 MCP 协作时遇到了什么不方便的地方？
+      placeholder: 例如：在批量摆放建筑组件时，目前需要手动...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的功能或改动方案
+      description: 请描述你希望软件如何工作，越具体越好
+      placeholder: 希望新增...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: willingness
+    attributes:
+      label: 参与意愿（可选）
+      options:
+        - 仅提出建议
+        - 确认方案后，我愿意尝试提交 PR 实现
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 参考案例或补充说明（可选）
+      placeholder: 截图、草图或其他软件的参考交互...
+    validations:
+      required: false
