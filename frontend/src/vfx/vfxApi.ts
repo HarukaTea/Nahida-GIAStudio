@@ -39,6 +39,7 @@ export interface VfxBootData {
   favorites: string[]
   recent: string[]
   queue: VfxQueueItem[]
+  stateWarning?: string
   giaStatus: GiaStatus
 }
 
@@ -71,14 +72,23 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
       ...(init?.headers || {}),
     },
   })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`)
+  const data = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(data?.error || `请求失败 (${res.status})`)
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('特效服务返回的数据无效，请重试')
+  if (data.ok === false) throw new Error(data.error || '特效服务处理失败，请重试')
   return data as T
+}
+
+function matchesQueueItem(saved: VfxQueueItem, draft: VfxQueueItem) {
+  return saved?.uid === draft.uid && saved.id === Number(draft.id) && saved.effectName === draft.effectName &&
+    (['position', 'rotation', 'scale'] as const).every(key =>
+      Array.isArray(saved[key]) && saved[key].length === 3 && saved[key].every((v, i) => v === draft[key][i]),
+    )
 }
 
 export const vfxApi = {
   boot: () => req<VfxBootData>('/api/vfx/boot'),
-  catalog: (params: {
+  catalog: async (params: {
     q?: string
     tags?: number[]
     group?: string
@@ -99,7 +109,12 @@ export const vfxApi = {
     if (params.sort) qs.set('sort', params.sort)
     if (params.offset) qs.set('offset', String(params.offset))
     if (params.limit) qs.set('limit', String(params.limit))
-    return req<VfxCatalogPage>(`/api/vfx/catalog?${qs.toString()}`, { signal })
+    const page = await req<VfxCatalogPage>(`/api/vfx/catalog?${qs.toString()}`, { signal })
+    if (!Array.isArray(page.items) || !Number.isSafeInteger(page.total) || page.total < 0 ||
+        (page.offset ?? 0) !== (params.offset ?? 0) || page.items.some(item => !item?.effectName)) {
+      throw new Error('特效列表数据不完整，请重试')
+    }
+    return page
   },
   effect: (effectName: string, signal?: AbortSignal) =>
     req<{ meta: VfxCatalogItem; package: VfxPackage }>(`/api/vfx/effect/${encodeURIComponent(effectName)}`, { signal }),
@@ -110,21 +125,32 @@ export const vfxApi = {
       method: 'POST',
       body: JSON.stringify({ effectName }),
     }),
-  setFavorite: (effectName: string, favorite: boolean) =>
-    req<{ ok: boolean; favorites: string[] }>('/api/vfx/favorite', {
+  setFavorite: async (effectName: string, favorite: boolean) => {
+    const res = await req<{ ok: boolean; favorites: string[] }>('/api/vfx/favorite', {
       method: 'POST',
       body: JSON.stringify({ effectName, favorite }),
-    }),
+    })
+    if (res.ok !== true || !Array.isArray(res.favorites) || res.favorites.includes(effectName) !== favorite) {
+      throw new Error('未能确认收藏状态，请重试')
+    }
+    return res
+  },
   pushRecent: (effectName: string) =>
     req<{ ok: boolean; recent: string[] }>('/api/vfx/recent', {
       method: 'POST',
       body: JSON.stringify({ effectName }),
     }),
-  saveQueue: (items: VfxQueueItem[]) =>
-    req<{ ok: boolean; queue: VfxQueueItem[] }>('/api/vfx/queue', {
+  saveQueue: async (items: VfxQueueItem[]) => {
+    const res = await req<{ ok: boolean; queue: VfxQueueItem[] }>('/api/vfx/queue', {
       method: 'POST',
       body: JSON.stringify({ items }),
-    }),
+    })
+    if (res.ok !== true || !Array.isArray(res.queue) || res.queue.length !== items.length ||
+        !res.queue.every((row, index) => matchesQueueItem(row, items[index]))) {
+      throw new Error('未能确认队列已完整保存，请重试')
+    }
+    return res
+  },
   exportGia: (payload: { items: VfxQueueItem[]; packageName: string; showMarker: boolean }) =>
     req<GiaExportResult>('/api/gia/export', { method: 'POST', body: JSON.stringify(payload) }),
   calibrateGia: (effectId: number, fileBase64: string) =>

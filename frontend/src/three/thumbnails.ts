@@ -59,6 +59,7 @@ export function thumbnailRenderer() {
   }
   return {
     thumbnail,
+    clearCache: () => cache.clear(),
     dispose() {
       disposed = true
       renderer?.dispose()

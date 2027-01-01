@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, toRaw, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import StudioIcon from '../components/StudioIcon.vue'
+import { download, messageOf, safeName } from '../api/client'
 import { VfxViewportEngine } from './VfxViewportEngine'
 import { vfxApi, type GiaExportResult, type GiaStatus, type VfxBootData, type VfxQueueItem } from './vfxApi'
 import type {
@@ -18,12 +19,12 @@ const canvasHost = ref<HTMLElement | null>(null)
 const exportDialog = ref<HTMLDialogElement | null>(null)
 let engine: VfxViewportEngine | null = null
 let mediaRecorder: MediaRecorder | null = null
-let recordedChunks: Blob[] = []
 
 const boot = ref<VfxBootData | null>(null)
 const items = ref<(VfxCatalogItem & { favorite?: boolean })[]>([])
 const totalCount = ref(0)
 const loadingList = ref(false)
+const catalogError = ref('')
 const libraryQuery = ref('')
 let reloading = false
 const loadingVfx = ref(false)
@@ -101,18 +102,21 @@ const bloomStrength = ref(0.75)
 const showGrid = ref(true)
 const showCharRef = ref(false)
 const recording = ref(false)
+const finishingRecording = ref(false)
 
 // Active VFX & Inspector
 const selectedMeta = ref<VfxCatalogItem | null>(null)
 const activePkg = ref<VfxPackage | null>(null)
+// An in-progress recording must remain stoppable even if the next selection has no preview.
+const canToggleRecording = computed(() => !finishingRecording.value && (recording.value || !!activePkg.value))
 const hierarchy = ref<VfxHierarchyItem[]>([])
 const selectedNodePath = ref('0')
 const propTab = ref<'params' | 'materials' | 'queue'>('params')
 
 const telemetry = reactive<VfxPlaybackTelemetry>({
   time: 0,
-  duration: 3,
-  playing: true,
+  duration: 0,
+  playing: false,
   speed: 1,
   loopOverride: true,
   totalParticles: 0,
@@ -127,9 +131,22 @@ const giaStatus = ref<GiaStatus | null>(null)
 const giaPkgName = ref('MiliastraVFX')
 const giaShowMarker = ref(false)
 const exportingGia = ref(false)
-const lastExport = ref<GiaExportResult | null>(null)
+const queuePackageName = computed(() => giaPkgName.value || 'MiliastraVFX')
+const completedExport = shallowRef<{
+  result: GiaExportResult
+  item: VfxCatalogItem | null
+  packageName: string
+  showMarker: boolean
+} | null>(null)
+const lastExport = computed(() => {
+  const done = completedExport.value
+  if (!done || done.showMarker !== giaShowMarker.value) return null
+  if (done.item ? done.item !== selectedMeta.value : done.packageName !== queuePackageName.value) return null
+  return done.result
+})
 const calEffectId = ref('')
 const calibrating = ref(false)
+const giaBusy = computed(() => calibrating.value || exportingGia.value)
 
 function notify(text: string, error = false) {
   const id = nextToastId++
@@ -183,6 +200,7 @@ async function fetchCatalog(append = false) {
   catalogRequest?.abort()
   const request = catalogRequest = new AbortController()
   loadingList.value = true
+  catalogError.value = ''
   try {
     const res = await vfxApi.catalog({
       q: query.value,
@@ -200,7 +218,15 @@ async function fetchCatalog(append = false) {
     items.value = append ? [...items.value, ...res.items] : res.items
     return true
   } catch (err) {
-    if (!request.signal.aborted) notify(String((err as Error).message || err), true)
+    if (request.signal.aborted) return
+    if (append) {
+      notify(messageOf(err), true)
+    } else {
+      // The previous rows belong to a different query and cannot supply a pagination offset.
+      items.value = []
+      totalCount.value = 0
+      catalogError.value = messageOf(err) || '本机服务连接失败'
+    }
   } finally {
     if (!request.signal.aborted) loadingList.value = false
   }
@@ -277,11 +303,15 @@ function toggleFav(item: VfxCatalogItem) {
 }
 
 let queueWrites = Promise.resolve(true)
+let pendingQueueWrites = 0
+let discardQueueOnLeave = false
 const queueError = ref('')
 const retryingQueue = ref(false)
 const axisDrafts = reactive<Record<string, string>>({})
 const axisKey = (uid: string, field: string, axis: number) => `${uid}:${field}:${axis}`
 function editQueue(change: (rows: VfxQueueItem[]) => void, message?: string) {
+  pendingQueueWrites++
+  discardQueueOnLeave = false
   queueWrites = queueWrites.then(async () => {
     const next = structuredClone(toRaw(queue.value))
     try {
@@ -290,7 +320,7 @@ function editQueue(change: (rows: VfxQueueItem[]) => void, message?: string) {
       notify((err as Error).message, true)
       return !queueError.value
     }
-    lastExport.value = null
+    if (!completedExport.value?.item) completedExport.value = null
     try {
       const res = await vfxApi.saveQueue(next)
       queue.value = res.queue
@@ -304,7 +334,7 @@ function editQueue(change: (rows: VfxQueueItem[]) => void, message?: string) {
       notify(`队列保存失败：${queueError.value}`, true)
       return false
     }
-  })
+  }).finally(() => { pendingQueueWrites-- })
   return queueWrites
 }
 
@@ -364,12 +394,17 @@ async function flushVfxEdits() {
   while (true) {
     const queueSave = queueWrites, favoriteSave = favoriteWrites
     const saved = await Promise.all([queueSave, favoriteSave])
-    if (queueSave === queueWrites && favoriteSave === favoriteWrites) return saved.every(Boolean)
+    if (queueSave === queueWrites && favoriteSave === favoriteWrites)
+      return saved.every(Boolean) && !recording.value && !giaBusy.value
   }
 }
 
 async function goHome() {
-  if (!await flushVfxEdits() && !window.confirm('特效队列或收藏未能保存。仍要返回首页吗？')) return
+  const saved = await flushVfxEdits()
+  if (recording.value) return notify(finishingRecording.value ? '正在保存视频，请稍候' : '请先停止录制并保存视频', true)
+  if (giaBusy.value) return notify('请等待 GIA 校准或导出完成', true)
+  if (!saved && !window.confirm('特效队列或收藏未能保存。仍要返回首页吗？')) return
+  discardQueueOnLeave = !saved
   window.location.assign('/')
 }
 
@@ -382,40 +417,32 @@ function closeExportDialog() {
 }
 
 async function exportCurrentOrQueue(singleOnly: boolean) {
-  if (!singleOnly && !await queueWrites) return
-  if (exportingGia.value) return
-  const list: VfxQueueItem[] = singleOnly
-    ? selectedMeta.value
-      ? [{
-          uid: 'single',
-          effectName: selectedMeta.value.effectName,
-          id: selectedMeta.value.id,
-          name: selectedMeta.value.name,
-          position: [0, 0, 0],
-          rotation: [0, 0, 0],
-          scale: [1, 1, 1],
-        }]
-      : []
-    : queue.value
-
-  if (!list.length) {
-    notify('请先选择特效或将其加入 GIA 队列', true)
-    return
-  }
+  if (giaBusy.value || disposed) return
+  const item = singleOnly ? selectedMeta.value : null
+  if (singleOnly && !item) return notify('请先选择特效', true)
+  const queueSave = queueWrites
+  const packageName = item ? `${item.name}_${item.id}` : queuePackageName.value
+  const showMarker = giaShowMarker.value
   exportingGia.value = true
-  lastExport.value = null
   try {
-    const pkgName = singleOnly && selectedMeta.value
-      ? `${selectedMeta.value.name}_${selectedMeta.value.id}`
-      : giaPkgName.value || 'MiliastraVFX'
-    const res = await vfxApi.exportGia({
-      items: list,
-      packageName: pkgName,
-      showMarker: giaShowMarker.value,
-    })
-    lastExport.value = res
+    if (!item) {
+      if (!await queueSave || disposed) return
+      // The dialog can be closed while the last coordinate edit is being saved.
+      if (queueSave !== queueWrites || packageName !== queuePackageName.value || showMarker !== giaShowMarker.value) {
+        return notify('队列或导出选项已更改，请确认后重新导出', true)
+      }
+      if (!queue.value.length) return notify('请先将特效加入 GIA 队列', true)
+    }
+    const items: VfxQueueItem[] = item ? [{
+      uid: 'single', effectName: item.effectName, id: item.id, name: item.name,
+      position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+    }] : queue.value
+    completedExport.value = null
+    const res = await vfxApi.exportGia({ items, packageName, showMarker })
+    if (disposed) return
+    if (item || queueSave === queueWrites) completedExport.value = { result: res, item, packageName, showMarker }
     const mode = res.nativeEffectComponentInjected ? '已写入特效组件' : '仅静态锚点，特效清单见 ZIP'
-    notify(`已导出 ${res.giaFile}（${mode}）`)
+    notify(lastExport.value ? `已导出 ${res.giaFile}（${mode}）` : `已导出 ${res.giaFile}，未包含后续更改`)
     const a = document.createElement('a')
     a.href = res.giaUrl
     a.download = res.giaFile
@@ -431,7 +458,7 @@ async function onCalibrateFile(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (!file || giaBusy.value) return
   const eid = Number(calEffectId.value)
   if (!Number.isInteger(eid) || eid <= 0) {
     notify('请先输入样本中挂接的已知特效 ID（正整数）', true)
@@ -445,6 +472,7 @@ async function onCalibrateFile(e: Event) {
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
     const res = await vfxApi.calibrateGia(eid, btoa(bin))
     giaStatus.value = res.giaStatus
+    completedExport.value = null
     notify('原生特效组件校准成功！后续导出的 .gia 将直接注入原生特效组件')
   } catch (err) {
     notify(`校准失败: ${(err as Error).message}`, true)
@@ -497,11 +525,13 @@ function copyText(text: string, label: string) {
 }
 
 function togglePlay() {
+  if (!activePkg.value) return
   telemetry.playing = !telemetry.playing
   engine?.setPlaying(telemetry.playing)
 }
 
 function restartPlay() {
+  if (!activePkg.value) return
   engine?.restart()
   telemetry.playing = true
 }
@@ -559,7 +589,7 @@ function toggleNodeVis(item: VfxHierarchyItem) {
 }
 
 function capturePng() {
-  if (!engine) return
+  if (!engine || !activePkg.value) return
   const url = engine.capturePngDataUrl()
   const a = document.createElement('a')
   a.href = url
@@ -568,32 +598,67 @@ function capturePng() {
   notify('已保存当前帧 PNG 截图')
 }
 
+function releaseRecorder() {
+  if (mediaRecorder) {
+    mediaRecorder.ondataavailable = mediaRecorder.onstop = mediaRecorder.onerror = null
+    for (const track of mediaRecorder.stream.getTracks()) track.stop()
+    mediaRecorder = null
+  }
+  recording.value = finishingRecording.value = false
+}
+
 function toggleRecordWebm() {
-  if (!engine) return
-  if (recording.value && mediaRecorder) {
-    mediaRecorder.stop()
-    recording.value = false
-    return
+  if (!engine || !canToggleRecording.value) return
+  let stream: MediaStream | undefined
+  try {
+    if (mediaRecorder) {
+      // stop() returns before the final dataavailable and stop events arrive.
+      finishingRecording.value = true
+      if (mediaRecorder.state !== 'inactive') mediaRecorder.stop()
+      return
+    }
+    const chunks: Blob[] = []
+    const filename = safeName(selectedMeta.value?.effectName || 'vfx') + '.webm'
+    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm'
+    stream = engine.getCanvas().captureStream(60)
+    mediaRecorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 })
+    mediaRecorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data) }
+    mediaRecorder.onerror = () => {
+      releaseRecorder()
+      notify('WebM 录制中断，请重新录制', true)
+    }
+    mediaRecorder.onstop = () => {
+      releaseRecorder()
+      if (!chunks.length) return notify('未录制到视频帧，请重新录制', true)
+      download(new Blob(chunks), filename, 'video/webm')
+      notify('已导出 60fps WebM 视频')
+    }
+    // Stream chunks as frames arrive. Without a timeslice Edge can emit a
+    // nonempty WebM header even when stopped before encoding the first frame.
+    mediaRecorder.start(250)
+    recording.value = true
+    engine.restart()
+    notify('开始录制 60fps WebM...')
+  } catch (err) {
+    if (!mediaRecorder) stream?.getTracks().forEach(track => track.stop())
+    releaseRecorder()
+    notify('WebM 录制失败：' + messageOf(err), true)
   }
-  const stream = engine.getCanvas().captureStream(60)
-  recordedChunks = []
-  const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm'
-  mediaRecorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 })
-  mediaRecorder.ondataavailable = (ev) => { if (ev.data.size > 0) recordedChunks.push(ev.data) }
-  mediaRecorder.onstop = () => {
-    const blob = new Blob(recordedChunks, { type: 'video/webm' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${selectedMeta.value?.effectName || 'vfx'}.webm`
-    a.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 5000)
-    notify('已导出 60fps WebM 视频')
-  }
-  mediaRecorder.start()
-  recording.value = true
-  engine.restart()
-  notify('开始录制 60fps WebM...')
+}
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  // Reload can happen before a number input fires change, or while a save is queued.
+  const draftChanged = queue.value.some(row => (['position', 'scale'] as const).some(field =>
+    row[field].some((value, axis) => {
+      const draft = axisDrafts[axisKey(row.uid, field, axis)]
+      return draft !== undefined && (draft === '' || Number(draft) !== value)
+    }),
+  ))
+  const unsaved = pendingQueueWrites || draftChanged || (queueError.value && !discardQueueOnLeave)
+  discardQueueOnLeave = false
+  if (!recording.value && !giaBusy.value && !unsaved) return
+  event.preventDefault()
+  event.returnValue = ''
 }
 
 function onKeyDown(e: KeyboardEvent) {
@@ -612,6 +677,16 @@ function renderModeLabel(m?: number) {
   return ['公告板', '拉伸公告板', '水平公告板', '垂直公告板', '3D网格', '无渲染'][m ?? 0] ?? String(m)
 }
 
+function durationLabel(seconds: VfxCatalogItem['duration'], compact = false) {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return '时长未知'
+  return `${compact ? seconds.toFixed(1) : seconds}s`
+}
+
+function costLabel(item: VfxCatalogItem, digits: number) {
+  const memory = item.memoryCost == null ? '—' : `${(item.memoryCost / 1024).toFixed(digits)} KB`
+  return `${item.loadCost ?? '—'} / ${memory}`
+}
+
 function blendLabel(floats: Record<string, number>) {
   const dst = Math.round(floats._DstBlendMode ?? floats._DstBlend ?? 10)
   return dst === 1 ? 'Additive 加法' : 'AlphaBlend 混合'
@@ -627,6 +702,7 @@ function colorCss(c?: number[]) {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('beforeunload', beforeUnload)
   window.flushStudioForClose = flushVfxEdits
   if (canvasHost.value) {
     engine = new VfxViewportEngine(canvasHost.value, (t) => {
@@ -642,6 +718,7 @@ onMounted(async () => {
     boot.value = b
     favorites.value = b.favorites || []
     queue.value = b.queue || []
+    if (b.stateWarning) notify(b.stateWarning, true)
     giaStatus.value = b.giaStatus
     await fetchCatalog(false)
     const firstPlayable = items.value.find((x) => x.hasVfx) || items.value[0]
@@ -658,6 +735,8 @@ onUnmounted(() => {
   catalogRequest?.abort()
   effectRequest?.abort()
   window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('beforeunload', beforeUnload)
+  releaseRecorder()
   engine?.dispose()
   engine = null
 })
@@ -684,7 +763,7 @@ onUnmounted(() => {
     </div>
     <div class="project-title">
       <i class="dot" :class="{ dirty: queue.length > 0 }"></i>
-      <input v-model="giaPkgName" aria-label="导出包名称" maxlength="120" />
+      <input v-model="giaPkgName" :disabled="exportingGia" aria-label="导出包名称" maxlength="120" />
       <span id="save-state" v-if="boot">
         千星 {{ boot.gameVersion }} · {{ boot.stats.readyEffects }}/{{ boot.stats.totalEffects }} 实时特效
       </span>
@@ -698,8 +777,8 @@ onUnmounted(() => {
 
   <div id="vfx-file-menu" popover class="studio-menu" role="menu">
     <button role="menuitem" @click="reloadLibrary"><StudioIcon name="layers" />刷新本地特效库</button>
-    <button role="menuitem" @click="capturePng"><StudioIcon name="export" />保存当前帧 PNG</button>
-    <button role="menuitem" @click="toggleRecordWebm"><StudioIcon name="clock" />{{ recording ? '停止录制 WebM' : '录制 60fps WebM' }}</button>
+    <button role="menuitem" :disabled="!activePkg" @click="capturePng"><StudioIcon name="export" />保存当前帧 PNG</button>
+    <button role="menuitem" :disabled="!canToggleRecording" @click="toggleRecordWebm"><StudioIcon name="clock" />{{ recording ? '停止录制 WebM' : '录制 60fps WebM' }}</button>
     <hr />
     <button role="menuitem" @click="openExportDialog"><StudioIcon name="download" />导出千星 GIA...</button>
   </div>
@@ -766,13 +845,13 @@ onUnmounted(() => {
           <button :disabled="!selectedMeta" @click="selectedMeta && addToQueue(selectedMeta)">
             <StudioIcon name="plusCircle" />加入 GIA
           </button>
-          <button :disabled="!selectedMeta" @click="exportCurrentOrQueue(true)">
+          <button :disabled="!selectedMeta || giaBusy" @click="exportCurrentOrQueue(true)">
             <StudioIcon name="download" />单特效导出
           </button>
-          <button @click="capturePng">
+          <button :disabled="!activePkg" @click="capturePng">
             <StudioIcon name="export" />截图 PNG
           </button>
-          <button :class="{ active: recording }" @click="toggleRecordWebm">
+          <button :class="{ active: recording }" :disabled="!canToggleRecording" @click="toggleRecordWebm">
             <StudioIcon name="clock" />{{ recording ? '停止录制' : '录制视频' }}
           </button>
         </div>
@@ -806,8 +885,8 @@ onUnmounted(() => {
       </div>
       <div class="ribbon-group">
         <div class="commands">
-          <button @click="capturePng"><StudioIcon name="export" />PNG 截图</button>
-          <button :class="{ active: recording }" @click="toggleRecordWebm">
+          <button :disabled="!activePkg" @click="capturePng"><StudioIcon name="export" />PNG 截图</button>
+          <button :class="{ active: recording }" :disabled="!canToggleRecording" @click="toggleRecordWebm">
             <StudioIcon name="clock" />{{ recording ? '停止录制' : '60fps WebM' }}
           </button>
         </div>
@@ -866,7 +945,7 @@ onUnmounted(() => {
           <div id="selection-toolbar" v-if="selectedMeta">
             <span data-icon="sun"><StudioIcon name="sun" /></span>
             <span id="selection-label">
-              {{ selectedMeta.name }} · #{{ selectedMeta.id }} · {{ selectedMeta.isLoop ? '循环' : `${selectedMeta.duration}s` }}
+              {{ selectedMeta.name }} · #{{ selectedMeta.id }} · {{ selectedMeta.isLoop ? '循环' : durationLabel(selectedMeta.duration) }}
             </span>
           </div>
 
@@ -1060,7 +1139,7 @@ onUnmounted(() => {
                     <div class="card-name" :title="item.name">{{ item.name }}</div>
                     <div class="card-desc" :title="item.effectName">{{ item.effectName }}</div>
                     <div class="card-meta">
-                      <span class="card-size">{{ item.isLoop ? '循环' : `${item.duration.toFixed(1)}s` }}</span>
+                      <span class="card-size">{{ item.isLoop ? '循环' : durationLabel(item.duration, true) }}</span>
                       <span class="card-id">#{{ item.id }}</span>
                       <span class="unbound-tag" v-if="!item.hasVfx">仅图标</span>
                     </div>
@@ -1091,13 +1170,19 @@ onUnmounted(() => {
               </div>
 
               <div v-if="!items.length && !loadingList" class="toolbox-empty">
-                <template v-if="boot && !boot.stats.available">
+                <template v-if="catalogError">
+                  <p role="alert">特效列表加载失败，{{ catalogError }}</p>
+                  <div class="empty-actions">
+                    <button @click="fetchCatalog(false)">重新加载</button>
+                  </div>
+                </template>
+                <template v-else-if="boot && !boot.stats.available">
                   <p>未检测到本地 VFX 特效库</p>
                   <small style="max-width:420px;text-align:center;line-height:1.6;">
                     请将 VFX 素材目录放置于工作区 <code>vfx_library/</code>（包含 <code>catalog.json</code>、<code>effects/</code>、<code>textures/</code>、<code>meshes/</code>、<code>thumbs/</code>），或在 <code>config.local.json</code> 中设置 <code>vfxRoot</code> 后点击刷新。
                   </small>
                   <div class="empty-actions">
-                    <button class="primary" @click="emit('request-install')">
+                    <button class="primary" :disabled="recording || giaBusy" @click="emit('request-install')">
                       <StudioIcon name="download" />下载并安装特效库 (65.5 MB)
                     </button>
                     <button @click="reloadLibrary">刷新特效库</button>
@@ -1118,7 +1203,7 @@ onUnmounted(() => {
             <div class="detail-preview">
               <img v-if="selectedMeta.thumbUrl" :src="selectedMeta.thumbUrl + libraryQuery" :alt="selectedMeta.name" />
               <StudioIcon v-else name="sun" />
-              <span class="detail-badge">{{ selectedMeta.isLoop ? '循环特效' : `${selectedMeta.duration}s 单次` }}</span>
+              <span class="detail-badge">{{ selectedMeta.isLoop ? '循环特效' : `${durationLabel(selectedMeta.duration)} 单次` }}</span>
             </div>
             <div class="detail-head">
               <h3>{{ selectedMeta.name }}</h3>
@@ -1129,7 +1214,7 @@ onUnmounted(() => {
             <dl class="detail-specs">
               <div><dt>官方 ID</dt><dd>#{{ selectedMeta.id }}</dd></div>
               <div><dt>来源分类</dt><dd>{{ selectedMeta.sourceGroup }}</dd></div>
-              <div><dt>负荷 / 内存</dt><dd>{{ selectedMeta.loadCost }} / {{ (selectedMeta.memoryCost / 1024).toFixed(0) }}KB</dd></div>
+              <div><dt>负荷 / 内存</dt><dd>{{ costLabel(selectedMeta, 0) }}</dd></div>
               <div><dt>缩放建议</dt><dd>{{ selectedMeta.notRecommendedScale ? '不建议缩放' : '支持缩放' }}</dd></div>
             </dl>
             <div class="detail-tags" v-if="selectedMeta.tags?.length">
@@ -1231,8 +1316,8 @@ onUnmounted(() => {
             <div class="prop-row"><span class="prop-label">中文名称</span><span class="prop-value">{{ selectedMeta.name }}</span></div>
             <div class="prop-row"><span class="prop-label">官方 ID</span><span class="prop-value">#{{ selectedMeta.id }}</span></div>
             <div class="prop-row"><span class="prop-label">内部名</span><span class="prop-value">{{ selectedMeta.effectName }}</span></div>
-            <div class="prop-row"><span class="prop-label">时长 / 循环</span><span class="prop-value">{{ selectedMeta.isLoop ? '循环常驻' : `${selectedMeta.duration}s 单次` }}</span></div>
-            <div class="prop-row"><span class="prop-label">负荷 / 内存</span><span class="prop-value">{{ selectedMeta.loadCost }} / {{ (selectedMeta.memoryCost / 1024).toFixed(1) }} KB</span></div>
+            <div class="prop-row"><span class="prop-label">时长 / 循环</span><span class="prop-value">{{ selectedMeta.isLoop ? '循环常驻' : `${durationLabel(selectedMeta.duration)} 单次` }}</span></div>
+            <div class="prop-row"><span class="prop-label">负荷 / 内存</span><span class="prop-value">{{ costLabel(selectedMeta, 1) }}</span></div>
           </details>
 
           <details open v-if="selectedNodeData">
@@ -1352,7 +1437,7 @@ onUnmounted(() => {
       <span id="load-status" v-if="boot">特效库 {{ boot.stats.readyEffects }}/{{ boot.stats.totalEffects }} 就绪</span>
       <span id="render-stats">FPS {{ telemetry.fps }} · 粒子 {{ telemetry.totalParticles }} · 发射器 {{ telemetry.emitterCount }}</span>
       <span v-if="recording" style="color:var(--studio-error);display:inline-flex;align-items:center;gap:4px;">
-        <span class="vfx-rec-dot"></span>正在录制 WebM
+        <span class="vfx-rec-dot"></span>{{ finishingRecording ? '正在保存视频' : '正在录制 WebM' }}
       </span>
     </div>
     <div>
@@ -1376,19 +1461,19 @@ onUnmounted(() => {
         导出可见占位方块
         <small>关闭时将导出隐藏锚点实体（不遮挡特效画面），并在同目录 ZIP 内附带完整特效 ID 清单</small>
       </span>
-      <input type="checkbox" role="switch" v-model="giaShowMarker" />
+      <input type="checkbox" role="switch" v-model="giaShowMarker" :disabled="exportingGia" />
     </label>
 
     <div class="export-file">
       <span data-icon="meshpart"><StudioIcon name="meshpart" /></span>
       <span class="export-name">{{ selectedMeta ? `单特效：${selectedMeta.name} (#${selectedMeta.id})` : '未选中特效' }}</span>
-      <button class="secondary" :disabled="!selectedMeta || exportingGia" @click="exportCurrentOrQueue(true)">导出当前</button>
+      <button class="secondary" :disabled="!selectedMeta || giaBusy" @click="exportCurrentOrQueue(true)">导出当前</button>
     </div>
 
     <div class="export-file">
       <span data-icon="meshpart"><StudioIcon name="meshpart" /></span>
-      <span class="export-name">队列包：{{ giaPkgName }}.gia（{{ queue.length }} 项）</span>
-      <button class="primary" :disabled="!queue.length || exportingGia || !!queueError" @click="exportCurrentOrQueue(false)">保存 GIA</button>
+      <span class="export-name">队列包：{{ queuePackageName }}.gia（{{ queue.length }} 项）</span>
+      <button class="primary" :disabled="!queue.length || giaBusy || !!queueError" @click="exportCurrentOrQueue(false)">保存 GIA</button>
     </div>
 
     <div v-if="queueError" class="export-file" role="alert">
@@ -1408,11 +1493,11 @@ onUnmounted(() => {
       在千星编辑器中给空实体挂接 1 个已知 ID 的特效并导出 <code>.gia</code>。输入该 ID 并选择样本后，请在千星编辑器中验证导出效果。
     </p>
     <div style="display:flex;gap:6px;margin-top:8px;align-items:center;">
-      <input v-model="calEffectId" placeholder="样本特效 ID（如 6）" style="width:140px;height:28px;padding:4px 8px;" />
+      <input v-model="calEffectId" :disabled="giaBusy" placeholder="样本特效 ID（如 6）" style="width:140px;height:28px;padding:4px 8px;" />
       <label class="vfx-cal-btn">
         <span data-icon="import"><StudioIcon name="import" /></span>
         <span>{{ calibrating ? '正在校准...' : '选择千星样本 .gia 自动校准' }}</span>
-        <input type="file" accept=".gia" hidden @change="onCalibrateFile" />
+        <input type="file" accept=".gia" hidden :disabled="giaBusy" @change="onCalibrateFile" />
       </label>
     </div>
 

@@ -36,6 +36,22 @@ def slot(core, field, kind, payload):
     return None
 
 
+def decoration_ids(core):
+    # Repeated integer fields can mix several packed chunks and single values.
+    # Read them in wire order before appending any owner-inferred children.
+    ids = []
+    for field in slot(core, 5, 40, 50) or ():
+        if field.number != 501:
+            continue
+        if field.wire_type == 2:
+            ids.extend(w.decode_packed_varints(field.value))
+        elif field.wire_type == 0:
+            ids.append(field.value)
+        else:
+            raise ValueError('GIA 装饰物编号列表格式无效')
+    return ids
+
+
 def vector(fields, number, scale=False):
     data = w.first_bytes(fields, number)
     if data is None:
@@ -114,8 +130,26 @@ def appearance(core, field, defaults=None):
     return result
 
 
-def world_trs(native, template_id=None):
-    matrix, position = reflected_affine(native, template_id)
+def _flattened_appearance(parent, child):
+    """Preserve the effective appearance when a decoration loses its parent."""
+    result = dict(child)
+    for flag, fields in (
+        ('colorOverrideDecorations', ('rgb', 'opacity', 'colorMode')),
+        ('materialOverrideDecorations', ('customMaterialEnabled', 'fillMaterial')),
+        ('finishOverrideDecorations', ('customFinishEnabled', 'metallic', 'smoothness', 'finishMode')),
+    ):
+        if parent.get(flag):
+            for key in fields:
+                if key in parent:
+                    result[key] = parent[key]
+                else:
+                    # Default modes are omitted, so clear a child's multiply/add.
+                    result.pop(key, None)
+    return result
+
+
+def world_trs(native, template_id=None, *, parent_template_id=None):
+    matrix, position = reflected_affine(native, template_id, parent_template_id=parent_template_id)
     try:
         trs = decompose((matrix, position))
     except ValueError:
@@ -209,10 +243,26 @@ def _read_gia(blob, catalog, filename):
     if (size, magic, kind, payload_size, blob[-4:]) != (len(blob)-4, 0x326, 3, len(blob)-24, b'\0\0\x06\x79'):
         raise ValueError('GIA 文件长度或头尾标记错误')
     top = w.parse_fields(blob[20:-4])
-    name = PureWindowsPath(string(top, 3)).stem or PureWindowsPath(filename or '').stem
-    name = re.sub(r'^(?:静态|装饰|动态)(?:V\d+(?:\.\d+)*)?·', '', name)
+    # Both Studio writers embed a generated\<title>.gia path and literal labels.
+    # Legacy prefixes can also be part of a user name, e.g. 小镇·2026·西门.
+    source_path = PureWindowsPath(string(top, 3))
+    studio_labels = source_path.parent == PureWindowsPath('generated')
+    name = source_path.stem
+    if not studio_labels:
+        name = re.sub(r'^(?:静态|装饰|动态)(?:V\d+(?:\.\d+)*)?·', '', name)
+    if not name:
+        name = PureWindowsPath(filename or '').stem
     scene = empty(name or '导入场景')
     scene['settings']['atmosphere'] = 'daylight'
+
+    def asset_label(asset):
+        # Legacy prefixes belong to asset labels. A fallback name from the
+        # object's naming component is literal, even when it contains a year.
+        label = string(asset, 3)
+        if not studio_labels:
+            label = re.sub(r'^.*?·\s*\d{4}\s*·\s*|^静(?:V\d+(?:\.\d+)*)?·', '', label)
+        return label
+
     prefabs, decorations, owned = {}, {}, defaultdict(list)
     for asset in messages(top, 2):
         ident = w.first_varint(message(asset, 1), 4)
@@ -221,7 +271,7 @@ def _read_gia(blob, catalog, filename):
             key = ident or w.first_varint(core, 1)
             if key in prefabs:
                 raise ValueError('GIA 预制体编号重复，无法确定模板引用')
-            prefabs[key] = (w.first_varint(core, 2), string(asset, 3), appearance(core, 7))
+            prefabs[key] = (w.first_varint(core, 2), asset_label(asset), appearance(core, 7))
         elif w.first_bytes(asset, 21) is not None:
             core = message(message(asset, 21), 1)
             did = ident or w.first_varint(core, 1)
@@ -229,27 +279,22 @@ def _read_gia(blob, catalog, filename):
             owned[owner].append(did)
             if (owner, did) in decorations:
                 raise ValueError('GIA 同一父实体的装饰物编号重复')
-            decorations[owner, did] = (w.first_varint(core, 2), string(asset, 3), transform(core, 5), appearance(core, 5))
+            dec_name = asset_label(asset) or string(slot(core, 4, 1, 11) or [], 1)
+            decorations[owner, did] = (w.first_varint(core, 2), dec_name, transform(core, 5), appearance(core, 5))
 
     occurrences = defaultdict(int)
-    def build_item(ident, tid, name, matrix, display, *, is_decoration=False):
+    def build_item(ident, tid, name, matrix, display, *, parent_template_id=None):
         if not isinstance(tid, int) or not 0 < tid <= 0xffffffff:
             raise ValueError('GIA 物件缺少有效模板编号')
-        asset = catalog.by_template.get(tid)
-        if asset:
-            asset_id = asset['id']
-        else:
-            asset = catalog.by_id.get(str(tid)) or {}
-            # A numeric alias exports its own ID. A rebound primary ID exports
-            # its new binding, so retain the original native reference as a proxy.
-            if asset and asset['id'] != str(tid):
-                asset_id = str(tid)
-            else:
-                asset, asset_id = {}, f'template:{tid}'
-        clean_name = re.sub(r'^.*?·\s*\d{4}\s*·\s*|^静(?:V\d+(?:\.\d+)*)?·', '', name)
-        item = dict(id=ident, assetId=asset_id, name=clean_name or asset.get('name') or f'模板 {tid}',
-                    **world_trs(matrix, tid))
-        if not is_decoration:
+        # Prefer the exact native ID (including a shared model's alias) over
+        # another asset bound to it. A rebound primary may export a different ID.
+        asset = catalog.resolve_reference(str(tid))
+        if not asset or asset['templateId'] != tid:
+            asset = catalog.by_template.get(tid) or {}
+        asset_id = asset.get('id', f'template:{tid}')
+        item = dict(id=ident, assetId=asset_id, name=name or asset.get('name') or f'模板 {tid}',
+                    **world_trs(matrix, tid, parent_template_id=parent_template_id))
+        if parent_template_id is None:
             item['layer'] = layer_for(asset)
         else:
             item['visible'] = True
@@ -291,44 +336,50 @@ def _read_gia(blob, catalog, filename):
         parents.append((ident,asset,entity,core))
         parent_counts[ident] += 1
 
+    # A decoration's local transform cannot be restored without its declared host.
+    for owner, ids in owned.items():
+        if owner is not None and owner not in parent_counts:
+            raise ValueError(f'GIA 装饰物 {ids[0]} 引用了缺失的父实体 {owner}')
     ambiguous = {(owner,did) for owner,did in decorations if owner is not None and parent_counts[owner] > 1}
     resolved = set()
     for ident,asset,entity,core in parents:
         ref = w.first_varint(message(core, 2), 1)
         prefab_tid, prefab_name, defaults = prefabs.get(ref, (ref, '', {}))
         tid = w.first_varint(entity, 4) or w.first_varint(core, 8) or prefab_tid
-        name = string(asset, 3) or string(slot(core, 5, 1, 11) or [], 1) or prefab_name
+        naming = slot(core, 5, 1, 11) or []
+        name = asset_label(asset) or string(naming, 1) or prefab_name
         trs = transform(core, 6)
         matrix = native_affine(trs)
-        listed = w.decode_packed_varints(w.first_bytes(slot(core, 5, 40, 50) or [], 501) or b'')
+        listed = decoration_ids(core)
         inferred = owned[ident] if ident is not None and parent_counts[ident] == 1 else []
         children = dict.fromkeys(listed + inferred)
-        is_wrapper = bool(children) and tid == 10005018 and max(trs['scale']) <= .02
+        # Legacy decoration exports shrink a dynamic parent. Static models can
+        # legitimately have the same scale and template, with local children.
+        flatten_children = w.first_varint(naming, 2) != 1 and max(trs['scale']) <= .02
+        is_wrapper = bool(children) and tid == 10005018 and flatten_children
+        parent_display = appearance(core, 6, defaults)
         parent_node = None
         if not is_wrapper:
-            parent_node = emit(f'entity_{ident}', tid, name, matrix, appearance(core, 6, defaults))
+            parent_node = emit(f'entity_{ident}', tid, name, matrix, parent_display)
         attached = []
-        dec_occ = defaultdict(int)
         for did in children:
-            if (ident,did) in ambiguous:
-                if (ident,did) in resolved:
-                    raise ValueError('GIA 装饰物的父实体编号有歧义')
-                resolved.add((ident,did))
-            decoration = decorations.get((ident, did)) or decorations.get((None, did))
+            key = (ident, did) if (ident, did) in decorations else (None, did)
+            decoration = decorations.get(key)
             if decoration is None:
                 raise ValueError('GIA 父实体引用了缺失的装饰物')
+            if key in resolved:
+                raise ValueError('GIA 装饰物的父实体编号有歧义')
+            resolved.add(key)
             dec_tid, dec_name, local, display = decoration
-            if parent_node is not None and max(trs['scale']) > .02:
+            if not flatten_children:
                 dec_id = f'dec_{did}'
-                dec_occ[dec_id] += 1
-                if dec_occ[dec_id] > 1:
-                    dec_id = f'{dec_id}_{dec_occ[dec_id]}'
-                attached.append(build_item(dec_id, dec_tid, dec_name, native_affine(local), display, is_decoration=True))
+                attached.append(build_item(dec_id, dec_tid, dec_name, native_affine(local), display, parent_template_id=tid))
             else:
-                emit(f'dec_{did}', dec_tid, dec_name, native_affine(local, matrix), display)
+                emit(f'dec_{did}', dec_tid, dec_name, native_affine(local, matrix),
+                     _flattened_appearance(parent_display, display))
         if attached and parent_node is not None:
             parent_node['decorations'] = attached
-    if resolved != ambiguous:
+    if ambiguous - resolved:
         raise ValueError('GIA 装饰物的父实体编号有歧义')
     if not parents and 'terrain' not in scene:
         raise ValueError('GIA 中没有可导入的场景实体或地形')

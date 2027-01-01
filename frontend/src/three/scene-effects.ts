@@ -948,12 +948,14 @@ export function terrainRenderer(
 ) {
   let generation = 0,
     terrain: TerrainData | null = null,
+    terrainCatalog: CatalogAsset[] | undefined,
     currentBuild = Promise.resolve()
   const cleanup: (() => void)[] = []
   function update(next: TerrainData | null, catalog: CatalogAsset[]) {
     group.visible = !!next && next.visible !== false
-    if (next === terrain) return currentBuild
+    if (next === terrain && (!next || catalog === terrainCatalog)) return currentBuild
     terrain = next
+    terrainCatalog = next ? catalog : undefined
     const token = ++generation
     group.clear()
     cleanup.splice(0).forEach((dispose) => dispose())

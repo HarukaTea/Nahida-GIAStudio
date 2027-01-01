@@ -7,8 +7,7 @@ import collections,datetime,hashlib,json,math,secrets,struct,sys,zipfile
 from pathlib import Path
 from urllib.parse import quote
 from .scene import flatten,validate
-from .math3d import affine
-from .coordinates import native_affine,native_object,reflected_affine
+from .coordinates import check_affine_match,native_affine,native_object
 from .naming import export_label
 from .branding import TOOL,VERSION
 from .workspace import bundle_root
@@ -116,16 +115,9 @@ def _check(blob,expected,expected_space):
             if dec['custom_color_enabled']:
                 rgb=obj['color']['rgb'];rgb=(rgb[0]<<16)|(rgb[1]<<8)|rgb[2]
                 if dec['color']!=rgb:raise ValueError('GIA 颜色与场景不一致')
-            actual=native_affine(dec,native_affine(parents[dec['owner']]))
-            if expected_space=='editor':
-                actual=reflected_affine(actual,dec['template_id'])
-                wanted=affine(obj)
-            else:
-                wanted=native_affine(obj)
-            flat=lambda a:[*a[1],*[v for row in a[0] for v in row]]
-            for a,b in zip(flat(actual),flat(wanted)):
-                err=abs(a-b);max_error=max(max_error,err)
-                if err>max(0.0002,abs(b)*0.000002):raise ValueError('GIA 世界变换回读不一致')
+            err=check_affine_match(dec,obj,expected_editor=expected_space=='editor',
+                                   native_parent=native_affine(parents[dec['owner']]))
+            max_error=max(max_error,err)
     return dict(fileStructure='passed',nativeIdDomains='passed',parentChildLinks='passed',worldTransforms='passed' if expected is not None else 'not_checked',expectedCoordinateSpace=expected_space,coordinateConversion='passed' if expected is not None and expected_space=='editor' else 'not_checked',maxTransformError=max_error,parents=len(parents),components=len(decs),nativeEditorValidation='pending')
 
 LEGACY_IMPORT_STEPS='''NahidaGIAStudio 场景导入说明（旧动态装饰包装模式）
@@ -172,7 +164,7 @@ def export_scene(scene,catalog,directory,*,mode='static_entities',anti_z_fight=F
         raise ValueError('旧版导出模式无法保留实体挂接的装饰物，请使用静态实体导出')
     if anti_z_fight:
         from .anti_z_fight import optimize
-        relief=optimize(objects)
+        relief=optimize(objects,legacy_decorations=mode=='decorations')
     root=Path(directory);root.mkdir(parents=True,exist_ok=True)
     token=datetime.datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+secrets.token_hex(3)
     folder=root/token;folder.mkdir()
@@ -195,13 +187,22 @@ def export_scene(scene,catalog,directory,*,mode='static_entities',anti_z_fight=F
     if anti_z_fight:
         if mode=='static_entities':
             notes[1]='以防闪烁调整后的组件清单校验世界变换，保留原碰撞设置'
+        if total_decs:
+            notes.append('带装饰物的宿主参与共面检测。为保留装饰物的世界位置与尺寸，防闪烁优化不会移动或缩放这些宿主。未解决的共面情况见 antiZFight.remaining。')
         notes.append('拼模防闪烁仅调整导出组件，.nahidagia.json 保留原工程。报告索引从 1 开始，covered 表示重叠中心采样被遮挡。')
     if scene.get('terrain'):
         notes.append('地形保存在包内的 .nahidagia.json 工程中，原生 GIA 仅包含导出的物件')
     checks=check(gia.read_bytes(),objects,expected_space='editor')
     used={o['asset_id'] for o in objects}|{d['asset_id'] for o in objects for d in (o.get('decorations') or ())}
-    bindings=[dict(assetId=a['id'],name=a['name'],templateId=a['templateId']) for a in catalog.assets if a['id'] in used and a.get('userBinding')]
+    bound_ids = {catalog.by_id[key]['id'] for key in used
+                 if key in catalog.by_id and not catalog.is_template_alias(key)}
+    bindings=[dict(assetId=a['id'],name=a['name'],templateId=a['templateId']) for a in catalog.assets if a['id'] in bound_ids and a.get('userBinding')]
     report=dict(tool=TOOL,version=VERSION,exportMode=mode,sceneName=scene['name'],createdAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),visibleObjects=len([n for n in scene['nodes'] if n.get('visible',True)]),expandedComponents=len(objects)+total_decs,staticEntities=len(objects) if mode=='static_entities' else 0,dynamicEntities=len(group_records),decorationComponents=total_decs if mode=='static_entities' else len(objects),checks=checks,userBindings=bindings,sha256=hashlib.sha256(gia.read_bytes()).hexdigest(),groups=group_records,coordinates=dict(editor='Y_UP_RIGHT_HANDED',gia='Y_UP_LEFT_HANDED',mapping='position=(-x,y,z); Rz@Ry@Rx -> Ry@Rx@Rz; Mx@R@Mx (Mx@R@Mz for 10009004..10009007)'),notes=notes)
+    if total_decs:
+        report['coordinates']['attachmentMapping'] = (
+            'Local position = B(host) @ position, local rotation = B(host) @ R @ B(attachment). '
+            'B is Mz for 10009004..10009007 and Mx otherwise.'
+        )
     def save(filename,value):
         (folder/filename).write_text(json.dumps(value,ensure_ascii=False,indent=2),'utf-8')
     if anti_z_fight:

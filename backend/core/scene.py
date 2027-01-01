@@ -1,4 +1,5 @@
-import copy,json,math,re,uuid,threading
+import copy,json,math,re,shutil,uuid,threading
+from bisect import bisect_left, bisect_right
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,29 +71,42 @@ def validate_terrain(terrain):
     terrain.update(origin=origin, waterCount=water, landCount=len(cells)-water)
 
 
-def validate(scene,catalog):
+def validate(scene,catalog,*,allow_missing_assets=False):
     if not isinstance(scene,dict) or scene.get('schema') not in (SCHEMA,'maplemw/1'):raise ValueError(f'请打开 NahidaGIAStudio 工程（{SCHEMA}）')
     s=copy.deepcopy(scene);s['schema']=SCHEMA;defs=s.get('definitions',{})
     if not isinstance(defs,dict) or len(defs)>300:raise ValueError('自定义资产数量超出本工具预算')
     if not isinstance(s.get('nodes'),list) or len(s['nodes'])>MAX_NODES:raise ValueError(f'本工具单工程最多 {MAX_NODES} 个对象')
     seen=set()
+    def resolve_asset(item, *, is_decoration=False):
+        raw = item.get('assetId', '')
+        key = str(raw)
+        asset = catalog.by_id.get(key)
+        if asset is not None:
+            return key, bool(asset.get('primitive'))
+        if native_template(key) is not None or (not is_decoration and key in defs):
+            return key, False
+        # A saved model or primitive alias may be unavailable until the library
+        # is installed. Preserve its ID and color, but still validate their format.
+        if (allow_missing_assets and type(raw) in (str, int) and key.strip()
+                and key not in defs and not key.startswith('template:')):
+            return key, True
+        raise ValueError(('未找到装饰物资产：' if is_decoration else '未找到资产：') + key)
+
     def decoration(d):
         if not isinstance(d,dict):raise ValueError('装饰物必须为对象')
         if not isinstance(d.get('id'),str) or not d['id'] or len(d['id'])>100:raise ValueError('装饰物缺少唯一标识')
-        a=str(d.get('assetId',''))
-        if a not in catalog.by_id and native_template(a) is None:raise ValueError('未找到装饰物资产：'+a)
+        a, allow_color = resolve_asset(d, is_decoration=True)
         d['assetId']=a;d['name']=str(d.get('name',catalog.by_id.get(a,{}).get('name',a)))[:160]
         d['position']=vec(d.get('position'),[0,0,0]);d['rotation']=vec(d.get('rotation'),[0,0,0]);d['scale']=vec(d.get('scale'),[1,1,1],True)
         d['visible']=bool(d.get('visible',True))
         if type(d.get('collision',True)) is not bool:raise ValueError('碰撞须为布尔值')
         if type(d.get('climb',False)) is not bool:raise ValueError('攀爬须为布尔值')
-        validate_appearance(d, is_primitive=bool(catalog.by_id.get(a,{}).get('primitive')))
+        validate_appearance(d, is_primitive=allow_color)
 
     def node(n):
         if not isinstance(n,dict):raise ValueError('物件必须为对象')
         if not isinstance(n.get('id'),str) or not n['id'] or len(n['id'])>100:raise ValueError('物件缺少唯一标识')
-        a=str(n.get('assetId',''))
-        if a not in catalog.by_id and a not in defs and native_template(a) is None:raise ValueError('未找到资产：'+a)
+        a, allow_color = resolve_asset(n)
         n['assetId']=a;n['name']=str(n.get('name',catalog.by_id.get(a,{}).get('name',a)))[:160]
         n['position']=vec(n.get('position'),[0,0,0]);n['rotation']=vec(n.get('rotation'),[0,0,0]);n['scale']=vec(n.get('scale'),[1,1,1],True)
         n['visible']=bool(n.get('visible',True));n['locked']=bool(n.get('locked',False));n['layer']=str(n.get('layer','场景'))[:80]
@@ -100,7 +114,7 @@ def validate(scene,catalog):
         if type(n.get('climb',False)) is not bool:raise ValueError('攀爬须为布尔值')
         if n.get('modelVisible') is None:n.pop('modelVisible',None)
         elif type(n['modelVisible']) is not bool:raise ValueError('模型可见须为布尔值')
-        validate_appearance(n, is_primitive=bool(catalog.by_id.get(a,{}).get('primitive')))
+        validate_appearance(n, is_primitive=allow_color)
         if 'decorations' in n and n['decorations'] is not None:
             decs = n['decorations']
             if not isinstance(decs,list) or len(decs)>999:raise ValueError('单个实体的装饰物数量须在 0-999 之间')
@@ -151,7 +165,7 @@ def flatten(scene,catalog):
     return objects, blocked
 
 
-def _flatten_validated(s,catalog):
+def _flatten_validated(s,catalog,*,for_preflight=False):
     out=[];blocked=[];visited=0;expanded=0
     def visit(n,parent=None,path='',depth=0,root_id=None):
         nonlocal visited, expanded
@@ -172,8 +186,7 @@ def _flatten_validated(s,catalog):
             raise ValueError(f'展开后的场景超过本工具 {COMPONENT_BUDGET} 组件预算，请分场景导出')
         template_id = native_template(key)
         if template_id is None:
-            asset = catalog.by_id[key]
-            template_id = int(key) if key != asset['id'] and key.isdecimal() else asset['templateId']
+            template_id = catalog.template_id_for(key)
         trs=decompose(transform)
         if not template_id:
             blocked.append(dict(id=root_id,componentId=n['id'],name=name,assetId=key,position=trs['position']))
@@ -186,8 +199,7 @@ def _flatten_validated(s,catalog):
                 dk=d['assetId']
                 dtid=native_template(dk)
                 if dtid is None:
-                    dasset=catalog.by_id[dk]
-                    dtid=int(dk) if dk!=dasset['id'] and dk.isdecimal() else dasset['templateId']
+                    dtid=catalog.template_id_for(dk)
                 if not dtid:
                     position = add(transform[1], mv(transform[0], d['position']))
                     blocked.append(dict(id=root_id,componentId=d['id'],name=f"{name} / {d['name']}",assetId=dk,position=position))
@@ -207,29 +219,15 @@ def _flatten_validated(s,catalog):
             if dec_items:
                 item['decorations']=dec_items
         if template_id:
+            # A component's source_id is shared by every instance of its group.
+            # Only the top-level node can be selected or edited in the scene.
+            if for_preflight:
+                item['id'] = root_id
             out.append(item)
     for n in s['nodes']:visit(n)
     return out,blocked,expanded
 
-def world_aabb(node_data, catalog, definitions=None, parent=None, depth=0):
-    if depth > 8:
-        return None
-    xform = combine(parent, node_data)
-    key = node_data.get('assetId') or node_data.get('asset_id') or ''
-    if definitions and key in definitions:
-        mn = [float('inf')] * 3
-        mx = [float('-inf')] * 3
-        found = False
-        for c in definitions[key].get('components', []):
-            if not c.get('visible', True):
-                continue
-            sub = world_aabb(c, catalog, definitions, xform, depth + 1)
-            if sub:
-                found = True
-                for i in range(3):
-                    mn[i] = min(mn[i], sub[0][i])
-                    mx[i] = max(mx[i], sub[1][i])
-        return (mn, mx) if found else None
+def _asset_aabb(key, catalog, xform):
     asset = catalog.by_id.get(key)
     if not asset:
         return None
@@ -252,13 +250,47 @@ def world_aabb(node_data, catalog, definitions=None, parent=None, depth=0):
     return mn, mx
 
 
+def _attachment_boxes(node, catalog, xform):
+    for dec in node.get('decorations') or ():
+        if dec.get('visible', True):
+            key = dec.get('assetId') or dec.get('asset_id')
+            box = _asset_aabb(key, catalog, combine(xform, dec))
+            if box:
+                yield box
+
+
+def world_aabb(node_data, catalog, definitions=None, parent=None, depth=0):
+    if depth > 8:
+        return None
+    xform = combine(parent, node_data)
+    key = node_data.get('assetId') or node_data.get('asset_id') or ''
+    if definitions and key in definitions:
+        parts = (world_aabb(c, catalog, definitions, xform, depth + 1)
+                 for c in definitions[key]['components'] if c.get('visible', True))
+    else:
+        parts = [_asset_aabb(key, catalog, xform), *_attachment_boxes(node_data, catalog, xform)]
+    bounds = None
+    for box in parts:
+        if not box:
+            continue
+        if bounds is None:
+            bounds = box
+        else:
+            for i in range(3):
+                bounds[0][i] = min(bounds[0][i], box[0][i])
+                bounds[1][i] = max(bounds[1][i], box[1][i])
+    return bounds
+
+
 def align_node_to_ground(node_data, catalog, definitions, ground_y):
-    box = world_aabb(node_data, catalog, definitions)
+    # Measure relative to the pivot so a large starting Y cannot erase a small foot offset.
+    box = world_aabb({**node_data, 'position': [0, 0, 0]}, catalog, definitions)
     if not box:
         return
     min_y = box[0][1]
     if math.isfinite(min_y):
-        node_data['position'][1] = round(node_data['position'][1] + (ground_y - min_y), 4)
+        x, _, z = node_data['position']
+        node_data['position'] = vec([x, ground_y - min_y, z], [0, 0, 0])
 
 
 def preflight(scene, catalog):
@@ -268,7 +300,7 @@ def preflight(scene, catalog):
     try:
         scene = validate(scene, catalog)
         report['visibleObjects'] = sum(n['visible'] for n in scene['nodes'])
-        objects, blocked, expanded = _flatten_validated(scene, catalog)
+        objects, blocked, expanded = _flatten_validated(scene, catalog, for_preflight=True)
     except (TypeError, ValueError) as error:
         report['warnings'].append(str(error))
         return report
@@ -278,7 +310,7 @@ def preflight(scene, catalog):
         aid = item.get('asset_id') or item.get('assetId')
         key = (aid, tuple(round(x, 4) for x in item['position']))
         if key in seen:
-            dup_items.append(dict(id=item.get('source_id') or item.get('id'), name=item['name'], assetId=aid))
+            dup_items.append(dict(id=item['id'], name=item['name'], assetId=aid))
         else:
             seen[key] = item
     if dup_items:
@@ -287,11 +319,15 @@ def preflight(scene, catalog):
         report['warnings'].append('场景没有可见物件')
 
     ground_y = float(scene.get('settings', {}).get('groundHeight') or 0.0)
-    boxes = []
-    for item in objects:
-        if not item.get('model_visible', True):
-            continue
-        box = world_aabb(item, catalog)
+    boxes, surfaces = [], []
+    for owner, item in enumerate(objects):
+        xform = affine(item)
+        box = _asset_aabb(item['asset_id'], catalog, xform) if item.get('model_visible', True) else None
+        parts = list(_attachment_boxes(item, catalog, xform))
+        if box:
+            parts.append(box)
+        # Keep separate footprints. The space between two legs cannot support a third object.
+        surfaces.extend((mx[1], owner, mn, mx) for mn, mx in parts)
         if not box:
             continue
         mn, mx = box
@@ -299,30 +335,36 @@ def preflight(scene, catalog):
         vol = size[0] * size[1] * size[2]
         asset = catalog.by_id.get(item['asset_id'], {})
         is_flat = size[1] <= 0.15 or asset.get('previewMaterial') == 'water'
-        boxes.append(dict(id=item.get('source_id'), name=item['name'], assetId=item['asset_id'],
-                          mn=mn, mx=mx, size=size, maxDim=max(size), vol=vol, isFlat=is_flat))
+        boxes.append(dict(id=item['id'], name=item['name'], assetId=item['asset_id'],
+                          mn=mn, mx=mx, size=size, maxDim=max(size), vol=vol, isFlat=is_flat,
+                          owner=owner, parts=parts))
+
+    surfaces.sort(key=lambda entry: entry[0])
+    tops = [entry[0] for entry in surfaces]
+
+    def supported(owner, mn, mx):
+        if mn[1] <= ground_y + 0.5:
+            return True
+        # Limit comparisons to surfaces in the existing vertical tolerance band.
+        for j in range(bisect_left(tops, mn[1] - 0.6), bisect_right(tops, mn[1] + 0.5)):
+            _, other, lo, hi = surfaces[j]
+            if (other != owner and lo[0] <= mx[0] + 0.05 and hi[0] >= mn[0] - 0.05 and
+                    lo[2] <= mx[2] + 0.05 and hi[2] >= mn[2] - 0.05):
+                return True
+        return False
 
     floating = []
     buried = []
-    for idx, b in enumerate(boxes):
+    for b in boxes:
         if b['isFlat']:
             continue
         if b['mx'][1] < ground_y - 0.1 or (b['size'][1] > 0.4 and (ground_y - b['mn'][1]) / b['size'][1] > 0.45):
             buried.append(dict(id=b['id'], name=b['name'], assetId=b['assetId'],
                                minY=round(b['mn'][1], 3), maxY=round(b['mx'][1], 3), groundY=ground_y))
-        elif b['mn'][1] > ground_y + 0.5:
-            supported = False
-            for j, other in enumerate(boxes):
-                if j == idx:
-                    continue
-                if (other['mn'][0] <= b['mx'][0] + 0.05 and other['mx'][0] >= b['mn'][0] - 0.05 and
-                        other['mn'][2] <= b['mx'][2] + 0.05 and other['mx'][2] >= b['mn'][2] - 0.05 and
-                        b['mn'][1] - 0.6 <= other['mx'][1] <= b['mn'][1] + 0.5):
-                    supported = True
-                    break
-            if not supported:
-                floating.append(dict(id=b['id'], name=b['name'], assetId=b['assetId'],
-                                     minY=round(b['mn'][1], 3), groundY=ground_y))
+        elif not any(supported(b['owner'], mn, mx) for mn, mx in b['parts']):
+            bottom = min(mn[1] for mn, _ in b['parts'])
+            floating.append(dict(id=b['id'], name=b['name'], assetId=b['assetId'],
+                                 minY=round(bottom, 3), groundY=ground_y))
 
     intersections = []
     large = [b for b in boxes if b['maxDim'] >= 2.0 and b['vol'] > 0.1 and not b['isFlat']]
@@ -331,8 +373,6 @@ def preflight(scene, catalog):
             a = large[i]
             for j in range(i + 1, len(large)):
                 b = large[j]
-                if a['id'] and a['id'] == b['id']:
-                    continue
                 ox = min(a['mx'][0], b['mx'][0]) - max(a['mn'][0], b['mn'][0])
                 if ox <= 0.05:
                     continue
@@ -373,23 +413,90 @@ class ProjectStore:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.root / 'current.nahidagia.json'
         self.manifest = self.root / 'scenes.json'
+        self.backup_manifest = self.root / 'scenes.backup.json'
         self.catalog = catalog
         self.lock = threading.RLock()
         self.entries = {}
         self.history = {}
         self.workspace_seq = 0
         mirror = self.path if self.path.exists() else self.root / 'current.maplemw.json'
-        self.fresh = not self.manifest.exists() and not mirror.exists()
-        if self.manifest.is_file():
+        self.fresh = not self.manifest.exists() and not self.backup_manifest.exists() and not mirror.exists()
+        if self.manifest.is_file() or self.backup_manifest.is_file():
             self._restore(mirror)
-        else:
-            scene = json.loads(mirror.read_text('utf-8-sig')) if mirror.is_file() else empty()
+        elif not self._recover_unindexed(mirror):
+            scene = self._read_saved_scene(mirror) if mirror.is_file() else validate(empty(), catalog)
             key = uid('s')
-            self._commit({key:dict(project=validate(scene,catalog),revision=0,source='startup')}, key)
+            self._commit({key:dict(project=scene,revision=0,source='startup')}, key)
 
-    def _restore(self, mirror):
+    def _saved_snapshots(self):
+        # Both naming schemes can coexist after migration. Ignore temporary
+        # files and user copies even when their names start with a revision.
+        for path in self.directory.iterdir():
+            match = re.fullmatch(r'(s_[0-9a-f]{12})\.([0-9]+)\.(?:nahidagia|maplemw)\.json', path.name)
+            if match and path.is_file() and not path.is_symlink():
+                yield int(match[2]), match[1], path
+
+    def _recover_unindexed(self, mirror):
+        # A workspace from before the backup index existed may still contain
+        # every tab even though only the last active one is mirrored.
+        candidates = sorted(self._saved_snapshots(), reverse=True)
+        if not candidates:
+            return False
+        self.fresh = False
+        self.workspace_seq = candidates[0][0]
+        entries = {}
+        for _, key, path in candidates:
+            if len(entries) >= self.MAX_OPEN_SCENES:
+                break
+            if key in entries:
+                continue
+            try:
+                entries[key] = self._read_saved_scene(path)
+            except ValueError:
+                continue
+        active = next(iter(entries), None)
+        if mirror.is_file():
+            try:
+                current = self._read_saved_scene(mirror)
+            except ValueError:
+                pass
+            else:
+                active = next((key for key, doc in entries.items() if doc == current), None)
+                if active is None:
+                    if len(entries) >= self.MAX_OPEN_SCENES:
+                        entries.popitem()
+                    active = uid('s')
+                    entries[active] = current
+        if not entries:
+            raise ValueError('没有可恢复的场景快照，请检查工程备份')
+
+        # Without a manifest we cannot prove which revisions were committed.
+        # Keep every original outside orphan cleanup, even invalid and excess
+        # revisions, and publish recovered copies with new revision numbers.
+        archive = self.root / f'recovery-{uuid.uuid4().hex}'
+        archive.mkdir()
+        for _, _, path in candidates:
+            shutil.copyfile(path, archive / path.name)
+        if mirror.is_file():
+            shutil.copyfile(mirror, archive / mirror.name)
+        states = {}
+        for key, project in entries.items():
+            self.workspace_seq += 1
+            states[key] = dict(project=project, revision=self.workspace_seq, source='recovered')
+        self._commit(states, active)
+        return True
+
+    def _read_saved_scene(self, path):
+        # Library availability does not determine whether a snapshot is corrupt.
         try:
-            index = json.loads(self.manifest.read_text('utf-8-sig'))
+            return validate(json.loads(path.read_bytes()), self.catalog, allow_missing_assets=True)
+        except (OverflowError, RecursionError) as exc:
+            raise ValueError('场景快照数据超出可处理范围') from exc
+
+    @staticmethod
+    def _read_manifest(path):
+        try:
+            index = json.loads(path.read_text('utf-8-sig'))
             active, seq, items = index['activeSceneId'], index['workspaceSeq'], index['scenes']
             if not isinstance(items, list) or not items or type(seq) is not int or seq < 1:
                 raise ValueError
@@ -402,9 +509,28 @@ class ProjectStore:
                 ids.add(key)
             if active not in ids:
                 raise ValueError
-        except (TypeError, ValueError, KeyError) as exc:
+            return index
+        except (TypeError, ValueError, KeyError, RecursionError) as exc:
             raise ValueError('场景窗口索引无效') from exc
 
+    def _backup_index(self, index):
+        # The primary manifest is already committed. Never report a failed save
+        # or leave an older tab selection as a fallback if this extra copy fails.
+        try:
+            self._write(self.backup_manifest, index)
+        except OSError:
+            self._discard_snapshot(self.backup_manifest)
+
+    def _restore(self, mirror):
+        recovering_index = False
+        try:
+            index = self._read_manifest(self.manifest)
+        except (FileNotFoundError, ValueError):
+            if not self.backup_manifest.is_file():
+                raise
+            index = self._read_manifest(self.backup_manifest)
+            recovering_index = True
+        active, seq, items = index['activeSceneId'], index['workspaceSeq'], index['scenes']
         entries = {}
         repaired = False
         damaged = []
@@ -417,20 +543,21 @@ class ProjectStore:
                 snapshot = legacy
                 repaired = True
             try:
-                project = validate(json.loads(snapshot.read_bytes()), self.catalog)
+                project = self._read_saved_scene(snapshot)
             except (FileNotFoundError, ValueError):
                 repaired = True
                 if snapshot != legacy and snapshot.is_file():
                     damaged.append(snapshot)
-                candidates = []
-                for path in self.directory.glob(f'{key}.*.nahidagia.json'):
-                    version = path.name.split('.')[1]
-                    if version.isdecimal() and int(version) < rev:
-                        candidates.append((int(version), path))
-                backups = ([mirror] if key == active else []) + [p for _,p in sorted(candidates,reverse=True)]
+                # A damaged converted file may still have its original at
+                # exactly the committed revision. Prefer it over older backups.
+                backups = [legacy] if snapshot != legacy and legacy.is_file() else []
+                if key == active:
+                    backups.append(mirror)
+                candidates = [(v, p) for v, k, p in self._saved_snapshots() if k == key and v < rev]
+                backups.extend(p for _, p in sorted(candidates, reverse=True))
                 for path in backups:
                     try:
-                        project = validate(json.loads(path.read_bytes()), self.catalog)
+                        project = self._read_saved_scene(path)
                         break
                     except (FileNotFoundError, ValueError):
                         continue
@@ -441,6 +568,8 @@ class ProjectStore:
             entries[key] = dict(project=project,revision=rev,source=item['source'])
         if not entries:
             raise ValueError('没有可恢复的场景快照，请检查工程备份')
+        if recovering_index and self.manifest.is_file():
+            self.manifest.rename(self.manifest.with_suffix('.corrupt-' + uuid.uuid4().hex))
         for path in damaged:
             path.rename(path.with_suffix('.corrupt-' + uuid.uuid4().hex))
         self.workspace_seq = seq
@@ -449,6 +578,10 @@ class ProjectStore:
         else:
             self.entries, self.active_id = entries, active
             self._write(self.path, self.scene)
+            if recovering_index:
+                self._write(self.manifest, index)
+            else:
+                self._backup_index(index)
         live = {self._snapshot(k,v['revision']) for k,v in entries.items()}
         for path in self.directory.iterdir():
             if path not in live and re.fullmatch(r's_[0-9a-f]{12}\.[0-9]+\.nahidagia\.(?:json|tmp)',path.name):
@@ -514,6 +647,7 @@ class ProjectStore:
                 self._write(self.path, self.scene)
             raise
         self.entries, self.active_id, self.workspace_seq = entries, active, seq
+        self._backup_index(index)
         for key, state in old.items():
             if state is not entries.get(key):
                 self._discard_snapshot(self._snapshot(key,state['revision']))
@@ -712,6 +846,22 @@ class ProjectStore:
                 if key not in nodes:
                     raise ValueError('待删除物件不存在：'+str(key))
                 del nodes[key]
+
+            decoration_fields = {'id','assetId','name','position','rotation','scale','visible',
+                                 'collision','climb',*APPEARANCE_KEYS}
+
+            def check_decoration(data, ctx, required):
+                if not isinstance(data, dict):
+                    raise ValueError(f'{ctx}：装饰物必须是对象')
+                if data.keys() - decoration_fields:
+                    raise ValueError(f'{ctx} 包含无效装饰物字段：{sorted(data.keys() - decoration_fields)}')
+                for k in ('id','assetId','name'):
+                    if (k in required and not data.get(k)) or (k in data and not isinstance(data[k], str)):
+                        raise ValueError(f'{ctx}.{k} 必须为字符串')
+                for k in ('visible','collision','climb',*APPEARANCE_BOOL_KEYS):
+                    if k in data and type(data[k]) is not bool:
+                        raise ValueError(f'{ctx}.{k} 必须为布尔值')
+
             def check_fields(data, ctx):
                 if not isinstance(data,dict):
                     raise ValueError(f'{ctx}：物件修改必须是对象')
@@ -726,10 +876,20 @@ class ProjectStore:
                         raise ValueError(f'{ctx}.groundY 必须为有限数字')
                 if 'color' in data and data['color'] is not None and not isinstance(data['color'],str):
                     raise ValueError(f'{ctx}.color 须为 #RRGGBB')
-                if 'decorations' in data and data['decorations'] is not None and not isinstance(data['decorations'],list):
-                    raise ValueError(f'{ctx}.decorations 必须为列表')
+                if data.get('decorations') is not None:
+                    if not isinstance(data['decorations'], list):
+                        raise ValueError(f'{ctx}.decorations 必须为列表')
+                    # A later patchDecorations operation indexes this list by ID.
+                    # Check uniqueness before that conversion can discard a child.
+                    seen_ids = set()
+                    for j, dec in enumerate(data['decorations']):
+                        check_decoration(dec, f'{ctx}.decorations[{j}]', ('id','assetId'))
+                        if dec['id'] in seen_ids:
+                            raise ValueError(f'{ctx}.decorations：装饰物标识重复 {dec["id"]}')
+                        seen_ids.add(dec['id'])
 
             added, updated = [], []
+            ground_targets = {}
             for idx, data in enumerate(ops.get('addNodes', [])):
                 ctx = f'addNodes[{idx}]'
                 check_fields(data, ctx)
@@ -748,13 +908,7 @@ class ProjectStore:
                 n.setdefault('rotation', [0, 0, 0])
                 n.setdefault('scale', [1, 1, 1])
                 if align_ground:
-                    try:
-                        n['position'] = vec(n['position'], [0, 0, 0])
-                        n['rotation'] = vec(n['rotation'], [0, 0, 0])
-                        n['scale'] = vec(n['scale'], [1, 1, 1], True)
-                    except ValueError as exc:
-                        raise ValueError(f'{ctx} (id={key})：{exc}') from exc
-                    align_node_to_ground(n, self.catalog, defs, ground_default if target_ground_y is None else float(target_ground_y))
+                    ground_targets[key] = ground_default if target_ground_y is None else target_ground_y
                 nodes[key] = n
                 added.append(key)
             allowed = {'id','name','assetId','position','rotation','scale','visible','locked','layer','collision','climb','modelVisible','decorations','alignToGround','groundY',*APPEARANCE_KEYS}
@@ -772,37 +926,39 @@ class ProjectStore:
                 target_ground_y = patch_copy.pop('groundY', None)
                 nodes[nid].update(patch_copy)
                 if align_ground:
-                    try:
-                        nodes[nid]['position'] = vec(nodes[nid].get('position'), [0, 0, 0])
-                        nodes[nid]['rotation'] = vec(nodes[nid].get('rotation'), [0, 0, 0])
-                        nodes[nid]['scale'] = vec(nodes[nid].get('scale'), [1, 1, 1], True)
-                    except ValueError as exc:
-                        raise ValueError(f'{ctx} (id={nid})：{exc}') from exc
-                    align_node_to_ground(nodes[nid], self.catalog, defs, ground_default if target_ground_y is None else float(target_ground_y))
+                    ground_targets[nid] = ground_default if target_ground_y is None else target_ground_y
+                elif 'position' in changes or 'alignToGround' in changes:
+                    ground_targets.pop(nid, None)
                 updated.append(nid)
             for idx, item in enumerate(ops.get('patchDecorations', [])):
                 ctx = f'patchDecorations[{idx}]'
-                if not isinstance(item, dict) or item.get('nodeId') not in nodes:
+                if not isinstance(item, dict) or not isinstance(item.get('nodeId'), str) or item['nodeId'] not in nodes:
                     raise ValueError(f'{ctx}：目标 nodeId 不存在')
+                bad_keys = item.keys() - {'nodeId','add','remove','update'}
+                if bad_keys:
+                    raise ValueError(f'{ctx} 包含无效字段：{sorted(bad_keys)}')
+                for field in ('remove','add','update'):
+                    if field in item and not isinstance(item[field], list):
+                        raise ValueError(f'{ctx}.{field} 必须为列表')
                 host = nodes[item['nodeId']]
                 if host['assetId'] in defs:
                     raise ValueError(f'{ctx}：组合节点不支持直接挂接装饰物')
                 dec_list = list(host.get('decorations') or [])
                 dec_map = {d['id']: d for d in dec_list}
-                for rem_id in item.get('remove') or []:
-                    if rem_id not in dec_map:
+                for rem_id in item.get('remove', []):
+                    if not isinstance(rem_id, str) or rem_id not in dec_map:
                         raise ValueError(f'{ctx}.remove：装饰物不存在 {rem_id}')
                     del dec_map[rem_id]
-                for add_d in item.get('add') or []:
-                    if not isinstance(add_d, dict):
-                        raise ValueError(f'{ctx}.add：装饰物必须是对象')
+                for j, add_d in enumerate(item.get('add', [])):
+                    check_decoration(add_d, f'{ctx}.add[{j}]', ('assetId',))
                     d = copy.deepcopy(add_d)
                     d.setdefault('id', uid('dec'))
                     if d['id'] in dec_map:
                         raise ValueError(f'{ctx}.add：装饰物标识重复 {d["id"]}')
                     dec_map[d['id']] = d
-                for upd_d in item.get('update') or []:
-                    if not isinstance(upd_d, dict) or upd_d.get('id') not in dec_map:
+                for j, upd_d in enumerate(item.get('update', [])):
+                    check_decoration(upd_d, f'{ctx}.update[{j}]', ('id',))
+                    if upd_d['id'] not in dec_map:
                         raise ValueError(f'{ctx}.update：待更新装饰物不存在')
                     dec_map[upd_d['id']].update(copy.deepcopy(upd_d))
                 if dec_map:
@@ -815,6 +971,11 @@ class ProjectStore:
             try:
                 validated = validate(scene, self.catalog)
                 _flatten_validated(validated, self.catalog)
+                # Align once, after all attachment edits and group validation.
+                if ground_targets:
+                    for n in validated['nodes']:
+                        if n['id'] in ground_targets:
+                            align_node_to_ground(n, self.catalog, validated['definitions'], ground_targets[n['id']])
             except ValueError as exc:
                 raise ValueError(f'工程补丁校验失败：{exc}') from exc
             self._save(scene_key, validated, source)
@@ -851,20 +1012,30 @@ class ProjectStore:
                     d_scale = vec([scale, scale, scale], [1, 1, 1], True)
                 else:
                     d_scale = vec(scale, [1, 1, 1], True)
-            rot_mat = rotation(d_rot) if d_rot is not None else None
+            rot_mat = rotation(d_rot) if d_rot and any(d_rot) else None
 
-            def apply_one(n):
-                rel = [n['position'][i] - piv[i] for i in range(3)]
+            def rotate_position(matrix, pos):
+                return add(piv, mv(matrix, [pos[i] - piv[i] for i in range(3)]))
+
+            def apply_one(n, step_matrix=None, offset=None):
+                # Array step first, then the requested batch transform. Keep the
+                # original precision until validation, including on untouched axes.
+                pos = n['position']
+                orientation = step_matrix
+                if step_matrix is not None:
+                    pos = rotate_position(step_matrix, pos)
+                if offset is not None:
+                    pos = add(pos, offset)
                 if d_scale is not None:
-                    rel = [rel[i] * d_scale[i] for i in range(3)]
-                    n['scale'] = [round(n['scale'][i] * d_scale[i], 4) for i in range(3)]
+                    pos = [pos[i] if factor == 1 else piv[i] + (pos[i] - piv[i]) * factor
+                           for i, factor in enumerate(d_scale)]
+                    n['scale'] = [n['scale'][i] * d_scale[i] for i in range(3)]
                 if rot_mat is not None:
-                    rel = mv(rot_mat, rel)
-                    n['rotation'] = [round(v, 4) for v in euler(mm(rot_mat, rotation(n['rotation'])))]
-                pos = [piv[i] + rel[i] for i in range(3)]
-                if d_trans is not None:
-                    pos = [pos[i] + d_trans[i] for i in range(3)]
-                n['position'] = [round(v, 4) for v in pos]
+                    pos = rotate_position(rot_mat, pos)
+                    orientation = mm(rot_mat, step_matrix) if step_matrix is not None else rot_mat
+                if orientation is not None:
+                    n['rotation'] = euler(mm(orientation, rotation(n['rotation'])))
+                n['position'] = add(pos, d_trans) if d_trans is not None else pos
                 if align_to_ground:
                     align_node_to_ground(n, self.catalog, scene['definitions'], target_ground)
 
@@ -876,25 +1047,21 @@ class ProjectStore:
                 count = array.get('count', 1)
                 if type(count) is not int or not 1 <= count <= 100:
                     raise ValueError('array.count 须在 1-100 之间')
+                if len(nodes) + count * len(targets) > MAX_NODES:
+                    raise ValueError(f'本工具单工程最多 {MAX_NODES} 个对象')
                 step_pos = vec(array.get('stepPosition'), [0, 0, 0])
                 step_rot = vec(array.get('stepRotation'), [0, 0, 0])
                 step_rot_m = rotation(step_rot) if any(step_rot) else None
+                acc_rot_m = None
                 for k in range(1, count + 1):
-                    acc_rot_m = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
                     if step_rot_m is not None:
-                        for _ in range(k):
-                            acc_rot_m = mm(step_rot_m, acc_rot_m)
+                        acc_rot_m = mm(step_rot_m, acc_rot_m) if acc_rot_m is not None else step_rot_m
+                    offset = [v * k for v in step_pos]
                     for base in targets:
                         clone = copy.deepcopy(base)
                         clone['id'] = uid()
                         clone['name'] = f"{base['name']}_{k}"
-                        rel = [base['position'][i] - piv[i] for i in range(3)]
-                        if step_rot_m is not None:
-                            rel = mv(acc_rot_m, rel)
-                            clone['rotation'] = [round(v, 4) for v in euler(mm(acc_rot_m, rotation(base['rotation'])))]
-                        clone['position'] = [round(piv[i] + rel[i] + step_pos[i] * k, 4) for i in range(3)]
-                        if d_trans is not None or d_rot is not None or d_scale is not None or align_to_ground:
-                            apply_one(clone)
+                        apply_one(clone, acc_rot_m, offset)
                         nodes[clone['id']] = clone
                         added.append(clone['id'])
             else:

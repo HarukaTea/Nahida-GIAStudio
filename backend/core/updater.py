@@ -43,6 +43,11 @@ _ATOM_NS = {'atom': 'http://www.w3.org/2005/Atom'}
 _HTML_TAG_RE = re.compile(r'<[^>]+>')
 
 
+def update_source_key(manifest_url: str, repo: str = '') -> str:
+    """Scope cached update decisions to the configured source and its fallback."""
+    return hashlib.sha256(json.dumps([manifest_url, repo]).encode()).hexdigest()
+
+
 def parse_version(raw: str | None):
     """Parse NahidaGIAStudio date tags (v261220+abc123) or semver tags (v0.4.0-beta.1).
 
@@ -411,6 +416,8 @@ class AppUpdater:
         entry = self._cache.get('channels', {}).get(channel)
         if not isinstance(entry, dict) or not entry.get('checkedAt'):
             return None
+        if entry.get('sourceKey') != update_source_key(self.custom_url, self.repo):
+            return None
         try:
             checked_at = datetime.fromisoformat(str(entry['checkedAt']))
             if checked_at.tzinfo is None:
@@ -474,6 +481,8 @@ class AppUpdater:
                 new_etag = resp.headers.get('ETag') or resp.headers.get('etag')
                 if new_etag:
                     self._cache.setdefault('etags', {})[url] = new_etag.strip()
+                else:
+                    self._cache['etags'].pop(url, None)
                 self._cache.setdefault('payloads', {})[url] = body
                 self._save_cache()
                 return body
@@ -588,6 +597,7 @@ class AppUpdater:
                 now_iso = datetime.now(timezone.utc).isoformat()
                 self._save_settings({**self.settings, 'lastCheckedAt': now_iso})
                 self._cache.setdefault('channels', {})[channel] = {
+                    'sourceKey': update_source_key(self.custom_url, self.repo),
                     'checkedAt': now_iso,
                     'release': release,
                     'source': source,
@@ -661,12 +671,28 @@ class AppUpdater:
             raise ValueError('下载中断，点击重试将从断点继续。')
         return offset
 
+    def _verify_download(self, part_path: Path, filename: str, expected_sha256: str):
+        with self.lock:
+            self.phase = 'verifying'
+            self.done = 0
+            self.total = part_path.stat().st_size
+
+        sha = hashlib.sha256()
+        with part_path.open('rb') as stream:
+            while block := stream.read(CHUNK):
+                sha.update(block)
+                with self.lock:
+                    self.done = stream.tell()
+        if expected_sha256 and sha.hexdigest() != expected_sha256:
+            raise ValueError('更新包 SHA-256 校验失败，请重新下载。')
+        if filename.lower().endswith('.zip'):
+            self._verify_zip(part_path)
+
     def _download_worker(self, release: dict):
         try:
             self.updates_dir.mkdir(parents=True, exist_ok=True)
             filename = _safe_filename(release.get('assetName') or f"{TOOL}-{release['version']}.zip")
             final_path = self.updates_dir / filename
-            part_path = final_path.with_suffix(final_path.suffix + '.part')
             expected_size = int(release.get('assetSize') or 0)
 
             candidates: list[str] = []
@@ -677,47 +703,30 @@ class AppUpdater:
             if not candidates:
                 raise ValueError('当前版本没有可供下载的安装包。')
 
-            last_exc: Exception | None = None
-            downloaded = False
+            # Several releases use the same ZIP name. Only resume the selected
+            # package, including when a previous rename left a complete .part.
+            identity = (release['version'], filename, expected_size, release.get('sha256') or candidates[0])
+            cache_key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+            part_path = self.updates_dir / f'download-{cache_key}.part'
+
             for idx, url in enumerate(candidates):
+                complete = False
                 try:
-                    self._download_from_url(url, part_path, expected_size)
-                    downloaded = True
-                    break
-                except Exception as exc:
-                    last_exc = exc
-                    if idx + 1 < len(candidates):
-                        # Reset partial file only if we have no expected size to safely resume across mirrors
-                        if not expected_size and part_path.is_file():
-                            part_path.unlink(missing_ok=True)
-            if not downloaded:
-                raise last_exc or ValueError('更新包下载失败。')
-
-            with self.lock:
-                self.phase = 'verifying'
-                self.done = 0
-                self.total = part_path.stat().st_size
-
-            # Verify SHA-256 (if provided) and ZIP structure
-            sha = hashlib.sha256()
-            read_bytes = 0
-            with part_path.open('rb') as stream:
-                while block := stream.read(CHUNK):
-                    sha.update(block)
-                    read_bytes += len(block)
                     with self.lock:
-                        self.done = read_bytes
-            if release.get('sha256') and sha.hexdigest() != release['sha256']:
-                part_path.unlink(missing_ok=True)
-                raise ValueError('更新包 SHA-256 校验失败，请重新下载。')
-
-            if filename.lower().endswith('.zip'):
-                try:
-                    self._verify_zip(part_path)
-                except (ValueError, zipfile.BadZipFile, RuntimeError, EOFError):
-                    # A complete but invalid .part would otherwise be reused on every retry.
-                    part_path.unlink(missing_ok=True)
-                    raise
+                        self.phase = 'downloading'
+                        self.done = 0
+                        self.total = expected_size
+                    self._download_from_url(url, part_path, expected_size)
+                    complete = True
+                    self._verify_download(part_path, filename, release.get('sha256') or '')
+                    break
+                except Exception:
+                    # Resume interrupted transfers only. A complete file that failed
+                    # verification would otherwise be reused on every mirror and retry.
+                    if complete or not expected_size:
+                        part_path.unlink(missing_ok=True)
+                    if idx + 1 == len(candidates):
+                        raise
 
             os.replace(part_path, final_path)
             with self.lock:

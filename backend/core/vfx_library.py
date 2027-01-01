@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import math
 import re
+import shutil
 import threading
+import uuid
 from pathlib import Path
 
 from .branding import environment
@@ -50,16 +53,58 @@ def _is_vfx_library_dir(path: Path) -> bool:
         with cat.open(encoding='utf-8-sig') as stream:
             head = stream.read(512)
         return 'genshin-vfx-library' in head or '"effects"' in head
-    except OSError:
+    except (OSError, UnicodeError):
         return False
 
 
+def _read_catalog(root: Path) -> dict:
+    raw = json.loads((root / 'catalog.json').read_text('utf-8-sig'))
+    if not isinstance(raw, dict) or not isinstance(raw.get('effects'), list):
+        raise ValueError('特效库索引缺少有效的 effects 列表。')
+    if any(not isinstance(item, dict) for item in raw['effects']):
+        raise ValueError('特效库索引中的条目必须为对象。')
+    return raw
+
+
+def _catalog_metric(value) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
+def _has_playable_effect(root: Path) -> bool:
+    if not (root / 'effects').is_dir():
+        return False
+    try:
+        for row in _read_catalog(root)['effects']:
+            name = str(row.get('effectName') or '').strip()
+            if name and (root / 'effects' / f'{name}.vfx.json').is_file():
+                return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def resolve_vfx_library_root(data_dir: Path | None = None) -> Path:
+    def configured(path: Path) -> Path:
+        # The installer always writes to the workspace. An empty or incomplete
+        # override must not hide a successful install on the next startup.
+        if data_dir:
+            local = (Path(data_dir) / 'vfx_library').resolve()
+            if (local != path and (local / 'catalog.json').is_file()
+                    and not _has_playable_effect(path) and _has_playable_effect(local)):
+                return local
+        return path
+
     env_root = environment('VFX_ROOT')
     if env_root:
         p = Path(env_root).expanduser().resolve()
         if p.is_dir():
-            return p
+            return configured(p)
     if data_dir:
         cfg = Path(data_dir) / 'config.local.json'
         if cfg.is_file():
@@ -68,7 +113,7 @@ def resolve_vfx_library_root(data_dir: Path | None = None) -> Path:
                 if raw.get('vfxRoot'):
                     p = (cfg.parent / raw['vfxRoot']).resolve()
                     if p.is_dir():
-                        return p
+                        return configured(p)
             except Exception:
                 pass
 
@@ -107,34 +152,85 @@ class VfxLibrary:
     def __init__(self, data_dir: Path, root: Path | None = None):
         self.data_dir = Path(data_dir).resolve()
         self._explicit_root = Path(root).resolve() if root else None
-        self.root = self._explicit_root or resolve_vfx_library_root(self.data_dir)
         self.lock = threading.RLock()
         self.state_path = self.data_dir / 'vfx_state.json'
+        self.state_warning = ''
+        self._backup_pending = False
+        try:
+            self.reload()
+        except (OSError, ValueError, TypeError) as exc:
+            # VFX is optional on startup. Explicit roots (including staged
+            # installs) and later reloads must still report validation failures.
+            if self._explicit_root is not None:
+                raise
+            self._clear_index(resolve_vfx_library_root(self.data_dir))
+            self.stats['loadError'] = f'特效库索引读取失败（{self.root}）。{exc}'
+        # Older queue entries may only have an effect name. Resolve their ID
+        # against this library, keeping explicit IDs from other packs intact.
+        self.state = self._load_state()
+
+    def _clear_index(self, root: Path) -> None:
+        self.root = root
         self.schema = 'genshin-vfx-library/1'
         self.game_version = '7.3'
         self.generated_at = ''
-        self.stats: dict = {}
+        self.stats = dict(totalEffects=0, readyEffects=0, thumbsCount=0, texturesCount=0,
+                          meshesCount=0, libraryRoot=str(root), available=False)
         self.tags: list[dict] = []
         self.effects: list[dict] = []
         self.by_name: dict[str, dict] = {}
         self.by_id: dict[int, dict] = {}
         self.source_groups: list[dict] = []
-        self.state = self._load_state()
-        self.reload()
 
     def _load_state(self) -> dict:
-        if self.state_path.is_file():
+        state = {'favorites': [], 'recent': [], 'queue': []}
+        try:
+            raw = json.loads(self.state_path.read_bytes())
+        except FileNotFoundError:
+            return state
+        except (OSError, ValueError, RecursionError):
+            raw = None
+        if not isinstance(raw, dict):
+            self._backup_pending = True
+            raw = {}
+        for key in ('favorites', 'recent'):
+            values = raw.get(key, [])
+            if not isinstance(values, list):
+                self._backup_pending = True
+                continue
+            names = [v.strip() for v in values if isinstance(v, str) and v.strip()]
+            if len(values) != len(names):
+                self._backup_pending = True
+            state[key] = list(dict.fromkeys(names))
+        state['recent'] = state['recent'][:40]
+
+        rows = raw.get('queue', [])
+        if not isinstance(rows, list):
+            self._backup_pending = True
+            rows = []
+        uids = set()
+        for row in rows:
+            if len(state['queue']) >= MAX_QUEUE_ITEMS:
+                self._backup_pending = True
+                break
+            name = row.get('effectName') if isinstance(row, dict) else None
+            if not isinstance(name, str) or not name.strip():
+                self._backup_pending = True
+                continue
             try:
-                d = json.loads(self.state_path.read_text('utf-8'))
-                if isinstance(d, dict):
-                    return {
-                        'favorites': list(dict.fromkeys(d.get('favorites') or [])),
-                        'recent': list(dict.fromkeys(d.get('recent') or []))[:40],
-                        'queue': list(d.get('queue') or []),
-                    }
-            except Exception:
-                pass
-        return {'favorites': [], 'recent': [], 'queue': []}
+                item = normalize_vfx_item(row, self.by_name.get(name.strip()))
+            except (ValueError, OverflowError):
+                self._backup_pending = True
+                continue
+            key = row.get('uid')
+            if not isinstance(key, str) or not key or key in uids:
+                key = uuid.uuid4().hex
+                self._backup_pending = True
+            uids.add(key)
+            state['queue'].append({'uid': key, **item})
+        if self._backup_pending:
+            self.state_warning = '特效记录异常，已恢复可用数据。下次保存时会将原文件备份为 vfx_state.*.bak。'
+        return state
 
     def _save_state(self, **changes) -> None:
         updated = {**self.state, **changes}
@@ -142,39 +238,29 @@ class VfxLibrary:
         tmp = self.state_path.with_suffix('.tmp')
         try:
             tmp.write_text(json.dumps(updated, ensure_ascii=False, allow_nan=False, indent=2), 'utf-8')
+            # Opening the first preview saves recent history automatically.
+            # Do not let that overwrite a partially recoverable user file.
+            if self._backup_pending:
+                backup = self.state_path.with_suffix(f'.{uuid.uuid4().hex}.bak')
+                shutil.copyfile(self.state_path, backup)
+                self._backup_pending = False
             tmp.replace(self.state_path)
         finally:
             tmp.unlink(missing_ok=True)
         self.state = updated
+        self.state_warning = ''
 
-    def reload(self) -> dict:
+    def reload(self, *, install_root: Path | None = None) -> dict:
         with self.lock:
-            root = self._explicit_root or resolve_vfx_library_root(self.data_dir)
-            cat_path = root / 'catalog.json'
+            root = (Path(install_root).resolve() if install_root is not None
+                    else self._explicit_root or resolve_vfx_library_root(self.data_dir))
             if not _is_vfx_library_dir(root):
-                self.root = root
-                self.schema = 'genshin-vfx-library/1'
-                self.game_version = '7.3'
-                self.generated_at = ''
-                self.effects = []
-                self.by_name = {}
-                self.by_id = {}
-                self.tags = []
-                self.source_groups = []
-                self.stats = {
-                    'totalEffects': 0,
-                    'readyEffects': 0,
-                    'thumbsCount': 0,
-                    'texturesCount': 0,
-                    'meshesCount': 0,
-                    'libraryRoot': str(self.root),
-                    'available': False,
-                }
+                if install_root is not None:
+                    raise ValueError('特效库激活失败，请检查安装目录。')
+                self._clear_index(root)
                 return self.stats
 
-            raw = json.loads(cat_path.read_text('utf-8-sig'))
-            if not isinstance(raw, dict) or not isinstance(raw.get('effects'), list):
-                raise ValueError('特效库索引缺少有效的 effects 列表。')
+            raw = _read_catalog(root)
             effects_dir = root / 'effects'
             thumbs_dir = root / 'thumbs'
 
@@ -186,12 +272,14 @@ class VfxLibrary:
             thumb_count = 0
 
             for item in raw['effects']:
-                if not isinstance(item, dict):
-                    raise ValueError('特效库索引中的条目必须为对象。')
                 en = str(item.get('effectName') or '').strip()
                 if not en:
                     continue
                 row = dict(item)
+                # Older catalogs may omit metrics or store them as decimal strings.
+                for key in ('duration', 'loadCost', 'memoryCost'):
+                    if key in row:
+                        row[key] = _catalog_metric(row[key])
                 # A copied or partially installed catalog may describe files that are missing.
                 row['effectName'] = en
                 has_vfx = (effects_dir / f'{en}.vfx.json').is_file()
@@ -229,6 +317,8 @@ class VfxLibrary:
                 'libraryRoot': str(root),
                 'available': len(effects) > 0,
             }
+            if install_root is not None and not ready_count:
+                raise ValueError('特效库激活失败，安装目录中没有可播放的特效。')
             # Publish the new index and its metadata together only after the complete scan succeeds.
             self.tags = list(raw.get('tags') or [])
             self.schema = raw.get('schema', 'genshin-vfx-library/1')
@@ -240,6 +330,14 @@ class VfxLibrary:
             self.by_id = by_id
             self.source_groups = source_groups
             self.stats = stats
+            if install_root is not None:
+                self._explicit_root = root
+                if self._backup_pending:
+                    # The newly installed catalog can resolve legacy queue
+                    # entries that had only a name when the app started.
+                    self._backup_pending = False
+                    self.state_warning = ''
+                    self.state = self._load_state()
             return self.stats
 
     def _public_item(self, row: dict, fav_set: set[str]) -> dict:

@@ -54,13 +54,14 @@ class App:
             return self.catalog
 
     def activate_vfx_library(self, root):
-        with self.store.lock:
-            self.vfx_library = VfxLibrary(self.data_dir, root=root)
-            return self.vfx_library
+        # Keep one lock and one state writer across installation, including
+        # HTTP requests that already hold a reference to the library.
+        self.vfx_library.reload(install_root=root)
+        return self.vfx_library
     def catalog_status(self):
         c = self.catalog
         return dict(total=len(c.assets), ready=sum(a['exportable'] for a in c.assets),
-                    libraryAvailable=c.available, assetRoot=str(c.root))
+                    libraryAvailable=c.available, assetRoot=str(c.root), bindingWarning=c.binding_warning)
 
     def telemetry(self, since=0, event=None):
         with self.store.lock:
@@ -179,7 +180,7 @@ class App:
 
     def boot(self):
         c=self.catalog
-        return dict(tool=TOOL,displayName=DISPLAY_NAME,version=VERSION,catalog=c.all(),catalogStatus=self.catalog_status(),provider=self.provider.status(),**self.store.workspace())
+        return dict(tool=TOOL,displayName=DISPLAY_NAME,version=VERSION,catalog=c.editor_assets(),catalogStatus=self.catalog_status(),provider=self.provider.status(),**self.store.workspace())
 
     def home_status(self):
         lib=self.vfx_library
@@ -194,19 +195,21 @@ class App:
 
     def vfx_boot(self):
         lib=self.vfx_library
-        return dict(
-            tool=TOOL,
-            displayName=DISPLAY_NAME,
-            version=VERSION,
-            gameVersion=lib.game_version,
-            stats=lib.stats,
-            tags=lib.tags,
-            sourceGroups=lib.source_groups,
-            favorites=lib.state['favorites'],
-            recent=lib.state['recent'],
-            queue=lib.state['queue'],
-            giaStatus=gia_vfx_status(self.data_dir),
-        )
+        with lib.lock:
+            return dict(
+                tool=TOOL,
+                displayName=DISPLAY_NAME,
+                version=VERSION,
+                gameVersion=lib.game_version,
+                stats=lib.stats,
+                tags=lib.tags,
+                sourceGroups=lib.source_groups,
+                favorites=lib.state['favorites'],
+                recent=lib.state['recent'],
+                queue=lib.state['queue'],
+                stateWarning=lib.state_warning,
+                giaStatus=gia_vfx_status(self.data_dir),
+            )
 
 class Handler(BaseHTTPRequestHandler):
     server_version=TOOL+'/'+VERSION
@@ -308,10 +311,12 @@ class Handler(BaseHTTPRequestHandler):
             ))
         if path.startswith('/api/vfx/effect/'):
             en = path[len('/api/vfx/effect/'):].strip('/')
-            meta = app.vfx_library.by_name.get(en)
-            if not meta:
-                raise FileNotFoundError(f'未找到特效: {en}')
-            vfx_file = app.vfx_library.resolve_asset_file('effects', f'{en}.vfx.json')
+            lib = app.vfx_library
+            with lib.lock:
+                meta = lib.by_name.get(en)
+                if not meta:
+                    raise FileNotFoundError(f'未找到特效: {en}')
+                vfx_file = lib.resolve_asset_file('effects', f'{en}.vfx.json')
             pkg = json.loads(vfx_file.read_text('utf-8'))
             return self.json({'meta': {k: v for k, v in meta.items() if not k.startswith('_')}, 'package': pkg})
         if path=='/api/gia/status':return self.json(gia_vfx_status(app.data_dir))
@@ -330,7 +335,7 @@ class Handler(BaseHTTPRequestHandler):
                 state['definitionsOmitted'] = True
             return self.json(state)
         if path=='/api/catalog/full':
-            return self.json(dict(catalog=app.catalog.all(), catalogStatus=app.catalog_status()))
+            return self.json(dict(catalog=app.catalog.editor_assets(), catalogStatus=app.catalog_status()))
         if path=='/api/catalog':
             def _opt_float(key):
                 if key not in qs or not qs[key][0]: return None
@@ -346,6 +351,7 @@ class Handler(BaseHTTPRequestHandler):
                 min_size=_opt_float('minSize'),
                 max_size=_opt_float('maxSize'),
                 sort=qs.get('sort',['relevance'])[0],
+                resolve_template_aliases=True,
             ))
         if path=='/api/provider':return self.json(app.provider.status())
         if path=='/api/workflow':return self.json(workflow_guide())
@@ -526,15 +532,15 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(ids,list) or not 1<=len(ids)<=50 or any(type(k) not in (int,str) for k in ids):
                 raise ValueError('请提供 1-50 个资产或模板编号')
             include_thumbs = bool(data.get('includeThumbnails',False))
-            fields = ('id','name','internalName','category','tags','templateId','exportable','primitive','dimensions','boundsCenter','footOffsetY','triangles')
+            fields = ('id','canonicalId','name','internalName','category','tags','templateId','exportable','primitive','dimensions','boundsCenter','footOffsetY','triangles')
             assets, missing, thumbs = [], [], []
+            catalog = app.catalog
             for ident in ids:
-                k = str(ident)
-                asset = app.catalog.by_id.get(k) or (app.catalog.by_template.get(int(k)) if k.isdecimal() else None)
+                asset = catalog.resolve_reference(ident)
                 if asset:
                     assets.append({**{f:asset[f] for f in fields if f in asset},'desc':asset.get('desc',''),'previewOffset':asset.get('previewOffset',[0,0,0]),'previewNote':asset.get('previewNote','')})
                     if include_thumbs and len(thumbs) < 6:
-                        b64 = app.catalog.read_thumbnail_b64(asset['id'])
+                        b64 = catalog.read_thumbnail_b64(asset['id'])
                         if b64:
                             thumbs.append(dict(id=asset['id'],name=asset['name'],webp=b64))
                 else:

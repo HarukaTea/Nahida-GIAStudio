@@ -17,6 +17,10 @@ let pollTimer: ReturnType<typeof setTimeout> | null = null
 let libPollTimer: ReturnType<typeof setTimeout> | null = null
 let autoChecked = false
 let silentHotUpdatePending = false
+let pollDelay = 450
+let libPollDelay = 450
+let refreshingCatalog = false
+const catalogRefreshPending = ref(false)
 
 export const hasAvailableUpdate = computed(() => {
   const s = updateState.value
@@ -31,6 +35,7 @@ export const isUpdateActive = computed(() => {
 })
 
 export const hasAvailableLibraryUpdate = computed(() => {
+  if (catalogRefreshPending.value) return true
   const h = libraryState.value?.hotUpdate
   if (!h) return false
   return h.phase === 'available' || h.phase === 'downloading' || h.phase === 'verifying' || h.phase === 'applying'
@@ -38,7 +43,7 @@ export const hasAvailableLibraryUpdate = computed(() => {
 
 export const isLibraryHotUpdating = computed(() => {
   const p = libraryState.value?.hotUpdate?.phase
-  return p === 'downloading' || p === 'verifying' || p === 'applying'
+  return catalogRefreshPending.value || p === 'downloading' || p === 'verifying' || p === 'applying'
 })
 
 function stopPolling() {
@@ -48,11 +53,19 @@ function stopPolling() {
   }
 }
 
-function schedulePoll() {
+function schedulePoll(retry = false) {
   stopPolling()
+  pollDelay = retry ? Math.min(pollDelay * 2, 8000) : 450
   pollTimer = setTimeout(() => {
     void pollUpdateStatus()
-  }, 450)
+  }, pollDelay)
+}
+
+function receiveUpdateStatus(next: UpdateState) {
+  updateState.value = next
+  updateRequestError.value = ''
+  if (isUpdateActive.value) schedulePoll()
+  else stopPolling()
 }
 
 function stopLibPolling() {
@@ -62,45 +75,70 @@ function stopLibPolling() {
   }
 }
 
-function scheduleLibPoll() {
+function scheduleLibPoll(retry = false) {
   stopLibPolling()
+  libPollDelay = retry ? Math.min(libPollDelay * 2, 8000) : 450
   libPollTimer = setTimeout(() => {
     void pollLibraryStatus()
-  }, 450)
+  }, libPollDelay)
 }
 
 export async function pollUpdateStatus() {
+  const previous = updateState.value
   try {
-    updateState.value = await api<UpdateState>('/api/update')
-    updateRequestError.value = ''
-    if (isUpdateActive.value) schedulePoll()
+    const next = await api<UpdateState>('/api/update')
+    // A slow status read must not undo a newer action or a completed download.
+    if (previous === updateState.value) receiveUpdateStatus(next)
   } catch (e) {
+    if (previous !== updateState.value) return
     updateRequestError.value = messageOf(e)
+    if (isUpdateActive.value) schedulePoll(true)
   }
 }
 
-export async function pollLibraryStatus() {
+// A completed installation still needs a successful read of the new catalog.
+// Retry only the read, never the installation request.
+async function refreshInstalledCatalog() {
+  if (refreshingCatalog) return
+  refreshingCatalog = true
   try {
-    const prevPhase = libraryState.value?.hotUpdate?.phase
-    libraryState.value = await api<LibraryPackStatus>('/api/model-pack')
+    const catStatus = await reloadCatalog()
+    catalogRefreshPending.value = false
     libraryRequestError.value = ''
-    const nextPhase = libraryState.value.hotUpdate?.phase
-    if (isLibraryHotUpdating.value) {
-      scheduleLibPoll()
-    } else if (nextPhase === 'done' && prevPhase !== 'done') {
-      const wasSilent = silentHotUpdatePending
-      silentHotUpdatePending = false
-      const catStatus = await reloadCatalog()
-      notify(
-        wasSilent
-          ? `已自动完成素材库索引热更新（共 ${catStatus.ready} 个可导出模型）`
-          : `素材库热更新已生效（共 ${catStatus.ready} 个可导出模型）`,
-      )
-    } else if (nextPhase === 'error') {
-      silentHotUpdatePending = false
-    }
+    stopLibPolling()
+    libPollDelay = 450
+    notify(
+      silentHotUpdatePending
+        ? `已自动完成素材库索引热更新（共 ${catStatus.ready} 个可导出模型）`
+        : `素材库热更新已生效（共 ${catStatus.ready} 个可导出模型）`,
+    )
+    silentHotUpdatePending = false
+  } catch (e) {
+    libraryRequestError.value = '暂时无法读取新素材索引，正在重试。' + messageOf(e)
+    scheduleLibPoll(true)
+  } finally {
+    refreshingCatalog = false
+  }
+}
+
+async function receiveLibraryStatus(next: LibraryPackStatus) {
+  const previous = libraryState.value?.hotUpdate?.phase
+  libraryState.value = next
+  libraryRequestError.value = ''
+  const phase = next.hotUpdate?.phase
+  if (phase === 'done' && previous !== 'done') catalogRefreshPending.value = true
+  if (catalogRefreshPending.value) await refreshInstalledCatalog()
+  else if (isLibraryHotUpdating.value) scheduleLibPoll()
+  else if (phase === 'error') silentHotUpdatePending = false
+}
+
+export async function pollLibraryStatus() {
+  if (catalogRefreshPending.value) return refreshInstalledCatalog()
+  try {
+    await receiveLibraryStatus(await api<LibraryPackStatus>('/api/model-pack'))
   } catch (e) {
     libraryRequestError.value = messageOf(e)
+    if (isLibraryHotUpdating.value) scheduleLibPoll(true)
   }
 }
 
@@ -108,8 +146,7 @@ export async function checkLibraryHotUpdate(force = true) {
   libraryBusy.value = true
   libraryRequestError.value = ''
   try {
-    libraryState.value = await api<LibraryPackStatus>('/api/model-pack/check', { force })
-    if (isLibraryHotUpdating.value) scheduleLibPoll()
+    await receiveLibraryStatus(await api<LibraryPackStatus>('/api/model-pack/check', { force }))
     return libraryState.value
   } catch (e) {
     libraryRequestError.value = messageOf(e)
@@ -125,18 +162,7 @@ export async function startLibraryHotUpdate(options?: { silent?: boolean }) {
   libraryBusy.value = true
   libraryRequestError.value = ''
   try {
-    libraryState.value = await api<LibraryPackStatus>('/api/model-pack/hot-update', {})
-    if (isLibraryHotUpdating.value) {
-      scheduleLibPoll()
-    } else if (libraryState.value.hotUpdate?.phase === 'done') {
-      silentHotUpdatePending = false
-      const catStatus = await reloadCatalog()
-      notify(
-        silent
-          ? `已自动完成素材库索引热更新（共 ${catStatus.ready} 个可导出模型）`
-          : `素材库热更新已生效（共 ${catStatus.ready} 个可导出模型）`,
-      )
-    }
+    await receiveLibraryStatus(await api<LibraryPackStatus>('/api/model-pack/hot-update', {}))
   } catch (e) {
     silentHotUpdatePending = false
     if (!silent) libraryRequestError.value = messageOf(e)
@@ -153,8 +179,7 @@ export async function checkForUpdates(force = true) {
       api<UpdateState>('/api/update/check', { force }),
       checkLibraryHotUpdate(force).catch(() => null),
     ])
-    updateState.value = appRes
-    if (isUpdateActive.value) schedulePoll()
+    receiveUpdateStatus(appRes)
     return updateState.value
   } catch (e) {
     updateRequestError.value = messageOf(e)
@@ -169,22 +194,27 @@ export async function initAutoUpdateCheck() {
   autoChecked = true
   try {
     const initial = await api<UpdateState>('/api/update')
-    updateState.value = initial
+    if (updateState.value || updateBusy.value) return
+    receiveUpdateStatus(initial)
     if (!initial.settings.autoCheck) return
+    const startupState = updateState.value
+    // Reopening the editor must not reset a download or a prepared package.
     const [checked, libChecked] = await Promise.all([
-      api<UpdateState>('/api/update/check', { force: false }).catch(() => null),
+      isUpdateActive.value || initial.phase === 'ready-to-install'
+        ? null
+        : api<UpdateState>('/api/update/check', { force: false }).catch(() => null),
       api<LibraryPackStatus>('/api/model-pack/check', { force: false }).catch(() => null),
     ])
     let shouldOpenDialog = false
-    if (checked) {
-      updateState.value = checked
+    if (checked && updateState.value === startupState) {
+      receiveUpdateStatus(checked)
       if (checked.phase === 'available' && !checked.ignored && checked.release) {
         notify(`发现新版本 ${checked.release.version}`)
         shouldOpenDialog = true
       }
     }
     if (libChecked) {
-      libraryState.value = libChecked
+      await receiveLibraryStatus(libChecked)
       const hot = libChecked.hotUpdate
       if (hot?.phase === 'available' && hot.hasUpdate) {
         if (hot.catalogOnly && hot.downloadBytes > 0 && hot.downloadBytes <= SILENT_CATALOG_MAX_BYTES) {
@@ -209,7 +239,7 @@ export async function patchUpdateSettings(patch: Partial<Pick<UpdateSettings, 'a
   updateBusy.value = true
   updateRequestError.value = ''
   try {
-    updateState.value = await api<UpdateState>('/api/update/settings', patch)
+    receiveUpdateStatus(await api<UpdateState>('/api/update/settings', patch))
     return updateState.value
   } catch (e) {
     updateRequestError.value = messageOf(e)
@@ -223,8 +253,7 @@ export async function startUpdateDownload() {
   updateBusy.value = true
   updateRequestError.value = ''
   try {
-    updateState.value = await api<UpdateState>('/api/update/download', {})
-    if (isUpdateActive.value) schedulePoll()
+    receiveUpdateStatus(await api<UpdateState>('/api/update/download', {}))
   } catch (e) {
     updateRequestError.value = messageOf(e)
   } finally {

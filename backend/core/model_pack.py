@@ -28,7 +28,7 @@ from pathlib import Path
 
 from .branding import TOOL, VERSION, environment
 from .library_files import publish_library
-from .updater import is_newer
+from .updater import is_newer, update_source_key
 
 PACK_VERSION = '7.3.0-261220'
 EXPECTED_SCHEMA = 'nahidagia-library/2'
@@ -143,6 +143,7 @@ def read_pack_state(root: Path, catalog=None) -> dict:
                     'baseVersion': str(raw.get('baseVersion') or ''),
                     'thumbsVersion': str(raw.get('thumbsVersion') or ''),
                     'catalogVersion': str(raw.get('catalogVersion') or ''),
+                    'catalogSha256': _normalize_digest(raw.get('catalogSha256')),
                     'appliedPatches': [str(x) for x in (raw.get('appliedPatches') or []) if isinstance(x, str) and x],
                     'updatedAt': raw.get('updatedAt'),
                 }
@@ -160,6 +161,7 @@ def read_pack_state(root: Path, catalog=None) -> dict:
         'baseVersion': inferred_base,
         'thumbsVersion': inferred_thumbs,
         'catalogVersion': '',
+        'catalogSha256': '',
         'appliedPatches': [],
         'updatedAt': None,
     }
@@ -172,6 +174,7 @@ def write_pack_state(root: Path, state: dict):
         'baseVersion': str(state.get('baseVersion') or ''),
         'thumbsVersion': str(state.get('thumbsVersion') or ''),
         'catalogVersion': str(state.get('catalogVersion') or ''),
+        'catalogSha256': _normalize_digest(state.get('catalogSha256')),
         'appliedPatches': list(dict.fromkeys(str(x) for x in (state.get('appliedPatches') or []) if x)),
         'updatedAt': datetime.now(timezone.utc).isoformat(),
     }
@@ -181,9 +184,10 @@ def write_pack_state(root: Path, state: dict):
     os.replace(tmp, target)
 
 
-def _safe_id(value: str) -> str:
-    cleaned = ''.join(ch if ch.isalnum() or ch in '._-' else '_' for ch in str(value or ''))
-    return cleaned.strip('._') or 'item'
+def _artifact_key(identifier: str, artifact: dict) -> str:
+    # Preserve case and punctuation even on case-insensitive filesystems.
+    identity = (identifier, artifact.get('sha256') or artifact['url'])
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
 def _normalize_digest(raw: str | None) -> str:
@@ -271,12 +275,18 @@ def plan_hot_update(manifest: dict, local_state: dict) -> dict:
     if remote_catalog:
         cver = str(remote_catalog.get('version') or '').strip()
         curl = str(remote_catalog.get('url') or '').strip()
-        if cver and curl and cver != local_catalog:
+        digest = _normalize_digest(remote_catalog.get('sha256'))
+        # Catalog versions can be reused for same-day releases. Track the
+        # downloaded artifact (possibly compressed), including a one-time
+        # refresh for older states which never recorded its digest.
+        known_digest = _normalize_digest(local_state.get('catalogSha256'))
+        changed = digest != known_digest if digest else bool(pending_patches)
+        if cver and curl and (cver != local_catalog or changed):
             catalog_update = {
                 'version': cver,
                 'url': curl,
                 'size': int(remote_catalog.get('size') or 0),
-                'sha256': _normalize_digest(remote_catalog.get('sha256')),
+                'sha256': digest,
                 'notes': str(remote_catalog.get('notes') or '').strip(),
             }
 
@@ -372,7 +382,7 @@ class ModelPack:
         if self.manifest_cache_path.is_file():
             try:
                 raw = json.loads(self.manifest_cache_path.read_text('utf-8-sig'))
-                if isinstance(raw, dict):
+                if isinstance(raw, dict) and raw.get('sourceKey') == update_source_key(self.manifest_url):
                     return raw
             except (OSError, ValueError):
                 pass
@@ -465,10 +475,13 @@ class ModelPack:
             with urllib.request.urlopen(req, timeout=12) as resp:
                 doc = json.loads(resp.read().decode('utf-8-sig'))
                 new_etag = resp.headers.get('ETag') or resp.headers.get('etag')
-                self._manifest_cache['manifest'] = doc
-                if new_etag:
-                    self._manifest_cache['etag'] = new_etag.strip()
-                self._manifest_cache['checkedAt'] = datetime.now(timezone.utc).isoformat()
+                # The validator belongs to this response at this URL only.
+                self._manifest_cache = {
+                    'sourceKey': update_source_key(self.manifest_url),
+                    'manifest': doc,
+                    'etag': new_etag.strip() if new_etag else '',
+                    'checkedAt': datetime.now(timezone.utc).isoformat(),
+                }
                 self._save_manifest_cache()
                 return doc
         except urllib.error.HTTPError as exc:
@@ -674,7 +687,7 @@ class ModelPack:
             # Phase 1: Download & SHA-256 verify EVERYTHING before touching library/
             patch_files: list[tuple[dict, Path]] = []
             for patch in pending_patches:
-                pid = _safe_id(patch['id'])
+                pid = _artifact_key(patch['id'], patch)
                 dest = self.hot_dir / f'patch-{pid}.tar.xz'
                 self._download_hot_file(patch['url'], dest, int(patch.get('size') or 0), done_so_far, grand_total, f"patch:{patch['id']}")
                 self._verify_file_sha256(dest, patch.get('sha256') or '', f"patch:{patch['id']}")
@@ -684,7 +697,7 @@ class ModelPack:
 
             catalog_file: Path | None = None
             if catalog_update:
-                cver = _safe_id(catalog_update['version'])
+                cver = _artifact_key(catalog_update['version'], catalog_update)
                 ext = '.json.xz' if catalog_update['url'].lower().endswith('.xz') else '.json'
                 dest = self.hot_dir / f'catalog-{cver}{ext}'
                 self._download_hot_file(catalog_update['url'], dest, int(catalog_update.get('size') or 0), done_so_far, grand_total, f"catalog:{catalog_update['version']}")
@@ -710,6 +723,10 @@ class ModelPack:
                 if catalog_file is not None:
                     index.write_bytes(self._decode_catalog_artifact(catalog_file))
                     local_state['catalogVersion'] = catalog_update['version']
+                    local_state['catalogSha256'] = catalog_update.get('sha256') or ''
+                elif index.is_file():
+                    # An embedded index supersedes the previously downloaded catalog.
+                    local_state['catalogSha256'] = ''
                 # A model-only patch is still constrained by the current live index.
                 active_index = index if index.is_file() else self.root / 'catalog.json'
                 doc = json.loads(active_index.read_text('utf-8-sig'))
@@ -869,7 +886,7 @@ class ModelPack:
                     staged = Path(temp)
                     if need_models:
                         self._stage_archive(staged, self.cache, SIZE, 'models')
-                        state.update(baseVersion=PACK_VERSION, catalogVersion='', appliedPatches=[])
+                        state.update(baseVersion=PACK_VERSION, catalogVersion='', catalogSha256='', appliedPatches=[])
                     if need_thumbs:
                         self._stage_archive(staged, self.thumbs_cache, THUMBS_SIZE, 'thumbs')
                         state['thumbsVersion'] = THUMBS_VERSION

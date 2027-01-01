@@ -449,7 +449,7 @@ export function buildGenshinVfxMaterial(
     !t['_SmokeShapeTex'] &&
     Boolean(t['_MainTex']) &&
     !('_BaseTexAlphaChannelSwitch' in f) &&
-    ((srcCode === 1 && dstCode === 0) || !('_DstBlendMode' in f))
+    ((srcCode === 1 && dstCode === 0) || (!('_DstBlendMode' in f) && !('_DstBlend' in f)))
 
   const baseSlot = slot('_BaseTex', '_MainTex', '_SmokeShapeTex', '_ShapeTex', '_DiffuseTex')
   const isSmokeShader = Boolean(t['_SmokeShapeTex'] && !t['_BaseTex'] && !t['_MainTex'])

@@ -543,13 +543,21 @@ onMounted(() => {
 // WebGL fallback thumbnail rendering (cached across scrolls, never wiped on paginate)
 const images = shallowReactive(new Map<string, string>())
 const thumbs = thumbnailRenderer()
+const thumbnailRevision = ref(0)
+
+watch(() => catalog.value, () => {
+  // A hot update can replace either the GLB or its thumbnail under the same ID.
+  images.clear()
+  thumbs.clearCache()
+  thumbnailRevision.value++
+})
 
 watch([() => engine.value, () => project.value.definitions], () => {
   images.clear()
 })
 
 watch(
-  [list, visible, () => engine.value],
+  [list, visible, () => engine.value, thumbnailRevision],
   (_, __, onCleanup) => {
     const root = list.value
     const viewport = engine.value
@@ -883,6 +891,7 @@ const currentCategoryLabel = computed(() => {
                 <div class="thumb">
                   <img
                     v-if="a.thumbUrl || images.get(a.id)"
+                    :key="thumbnailRevision"
                     :src="a.thumbUrl || images.get(a.id)"
                     :alt="a.name"
                     loading="lazy"
@@ -963,6 +972,7 @@ const currentCategoryLabel = computed(() => {
         <div class="detail-preview">
           <img
             v-if="selectedRow.thumbUrl || images.get(selectedRow.id)"
+            :key="thumbnailRevision"
             :src="selectedRow.thumbUrl || images.get(selectedRow.id)"
             :alt="selectedRow.name"
           />

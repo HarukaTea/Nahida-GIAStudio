@@ -5,13 +5,19 @@ import { unknownProxy } from './scene-effects'
 import { getFillMaterialTextures } from './fillMaterials'
 import { applyRockMaterial } from './rockMaterials'
 import type { SceneNode, DecorationNode, NodeAppearance, CatalogAsset, CustomDefinition, Vec3 } from '../types'
+export const MAX_GROUP_DEPTH = 8
 type Definitions = Record<string, CustomDefinition>
 type Appearance = NodeAppearance & { decorations?: DecorationNode[]; modelVisible?: boolean }
 interface ModelEntry {
-  id: string
+  key: string
   refs: number
   base?: THREE.Object3D
   promise: Promise<THREE.Object3D>
+}
+// An ID can outlive several versions of a GLB. Include the catalog settings
+// applied to the loaded scene before cloning, but not labels or bindings.
+export function modelVisualKey(a: CatalogAsset) {
+  return JSON.stringify([a.primitive, a.modelUrl, a.previewOffset, a.previewMaterial, a.rockMaterial])
 }
 const deg = THREE.MathUtils.radToDeg,
   rad = THREE.MathUtils.degToRad
@@ -155,32 +161,33 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
     return root
   }
   function acquireModel(a: CatalogAsset) {
-    let entry = assetCache.get(a.id)
+    const key = modelVisualKey(a)
+    let entry = assetCache.get(key)
     if (!entry) {
       const pending: ModelEntry = {
-        id: a.id,
+        key,
         refs: 0,
         promise: loader
           .loadAsync(a.modelUrl!)
           .then((g) => (pending.base = prepareModelPreview(g.scene, a)))
           .catch((e) => {
-            assetCache.delete(a.id)
+            assetCache.delete(key)
             throw new Error(`无法载入 ${a.name}（${a.id}）：${e.message}`)
           }),
       }
       entry = pending
-      assetCache.set(a.id, entry)
+      assetCache.set(key, entry)
     }
-    idleModels.delete(a.id)
+    idleModels.delete(key)
     entry.refs++
     trimModelCache()
     return entry
   }
   function trimModelCache() {
     while (assetCache.size > 48 && idleModels.size) {
-      const [id, entry] = idleModels.entries().next().value!
-      idleModels.delete(id)
-      assetCache.delete(id)
+      const [key, entry] = idleModels.entries().next().value!
+      idleModels.delete(key)
+      assetCache.delete(key)
       disposeTree(entry.base!)
     }
   }
@@ -190,7 +197,7 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
         disposeTree(entry.base)
         return
       }
-      idleModels.set(entry.id, entry)
+      idleModels.set(entry.key, entry)
       trimModelCache()
     }
   }
@@ -232,7 +239,9 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
         applyTransform(wrapper, d)
         group.add(wrapper)
         const eff = resolveDecorationAppearance(appearance, d)
-        wrapper.add(await visual(d.assetId, eff.color, defs, depth + 1, eff))
+        if (eff.decorations?.length) throw new Error('装饰物不能嵌套挂接其他装饰物')
+        // Decorations attach to an entity without adding another group level.
+        wrapper.add(await visual(d.assetId, eff.color, defs, depth, eff))
       }),
     )
     const failed = results.find((r) => r.status === 'rejected')
@@ -248,8 +257,9 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
     defs = definitions(),
     depth = 0,
     appearance: Appearance = {},
+    target: 'preview' | 'glb' = 'preview',
   ): Promise<THREE.Object3D> {
-    if (depth > 8) throw new Error('组合层级过深')
+    if (depth > MAX_GROUP_DEPTH) throw new Error('组合层级过深')
     const d = defs[assetId]
     if (d) {
       const group = new THREE.Group()
@@ -260,7 +270,9 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
           const wrapper = new THREE.Group()
           applyTransform(wrapper, c)
           group.add(wrapper)
-          wrapper.add(await visual(c.assetId, c.color, defs, depth + 1, c))
+          const child = await visual(c.assetId, c.color, defs, depth + 1, c, target)
+          wrapper.add(child)
+          if (target === 'glb') wrapper.visible = child.visible
         }),
       )
       const failed = results.find((r) => r.status === 'rejected')
@@ -268,7 +280,15 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
         releaseVisual(group)
         throw failed.reason
       }
+      if (target === 'glb') group.visible = group.children.some((child) => child.visible)
       return attachDecorations(group, appearance, defs, depth)
+    }
+    if (target === 'glb' && appearance.modelVisible === false) {
+      // The translucent base is an editing aid. Its decorations keep the host's
+      // transform and appearance overrides, even if the base mesh is unavailable.
+      const hidden = new THREE.Group()
+      hidden.visible = false
+      return attachDecorations(hidden, appearance, defs, depth)
     }
     const a = assets.get(assetId)
     if (!a && assetId.startsWith('template:')) {
@@ -289,7 +309,8 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
       const v = base.userData.skinned ? cloneSkeleton(base) : base.clone(true)
       customizeMaterials(v, appearance, true, false)
       modelOwners.set(v, entry)
-      return await attachDecorations(v, appearance, defs, depth)
+      // The decoration group owns v now and releases it on an attachment failure.
+      return attachDecorations(v, appearance, defs, depth)
     } catch (error) {
       releaseModelEntry(entry)
       throw error

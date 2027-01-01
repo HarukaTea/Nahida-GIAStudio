@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, triggerRef } from 'vue'
+import { computed, reactive, ref, triggerRef } from 'vue'
 import { childTransform } from '../three/modelLibrary'
 import StudioIcon from '../components/StudioIcon.vue'
 import DecorationListSection from './DecorationListSection.vue'
@@ -39,8 +39,7 @@ import type {
   AtmosphereMode,
 } from '../types'
 const search = ref(''),
-  closed = ref(new Set<string>()),
-  binding = ref('')
+  closed = ref(new Set<string>())
 type Value = string | number | boolean
 interface Row {
   label: string
@@ -185,15 +184,13 @@ const panel = computed(() => {
       info('内部名', a?.internalName || n.assetId),
       info(
         '模板号',
-        a && a.id !== n.assetId && /^\d+$/.test(n.assetId)
-          ? n.assetId
-          : a?.templateId
-            ? String(a.templateId) + (a.userBinding ? '（用户指定）' : '')
-            : custom
-              ? '组合展开'
-              : n.assetId.startsWith('template:')
-                ? n.assetId.slice(9)
-                : '待绑定',
+        a?.templateId
+          ? String(a.templateId) + (a.userBinding ? '（用户指定）' : '')
+          : custom
+            ? '组合展开'
+            : n.assetId.startsWith('template:')
+              ? n.assetId.slice(9)
+              : '待绑定',
       ),
     )
     if (a?.desc) data.push(info('用途说明', a.desc))
@@ -371,6 +368,14 @@ const panel = computed(() => {
   }
   return { title, hint, sections }
 })
+const bindingTarget = computed(() => panel.value.sections.find((s) => s.bind)?.bind)
+const bindingDrafts = reactive(new Map<string, string | number>())
+const binding = computed<string | number>({
+  get: () => bindingTarget.value ? bindingDrafts.get(bindingTarget.value.id) ?? '' : '',
+  set(value) {
+    if (bindingTarget.value) bindingDrafts.set(bindingTarget.value.id, value)
+  },
+})
 const query = computed(() => search.value.toLowerCase().trim())
 const displayLabel = (label: string) => label.replace(/ [A-Za-z].*$/, '')
 function matches(s: Section, row?: Row) {
@@ -391,7 +396,8 @@ function visible(s: Section) {
 const visibleSections = computed(() => panel.value.sections.filter(visible))
 function update(row: Row, e: Event) {
   const f = e.target as HTMLInputElement | HTMLSelectElement
-  if (!f.reportValidity() || (row.type === 'number' && !f.value)) {
+  // An empty text input passes HTML pattern validation, but an empty tint cannot be saved.
+  if (!f.reportValidity() || (!f.value && (row.type === 'number' || row.pattern))) {
     f.value = String(row.value)
     return
   }
@@ -446,12 +452,13 @@ async function copyText(text: string) {
 }
 
 async function bind(a: CatalogAsset) {
+  if (bindingTarget.value !== a || !binding.value) return notify('请先填写当前模型的模板编号', true)
   try {
     Object.assign(
       a,
       await api<CatalogAsset>('/api/bindings', { assetId: a.id, templateId: Number(binding.value) }),
     )
-    binding.value = ''
+    bindingDrafts.delete(a.id)
     triggerRef(catalog)
     invalidateProject()
     notify('编号已绑定，请在千星中确认模型对应关系')

@@ -110,6 +110,7 @@ function detachDecoration(d: DecorationNode) {
     newNode = {
       ...structuredClone(d),
       id: uid(),
+      visible: p.visible && d.visible,
       layer: p.layer,
       locked: false,
       ...childTransform(p, d, 'world'),
@@ -127,9 +128,16 @@ function detachDecoration(d: DecorationNode) {
   notify(`已将装饰物 ${d.name} 拆出为独立物件`)
 }
 
-function setAxis(d: DecorationNode, key: 'position' | 'rotation' | 'scale', idx: number, raw: string) {
-  const num = Number(raw)
-  if (!Number.isFinite(num)) return
+function readNumber(input: HTMLInputElement, previous: number) {
+  const value = input.valueAsNumber
+  if (Number.isFinite(value)) return value
+  input.value = String(previous)
+  return undefined
+}
+
+function setAxis(d: DecorationNode, key: 'position' | 'rotation' | 'scale', idx: number, input: HTMLInputElement) {
+  const num = readNumber(input, Number(d[key][idx].toFixed(3)))
+  if (num === undefined) return
   const clamped = key === 'scale' ? Math.min(1e4, Math.max(0.001, num)) : Math.min(1e6, Math.max(-1e6, num))
   edit(() => {
     const next = [...d[key]] as Vec3
@@ -168,9 +176,9 @@ function setColorMode(d: DecorationNode, mode: ColorBlendMode) {
   })
 }
 
-function setOpacity(d: DecorationNode, raw: string) {
-  const n = Number(raw)
-  if (!Number.isFinite(n)) return
+function setOpacity(d: DecorationNode, input: HTMLInputElement) {
+  const n = readNumber(input, d.opacity ?? 100)
+  if (n === undefined) return
   edit(() => {
     d.opacity = Math.min(100, Math.max(0, n))
   })
@@ -203,9 +211,9 @@ function toggleFinish(d: DecorationNode, enabled: boolean) {
   })
 }
 
-function setFinishPercent(d: DecorationNode, key: 'metallic' | 'smoothness', unitVal: string) {
-  const n = Number(unitVal)
-  if (!Number.isFinite(n)) return
+function setFinishPercent(d: DecorationNode, key: 'metallic' | 'smoothness', input: HTMLInputElement) {
+  const n = readNumber(input, Number(((d[key] ?? 0) / 100).toFixed(2)))
+  if (n === undefined) return
   edit(() => {
     d[key] = Math.round(Math.min(1, Math.max(0, n)) * 10000) / 100
   })
@@ -290,7 +298,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
                   :min="key === 'scale' ? 0.001 : -1e6"
                   :max="key === 'scale' ? 1e4 : 1e6"
                   :value="Number(d[key][i].toFixed(3))"
-                  @change="setAxis(d, key, i, ($event.target as HTMLInputElement).value)"
+                  @change="setAxis(d, key, i, $event.target as HTMLInputElement)"
                 />
               </label>
             </div>
@@ -347,7 +355,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
                   max="100"
                   step="any"
                   :value="d.opacity ?? 100"
-                  @change="setOpacity(d, ($event.target as HTMLInputElement).value)"
+                  @change="setOpacity(d, $event.target as HTMLInputElement)"
                 />
               </span>
             </label>
@@ -427,7 +435,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
                   max="1"
                   step="0.01"
                   :value="Number(((d.metallic ?? 0) / 100).toFixed(2))"
-                  @change="setFinishPercent(d, 'metallic', ($event.target as HTMLInputElement).value)"
+                  @change="setFinishPercent(d, 'metallic', $event.target as HTMLInputElement)"
                 />
               </span>
             </label>
@@ -440,7 +448,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
                   max="1"
                   step="0.01"
                   :value="Number(((d.smoothness ?? 0) / 100).toFixed(2))"
-                  @change="setFinishPercent(d, 'smoothness', ($event.target as HTMLInputElement).value)"
+                  @change="setFinishPercent(d, 'smoothness', $event.target as HTMLInputElement)"
                 />
               </span>
             </label>

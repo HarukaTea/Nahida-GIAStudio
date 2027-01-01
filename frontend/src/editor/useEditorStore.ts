@@ -1,7 +1,7 @@
 import { computed, reactive, ref, shallowReactive, shallowRef, triggerRef } from 'vue'
 import { Vector3 } from 'three'
 import type { StudioViewportEngine } from '../three/StudioViewportEngine'
-import { childTransform } from '../three/modelLibrary'
+import { childTransform, MAX_GROUP_DEPTH, modelVisualKey } from '../three/modelLibrary'
 import { api, ApiError, download, safeName, messageOf } from '../api/client'
 import type {
   ProjectDocument,
@@ -26,6 +26,9 @@ import type { IconName } from '../icons/icons'
 
 export const MAX_NODES = 16000
 export const MAX_DECORATIONS = 999
+// Match the archive reader's per-file cap and the server's JSON request limit.
+const MAX_PROJECT_FILE_BYTES = 32 * 1024 ** 2
+const MAX_PROJECT_REQUEST_BYTES = 12_000_000
 export const defaultShading: ShadingOptions = {
   mode: 'material',
   previous: 'material',
@@ -271,16 +274,18 @@ export async function placeAsset(
     custom = doc.definitions[id]
   if (!a && !custom) return
   if (doc.nodes.length >= MAX_NODES) return notify('已达到场景物件上限', true)
-  const snap = doc.settings.snap
+  const snap = doc.settings.snap,
+    target: Vec3 = [position.x, position.y, position.z]
   if (snap) {
-    position.x = Math.round(position.x / snap) * snap
-    position.z = Math.round(position.z / snap) * snap
+    target[0] = Math.round(target[0] / snap) * snap
+    target[2] = Math.round(target[2] / snap) * snap
   }
+  if (!target.every((v) => Math.abs(v) <= 1_000_000)) return notify('位置超出允许范围', true)
   const n: SceneNode = {
     id: uid(),
     assetId: id,
     name: custom?.name ?? a!.name,
-    position: position.toArray(),
+    position: target,
     rotation: [0, 0, 0],
     scale: [1, 1, 1],
     visible: true,
@@ -307,14 +312,17 @@ export function duplicate() {
   const doc = project.value,
     ns = selectedNodes.value
   if (!ns.length || doc.nodes.length + ns.length > MAX_NODES) return
+  const offset = doc.settings.snap || 2
+  if (ns.some((n) => n.position[0] + offset > 1e6 || n.position[2] + offset > 1e6))
+    return notify('复制后的位置超出允许范围，请先移动选中的物件', true)
   edit(() => {
     const ids = new Set<string>()
     for (const n of ns) {
       const copy = structuredClone(n)
       copy.id = uid()
       copy.name += ' 副本'
-      copy.position[0] += doc.settings.snap || 2
-      copy.position[2] += doc.settings.snap || 2
+      copy.position[0] += offset
+      copy.position[2] += offset
       copy.locked = false
       doc.nodes.push(copy)
       ids.add(copy.id)
@@ -323,11 +331,11 @@ export function duplicate() {
   })
 }
 export function removeSelection() {
-  if (selected.value.size)
-    edit(() => {
-      project.value.nodes = project.value.nodes.filter((n) => !selected.value.has(n.id) || n.locked)
-      selected.value = new Set()
-    })
+  if (!selectedNodes.value.some((n) => !n.locked)) return
+  edit(() => {
+    project.value.nodes = project.value.nodes.filter((n) => !selected.value.has(n.id) || n.locked)
+    selected.value = new Set()
+  })
 }
 export function groupSelection() {
   const ns = selectedNodes.value,
@@ -335,9 +343,25 @@ export function groupSelection() {
   if (ns.length < 2 || ns.some((n) => n.locked)) return
   if (ns.length > 999) return notify('单个组合最多 999 个直接组件', true)
   if (Object.keys(doc.definitions).length >= 300) return notify('自定义资产已达到 300 个上限', true)
+  // Project validation counts all nested definitions, including hidden branches.
+  const depths = new Map<string, number>()
+  function groupDepth(id: string): number {
+    const def = doc.definitions[id]
+    if (!def) return 0
+    const cached = depths.get(id)
+    if (cached !== undefined) return cached
+    const depth = 1 + Math.max(...def.components.map((c) => groupDepth(c.assetId)))
+    depths.set(id, depth)
+    return depth
+  }
+  if (ns.some((n) => groupDepth(n.assetId) >= MAX_GROUP_DEPTH))
+    return notify(`组合最多嵌套 ${MAX_GROUP_DEPTH} 层，请先拆分已有组合`, true)
   const center = new Vector3()
   ns.forEach((n) => center.add(new Vector3(...n.position)))
   center.divideScalar(ns.length)
+  const positions = ns.map((n) => new Vector3(...n.position).sub(center).toArray())
+  if (positions.some((p) => p.some((v) => Math.abs(v) > 1e6)))
+    return notify('组合后的局部位置超出允许范围，请缩小物件间距', true)
   edit(() => {
     const id = uid('custom'),
       name = '自建组合 ' + (Object.keys(doc.definitions).length + 1)
@@ -345,10 +369,10 @@ export function groupSelection() {
       id,
       name,
       origin: 'manual',
-      components: ns.map((n) => ({
+      components: ns.map((n, i) => ({
         ...structuredClone(n),
         id: uid(),
-        position: new Vector3(...n.position).sub(center).toArray(),
+        position: positions[i],
       })),
     }
     doc.nodes = doc.nodes.filter((n) => !selected.value.has(n.id))
@@ -377,7 +401,13 @@ export function ungroup() {
   const parts: SceneNode[] = []
   try {
     for (const c of def.components)
-      parts.push({ ...structuredClone(c), id: uid(), ...childTransform(n, c, 'world'), layer: n.layer })
+      parts.push({
+        ...structuredClone(c),
+        id: uid(),
+        ...childTransform(n, c, 'world'),
+        visible: n.visible && c.visible,
+        layer: c.layer ?? n.layer,
+      })
   } catch (error) {
     return notify(messageOf(error), true)
   }
@@ -443,8 +473,12 @@ export function assetSource(id: string) {
       ? '模型组合'
       : '原生资产组合'
 }
+function projectFileData(doc: ProjectDocument) {
+  const pretty = new Blob([JSON.stringify(doc, null, 2)])
+  return pretty.size <= MAX_PROJECT_FILE_BYTES ? pretty : JSON.stringify(doc)
+}
 export function saveFile(doc = project.value) {
-  download(JSON.stringify(doc, null, 2), safeName(doc.name) + '.nahidagia.json')
+  download(projectFileData(doc), safeName(doc.name) + '.nahidagia.json')
   notify('工程文件已保存')
 }
 let workspaceSeq = -1,
@@ -588,7 +622,7 @@ function syncTabList(state: WorkspaceSummary) {
     if (!open.has(id)) {
       clearTimeout(t.timer)
       if (t.dirty) {
-        download(JSON.stringify(t.doc, null, 2), safeName(t.doc.name) + '-恢复.nahidagia.json')
+        download(projectFileData(t.doc), safeName(t.doc.name) + '-恢复.nahidagia.json')
         notify('场景已被另一端关闭，未保存的修改已送至浏览器下载')
       }
       tabs.delete(id)
@@ -647,22 +681,40 @@ export function openFiles(files: Iterable<File>) {
         })
         receive(await api('/api/import/gia', { filename: file.name, dataBase64 }))
       } else if (/\.(json|nahidagia|maplemw)$/i.test(file.name)) {
-        if (file.size > 12000000) throw Error('工程文件超过 12 MB')
-        receive(await api('/api/scenes/open', { project: JSON.parse(await file.text()), source: 'web-open' }))
+        if (file.size > MAX_PROJECT_FILE_BYTES) throw Error('工程文件超过 32 MiB')
+        const payload = { project: JSON.parse(await file.text()), source: 'web-open' }
+        if (new Blob([JSON.stringify(payload)]).size > MAX_PROJECT_REQUEST_BYTES)
+          throw Error('去除缩进后，打开工程的请求仍超过 12 MB')
+        receive(await api('/api/scenes/open', payload))
       } else throw Error('不支持的场景文件：' + file.name)
     })
 }
-export const reloadRemote = () =>
-  enqueue(async () => {
+export function reloadRemote() {
+  // The click applies to this conflict, even if another tab operation is ahead of it.
+  const id = ui.activeId,
+    tab = current()
+  if (!tab?.conflict) return Promise.resolve()
+  const { version, revision } = tab
+  const checkTarget = (remoteId: string) => {
+    if (
+      remoteId !== id || ui.activeId !== id || current() !== tab || !tab.conflict ||
+      tab.version !== version || tab.revision !== revision || tab.saving ||
+      engine.value?.busy() || ui.projectNameEditing || hasNameDraft?.() ||
+      document.activeElement?.matches('#object-inspector :is(input,textarea,select)')
+    )
+      throw Error('场景或本地编辑状态已变化，已取消载入远端版本，请重新确认')
+  }
+  return enqueue(async () => {
+    checkTarget(id)
     const state = await api<WorkspacePayload>('/api/project')
-    if (ui.activeId !== state.activeSceneId) return receive(state)
-    const t = current()!
+    checkTarget(state.activeSceneId)
     remember()
-    t.dirty = t.conflict = t.failed = false
-    t.revision = state.revision
+    tab.dirty = tab.conflict = tab.failed = false
+    tab.revision = state.revision
     replaceDocument(state.project)
     select([])
   })
+}
 const flushLeave = () => {
   finishActiveEdit()
   void flushTabs(true)
@@ -679,13 +731,26 @@ const beforeUnload = (e: BeforeUnloadEvent) => {
 }
 export async function reloadCatalog() {
   const data = await api<{ catalog: BootPayload['catalog']; catalogStatus: BootPayload['catalogStatus'] }>('/api/catalog/full')
+  if (!Array.isArray(data?.catalog) || !data.catalog.length || !Number.isInteger(data.catalogStatus?.ready))
+    throw Error('素材索引数据不完整')
+  const next = new Map<string, CatalogAsset>()
+  for (const a of data.catalog) {
+    if (!a?.id || !Array.isArray(a.aliases)) throw Error('素材条目不完整')
+    next.set(a.id, a)
+    for (const alias of a.aliases) next.set(alias.id, a)
+  }
+  const changed = new Set<string>()
+  for (const [key, asset] of next) {
+    const old = assets.get(key)
+    if (!old || modelVisualKey(old) !== modelVisualKey(asset)) changed.add(key)
+  }
+  for (const key of assets.keys()) if (!next.has(key)) changed.add(key)
+  assets.clear()
+  for (const [key, asset] of next) assets.set(key, asset)
   catalog.value = data.catalog
   catalogStatus.value = data.catalogStatus
-  assets.clear()
-  for (const a of catalog.value) {
-    assets.set(a.id, a)
-    for (const alias of a.aliases) assets.set(alias.id, a)
-  }
+  invalidateProject()
+  if (changed.size) engine.value?.refreshCatalog(changed)
   return data.catalogStatus
 }
 
@@ -701,6 +766,7 @@ export async function boot() {
     }
     receive(data, true)
     ui.loading = false
+    if (data.catalogStatus.bindingWarning) notify(data.catalogStatus.bindingWarning, true)
     if (!data.catalogStatus.libraryAvailable)
       notify(window.chrome?.webview
         ? '当前可使用内置基元。下次启动时可选择下载并安装获取模型资源包。'
@@ -819,8 +885,13 @@ export async function boot() {
     mobile.addEventListener('change', resetLayout)
     window.flushStudioForClose = async () => {
       finishActiveEdit()
-      await queue
-      return flushTabs()
+      do {
+        await queue
+        if (!(await flushTabs())) return false
+        // A previously clean tab or input may have changed while another tab was saving.
+        finishActiveEdit()
+      } while (pending || [...tabs.values()].some((t) => t.dirty || t.saving))
+      return true
     }
   } catch (e) {
     ui.loadingTitle = '本机服务连接失败'

@@ -79,7 +79,7 @@ def validate_appearance(node, *, is_primitive=False):
             raise ValueError(f'{key} 须为布尔值')
 
     color_mode = node.get('colorMode')
-    if color_mode is not None and color_mode not in COLOR_MODES:
+    if color_mode is not None and (not isinstance(color_mode, str) or color_mode not in COLOR_MODES):
         raise ValueError('颜色叠加模式须为 override 或 multiply')
 
     fill_mat = node.get('fillMaterial')
@@ -88,7 +88,7 @@ def validate_appearance(node, *, is_primitive=False):
             raise ValueError('填充材质编号须为有效正整数')
 
     finish_mode = node.get('finishMode')
-    if finish_mode is not None and finish_mode not in FINISH_MODES:
+    if finish_mode is not None and (not isinstance(finish_mode, str) or finish_mode not in FINISH_MODES):
         raise ValueError('材质质感生效类型须为 override 或 add')
 
     if 'metallic' in node and node['metallic'] is not None:

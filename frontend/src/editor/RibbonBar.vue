@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ShadingButtons from './ShadingButtons.vue'
 import StudioIcon from '../components/StudioIcon.vue'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { command } from './commands'
 import {
   engine,
@@ -22,11 +22,16 @@ watch(
     if (ribbon.value) ribbon.value.scrollLeft = 0
   },
 )
+const movementStep = computed(() => {
+  const { snap, moveStep = 1 } = project.value.settings
+  // Imported projects can omit moveStep, or change snap independently of it.
+  return snap || (Number.isFinite(moveStep) && moveStep > 0 && moveStep <= 100 ? moveStep : 1)
+})
 function snap(e: Event, key: string) {
   const f = e.target as HTMLInputElement,
     s = project.value.settings
   if (!f.reportValidity() || (f.type === 'number' && !f.value)) {
-    f.value = String(key === 'move-step' ? s.moveStep || s.snap || 1 : s.rotateSnap)
+    f.value = String(key === 'move-step' ? movementStep.value : s.rotateSnap)
     return
   }
   edit(() => {
@@ -37,7 +42,10 @@ function snap(e: Event, key: string) {
       s.moveStep = f.valueAsNumber
       if (s.snap) s.snap = s.moveStep
     }
-    if (key === 'snap-toggle') s.snap = f.checked ? s.moveStep || 1 : 0
+    if (key === 'snap-toggle') {
+      s.moveStep = movementStep.value
+      s.snap = f.checked ? s.moveStep : 0
+    }
   })
 }
 </script>
@@ -229,7 +237,7 @@ function snap(e: Event, key: string) {
               />移动</label
             ><input
               id="move-step"
-              :value="project.settings.snap || project.settings.moveStep || 1"
+              :value="movementStep"
               @change="snap($event, 'move-step')"
               type="number"
               list="snap-steps"

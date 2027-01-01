@@ -20,15 +20,15 @@ export interface VfxCatalogItem {
   id: number
   effectName: string
   name: string
-  duration: number
+  duration?: number | null
   isLoop: boolean
   scalable: boolean
   notRecommendedScale: boolean
   sourceGroup: string
   tagIds: number[]
   tags: string[]
-  loadCost: number
-  memoryCost: number
+  loadCost?: number | null
+  memoryCost?: number | null
   iconName: string
   iconPath: string
   hasVfx: boolean

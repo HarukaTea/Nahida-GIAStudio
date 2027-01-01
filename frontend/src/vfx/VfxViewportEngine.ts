@@ -35,6 +35,7 @@ interface LiveParticle {
   lifetime: number
   px: number; py: number; pz: number
   vx: number; vy: number; vz: number
+  stretchVelocity: THREE.Vector3 | null
   sx: number; sy: number; sz: number
   rx: number; ry: number; rz: number
   r0: number; g0: number; b0: number; a0: number
@@ -69,7 +70,6 @@ class ParticleEmitterInstance {
   readonly uvRectArr: Float32Array
   readonly colorAttr: THREE.InstancedBufferAttribute | null
   readonly uvRectAttr: THREE.InstancedBufferAttribute | null
-  visible = true
   activeCount = 0
 
   private elapsed = 0
@@ -84,11 +84,9 @@ class ParticleEmitterInstance {
   private readonly _dummyMat = new THREE.Matrix4()
   private readonly _tmpVec = new THREE.Vector3()
   private readonly _tmpVec2 = new THREE.Vector3()
+  private readonly _randomDir = new THREE.Vector3()
   private readonly _tmpQuat = new THREE.Quaternion()
   private readonly _tmpEuler = new THREE.Euler()
-  private readonly _worldMat = new THREE.Matrix4()
-  private readonly _worldPos = new THREE.Vector3()
-  private readonly _worldQuat = new THREE.Quaternion()
   private readonly _worldScale = new THREE.Vector3()
   private readonly _colTmp: Vec4 = [1, 1, 1, 1]
 
@@ -122,6 +120,7 @@ class ParticleEmitterInstance {
     this.particles = Array.from({ length: this.maxParticles }, () => ({
       alive: false, age: 0, lifetime: 1,
       px: 0, py: 0, pz: 0, vx: 0, vy: 0, vz: 0,
+      stretchVelocity: psr.renderMode === 1 ? new THREE.Vector3() : null,
       sx: 1, sy: 1, sz: 1, rx: 0, ry: 0, rz: 0,
       r0: 1, g0: 1, b0: 1, a0: 1,
       seedSize: 0.5, seedRot: 0.5, seedColor: 0.5, seedVel: 0.5, seedUv: 0.5, rotSign: 1,
@@ -198,6 +197,8 @@ class ParticleEmitterInstance {
 
   reset() {
     this.elapsed = 0
+    this.managedMat?.setTime(0)
+    this.trailMat?.setTime(0)
     // Continuous looping emitters (especially maxParticles=1 overlays) should emit immediately on t=0 without a blank frame.
     const rate0 = evalMinMaxCurve(this.ps.emission?.rateOverTime, 0, 0.5, 0)
     this.emitCarry = rate0 > 0 && this.ps.looping ? 1.0 : 0
@@ -211,6 +212,20 @@ class ParticleEmitterInstance {
     }
     if (this.mesh) this.mesh.count = 0
     if (this.trailMesh) this.trailMesh.geometry.setDrawRange(0, 0)
+    this.syncVisibility()
+  }
+
+  syncVisibility() {
+    // World-space meshes live outside the node tree, so Three.js cannot
+    // inherit the visibility of the emitter's parents for them.
+    let visible = this.hostGroup.visible
+    if (this.ps.worldSpace) {
+      for (let parent = this.hostGroup.parent; visible && parent; parent = parent.parent) {
+        visible = parent.visible
+      }
+    }
+    if (this.mesh) this.mesh.visible = visible && this.mesh.count > 0
+    if (this.trailMesh) this.trailMesh.visible = visible && this.trailMesh.geometry.drawRange.count > 0
   }
 
   prewarm(camera: THREE.Camera) {
@@ -278,8 +293,8 @@ class ParticleEmitterInstance {
         const isShell = sh.type === 7 || sh.type === 9
         const isVol = sh.type === 8 || sh.type === 9
         const radialF = isShell ? 1 : Math.sqrt(1 - rThick + rThick * Math.random())
-        const angleRad = Math.max(0, Math.min(89, sh.angle || 25)) * DEG2RAD
-        const zOff = isVol ? Math.random() * Math.max(0, sh.length || 1) : 0
+        const angleRad = Math.max(0, Math.min(89, sh.angle ?? 25)) * DEG2RAD
+        const zOff = isVol ? Math.random() * Math.max(0, sh.length ?? 1) : 0
         const rAtZ = rad * radialF + zOff * Math.tan(angleRad)
         const cx = Math.cos(theta)
         const cy = Math.sin(theta)
@@ -291,9 +306,9 @@ class ParticleEmitterInstance {
       case 5: // Box
       case 15: // BoxShell
       case 16: { // BoxEdge
-        const bx = (sh.box?.[0] || 1) * 0.5
-        const by = (sh.box?.[1] || 1) * 0.5
-        const bz = (sh.box?.[2] || 1) * 0.5
+        const bx = (sh.box?.[0] ?? 1) * 0.5
+        const by = (sh.box?.[1] ?? 1) * 0.5
+        const bz = (sh.box?.[2] ?? 1) * 0.5
         posOut.set((Math.random() * 2 - 1) * bx, (Math.random() * 2 - 1) * by, (Math.random() * 2 - 1) * bz)
         dirOut.set(0, 0, 1)
         break
@@ -317,7 +332,7 @@ class ParticleEmitterInstance {
       case 17: { // Donut
         const theta = Math.random() * (arcRad > 0.001 ? arcRad : Math.PI * 2)
         const phi = Math.random() * Math.PI * 2
-        const dRad = (sh.donutRadius || 0.2) * Math.sqrt(1 - rThick + rThick * Math.random())
+        const dRad = (sh.donutRadius ?? 0.2) * Math.sqrt(1 - rThick + rThick * Math.random())
         const rr = rad + dRad * Math.cos(phi)
         posOut.set(rr * Math.cos(theta), rr * Math.sin(theta), dRad * Math.sin(phi))
         dirOut.set(Math.cos(phi) * Math.cos(theta), Math.cos(phi) * Math.sin(theta), Math.sin(phi)).normalize()
@@ -342,8 +357,10 @@ class ParticleEmitterInstance {
       }
     }
 
-    // Apply shape offset/rot/scale
-    if (sh.scale) posOut.multiply(new THREE.Vector3(sh.scale[0] || 1, sh.scale[1] || 1, sh.scale[2] || 1))
+    // Mirror the sample before applying the already converted shape transform.
+    posOut.x = -posOut.x
+    dirOut.x = -dirOut.x
+    if (sh.scale) posOut.multiply(new THREE.Vector3(sh.scale[0] ?? 1, sh.scale[1] ?? 1, sh.scale[2] ?? 1))
     if (sh.rot && (sh.rot[0] || sh.rot[1] || sh.rot[2])) {
       const q = new THREE.Quaternion().setFromEuler(unityEulerDeg(sh.rot))
       posOut.applyQuaternion(q)
@@ -353,11 +370,8 @@ class ParticleEmitterInstance {
 
     if (sh.randomDir > 0.001) {
       const [rx, ry, rz] = randOnSphere()
-      dirOut.lerp(this._tmpVec2.set(rx, ry, rz), Math.min(1, sh.randomDir)).normalize()
+      dirOut.lerp(this._randomDir.set(-rx, ry, rz), Math.min(1, sh.randomDir)).normalize()
     }
-    // Convert Unity LH shape sample to Three.js RH
-    posOut.x = -posOut.x
-    dirOut.x = -dirOut.x
   }
 
   private spawnOne(normTime: number) {
@@ -384,11 +398,14 @@ class ParticleEmitterInstance {
     this._tmpVec2.multiplyScalar(speed)
 
     if (ps.worldSpace) {
-      this.hostGroup.updateMatrixWorld(true)
-      this._worldMat.copy(this.hostGroup.matrixWorld)
-      this._worldMat.decompose(this._worldPos, this._worldQuat, this._worldScale)
-      this._tmpVec.multiply(this._worldScale).applyQuaternion(this._worldQuat).add(this._worldPos)
-      this._tmpVec2.applyQuaternion(this._worldQuat)
+      this.hostGroup.updateWorldMatrix(true, false)
+      // A rotated child of a non-uniformly scaled parent can have shear, lost by decompose().
+      this._tmpVec.applyMatrix4(this.hostGroup.matrixWorld)
+      this._worldScale.setFromMatrixScale(this.hostGroup.matrixWorld)
+      // Only inherit rotation for velocity so the configured start speed is preserved.
+      for (let node: THREE.Object3D | null = this.hostGroup; node; node = node.parent) {
+        this._tmpVec2.applyQuaternion(node.quaternion)
+      }
     }
 
     const scaleMultX = ps.worldSpace && ps.scalingMode !== 2 ? Math.abs(this._worldScale.x || 1) : 1
@@ -429,17 +446,16 @@ class ParticleEmitterInstance {
   step(dt: number, camera: THREE.Camera, globalLoop: boolean, effectDuration: number) {
     const ps = this.ps
     const sDt = dt * (Number.isFinite(ps.simSpeed) && ps.simSpeed > 0 ? ps.simSpeed : 1)
-    if (this.managedMat) this.managedMat.setTime(this.elapsed)
-    if (this.trailMat) this.trailMat.setTime(this.elapsed)
-
     const prevTime = this.elapsed
     this.elapsed += sDt
+    this.managedMat?.setTime(this.elapsed)
+    this.trailMat?.setTime(this.elapsed)
     const dur = Math.max(0.05, ps.duration || 1.0)
     const activeTime = this.elapsed - this.delay
     const prevActive = prevTime - this.delay
 
     // Emission
-    if (this.visible && ps.emission && activeTime >= 0) {
+    if (this.hostGroup.visible && ps.emission && activeTime >= 0) {
       const canLoop = ps.looping
       let cycleTime = activeTime
       let emitting = true
@@ -489,26 +505,7 @@ class ParticleEmitterInstance {
       }
     }
 
-    // Update & render particles
-    const camQuat = camera.quaternion
-    const psr = this.psr
     const gravity = evalMinMaxCurve(ps.gravityModifier, 0, 0.5, 0) * -9.81
-    // Precompute inverse host world quaternion so local-space billboards ALWAYS face camera in world space!
-    const invHostQuat = new THREE.Quaternion()
-    const hostWorldPos = new THREE.Vector3()
-    const hostWorldQuat = new THREE.Quaternion()
-    const hostWorldScale = new THREE.Vector3(1, 1, 1)
-    if (!ps.worldSpace) {
-      this.hostGroup.updateMatrixWorld(true)
-      this.hostGroup.matrixWorld.decompose(hostWorldPos, hostWorldQuat, hostWorldScale)
-      invHostQuat.copy(hostWorldQuat).invert()
-    }
-    const localCamPos = new THREE.Vector3().copy(camera.position)
-    if (!ps.worldSpace) {
-      this.hostGroup.worldToLocal(localCamPos)
-    }
-    let count = 0
-
     for (let i = 0; i < this.maxParticles; i++) {
       const p = this.particles[i]
       if (!p.alive) continue
@@ -587,6 +584,8 @@ class ParticleEmitterInstance {
         }
       }
 
+      // Stretched billboards need the last effective velocity, including noise and lifetime curves.
+      p.stretchVelocity?.set(evx, evy, evz)
       p.px += evx * sDt
       p.py += evy * sDt
       p.pz += evz * sDt
@@ -611,8 +610,26 @@ class ParticleEmitterInstance {
           p.ry += evalMinMaxCurve(rot.y, nt, p.seedRot, 0) * sDt * p.rotSign
         }
       }
+    }
+    this.refreshGeometry(camera)
+  }
 
-      if (!this.mesh || !this.visible) continue
+  // Rebuild camera-facing meshes and ribbons without advancing time, emitting or sampling randomness.
+  refreshGeometry(camera: THREE.Camera) {
+    const ps = this.ps
+    const psr = this.psr
+    const camQuat = camera.quaternion
+    const invHostQuat = new THREE.Quaternion()
+    const localCamPos = camera.position.clone()
+    if (!ps.worldSpace) {
+      this.hostGroup.getWorldQuaternion(invHostQuat).invert()
+      this.hostGroup.worldToLocal(localCamPos)
+    }
+    let count = 0
+    for (let i = 0; this.mesh && this.hostGroup.visible && i < this.maxParticles; i++) {
+      const p = this.particles[i]
+      if (!p.alive) continue
+      const nt = Math.max(0, Math.min(1, p.age / p.lifetime))
 
       // SizeOverLifetime
       let sx = p.sx, sy = p.sy, sz = p.sz
@@ -680,8 +697,9 @@ class ParticleEmitterInstance {
         this._tmpEuler.set(0, yaw, -p.rz, 'YXZ')
         this._dummyQuat.setFromEuler(this._tmpEuler)
         if (!ps.worldSpace) this._dummyQuat.premultiply(invHostQuat)
-      } else if (psr.renderMode === 1) {
+      } else if (psr.renderMode === 1 && p.stretchVelocity) {
         // Stretched billboard: support lengthScale=0 and negative velocityScale!
+        const { x: evx, y: evy, z: evz } = p.stretchVelocity
         const spd = Math.hypot(evx, evy, evz)
         const lenScale = Number.isFinite(psr.lengthScale) ? psr.lengthScale : 1
         const velScale = Number.isFinite(psr.velocityScale) ? psr.velocityScale : 0
@@ -784,7 +802,6 @@ class ParticleEmitterInstance {
 
     this.activeCount = count
     if (this.mesh) {
-      this.mesh.visible = this.visible && count > 0
       this.mesh.count = count
       if (count > 0) {
         this.mesh.instanceMatrix.needsUpdate = true
@@ -803,7 +820,7 @@ class ParticleEmitterInstance {
       const side = new THREE.Vector3()
       let aliveTrails = 0
 
-      if (this.visible) {
+      if (this.hostGroup.visible) {
         for (let i = 0; i < this.maxParticles; i++) {
           const p = this.particles[i]
           if (!p.alive || p.trail.length < 6) continue
@@ -861,7 +878,6 @@ class ParticleEmitterInstance {
         }
       }
       if (!this.mesh) this.activeCount = aliveTrails
-      this.trailMesh.visible = this.visible && vIdx > 0
       this.trailMesh.geometry.setDrawRange(0, vIdx)
       if (vIdx > 0) {
         ;(this.trailMesh.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true
@@ -869,6 +885,7 @@ class ParticleEmitterInstance {
         ;(this.trailMesh.geometry.getAttribute('uv') as THREE.BufferAttribute).needsUpdate = true
       }
     }
+    this.syncVisibility()
   }
 }
 
@@ -900,23 +917,25 @@ export class VfxViewportEngine {
   private readonly textureLoader = new THREE.TextureLoader()
 
   private currentPkg: VfxPackage | null = null
+  private pendingLoad: symbol | null = null
   private emitters: ParticleEmitterInstance[] = []
   private staticMats: ManagedVfxMaterial[] = []
   private nodeGroups = new Map<string, THREE.Group>()
   private hierarchyMeta: VfxHierarchyItem[] = []
 
   // Playback state
-  private playing = true
+  private playing = false
   private speed = 1.0
   private loopOverride = true
   private simTime = 0
-  private effectDuration = 3.0
+  private effectDuration = 0
   private bloomEnabled = true
   private bloomStrength = 0.65
   private envPreset: VfxEnvPreset = 'studio-dark'
 
   // Camera orbit state
   private target = new THREE.Vector3(0, 0.4, 0)
+  private cameraChanged = false
   private spherical = new THREE.Spherical(4.2, Math.PI * 0.44, Math.PI * 0.22)
   private dragMode: 'none' | 'orbit' | 'pan' = 'none'
   private lastX = 0
@@ -1143,6 +1162,7 @@ export class VfxViewportEngine {
     const offset = new THREE.Vector3().setFromSpherical(this.spherical)
     this.camera.position.copy(this.target).add(offset)
     this.camera.lookAt(this.target)
+    this.cameraChanged = true
   }
 
   resetCamera() {
@@ -1187,16 +1207,22 @@ export class VfxViewportEngine {
     }
   }
 
-  setPlaying(p: boolean) { this.playing = p }
+  setPlaying(p: boolean) { this.playing = p && this.currentPkg !== null }
   setSpeed(s: number) { this.speed = Math.max(0.05, Math.min(4, s)) }
   setLoopOverride(loop: boolean) { this.loopOverride = loop }
 
-  restart() {
+  private resetSimulation() {
     this.simTime = 0
+    for (const m of this.staticMats) m.setTime(0)
     for (const em of this.emitters) {
       em.reset()
       em.prewarm(this.camera)
     }
+  }
+
+  restart() {
+    if (!this.currentPkg) return
+    this.resetSimulation()
     this.playing = true
   }
 
@@ -1207,26 +1233,23 @@ export class VfxViewportEngine {
 
   scrubTo(targetTime: number) {
     const clamped = Math.max(0, Math.min(this.effectDuration, targetTime))
-    this.simTime = 0
-    for (const em of this.emitters) {
-      em.reset()
-      em.prewarm(this.camera)
-    }
+    this.resetSimulation()
+    // effectDuration is capped at 10 s, so even the longest seek is at most 300 steps.
     const stepDt = 1 / 30
-    const steps = Math.min(240, Math.ceil(clamped / stepDt))
-    for (let i = 0; i < steps; i++) {
-      const dt = i === steps - 1 ? clamped - i * stepDt : stepDt
-      if (dt > 1e-4) this.tickSimulation(dt)
+    const steps = Math.ceil(clamped / stepDt)
+    for (let i = 1; i <= steps; i++) {
+      const dt = Math.min(i * stepDt, clamped) - this.simTime
+      if (dt > 0) this.tickSimulation(dt)
     }
-    this.simTime = clamped
   }
 
   setNodeVisible(path: string, visible: boolean) {
-    for (const em of this.emitters) {
-      if (em.path === path) em.visible = visible
-    }
     const grp = this.nodeGroups.get(path)
     if (grp) grp.visible = visible
+    for (const em of this.emitters) {
+      if (visible && em.hostGroup === grp) em.refreshGeometry(this.camera)
+      else em.syncVisibility()
+    }
     const item = this.hierarchyMeta.find((h) => h.path === path)
     if (item) item.visible = visible
   }
@@ -1293,6 +1316,8 @@ export class VfxViewportEngine {
         const res = await fetch(`/vfx-lib/meshes/${encodeURIComponent(meshId)}.json${this.libraryQuery}`)
         if (!res.ok) return null
         const data = (await res.json()) as VfxMeshData
+        // Treat empty or truncated positions as a failed load so reselection can retry.
+        if (!Number.isInteger(data.vc) || data.vc <= 0 || !Array.isArray(data.p) || data.p.length !== data.vc * 3) return null
         const geom = new THREE.BufferGeometry()
         const pos = new Float32Array(data.p.length)
         for (let i = 0; i < data.p.length; i += 3) {
@@ -1362,13 +1387,17 @@ export class VfxViewportEngine {
     this.hierarchyMeta = []
     while (this.vfxRoot.children.length > 0) this.vfxRoot.remove(this.vfxRoot.children[0])
     while (this.worldParticlesGroup.children.length > 0) this.worldParticlesGroup.remove(this.worldParticlesGroup.children[0])
+    this.pendingLoad = null
     this.currentPkg = null
+    this.playing = false
+    this.simTime = 0
+    this.effectDuration = 0
   }
 
   async loadVfx(pkg: VfxPackage): Promise<VfxHierarchyItem[]> {
     this.clearVfx()
-    this.currentPkg = pkg
-    this.simTime = 0
+    // Each load owns its own request, even if the same package is selected twice.
+    const load = this.pendingLoad = Symbol()
 
     // Preload all meshes referenced by this VFX in parallel
     const neededMeshes = new Set<string>()
@@ -1383,8 +1412,8 @@ export class VfxViewportEngine {
     await Promise.all([...neededMeshes].map(async (id) => {
       meshMap.set(id, await this.getMeshGeometry(id))
     }))
-    // The user may have selected another effect while a shared mesh was loading.
-    if (this.currentPkg !== pkg) return []
+    if (this.pendingLoad !== load) return []
+    this.pendingLoad = null
 
     const quadGeom = new THREE.PlaneGeometry(1, 1)
     let computedDur = pkg.duration > 0 ? pkg.duration : 0
@@ -1411,7 +1440,7 @@ export class VfxViewportEngine {
         name: node.name,
         depth,
         active: node.active,
-        visible: node.active,
+        visible: grp.visible,
         hasParticleSystem: Boolean(node.particleSystem),
         hasMeshRenderer: Boolean(node.meshRenderer),
         hasTrail: Boolean(node.trailRenderer),
@@ -1433,18 +1462,21 @@ export class VfxViewportEngine {
         }
 
         const matDef = psr.materialId ? pkg.materials[psr.materialId] : undefined
-        let geom: THREE.BufferGeometry | null = quadGeom
+        let geom: THREE.BufferGeometry = quadGeom
         if (psr.renderMode === 4) {
-          const mid = psr.meshIds?.[0]
-          geom = (mid ? meshMap.get(mid) : null) || quadGeom
+          for (const id of psr.meshIds ?? []) {
+            const candidate = meshMap.get(id)
+            if (!candidate) continue
+            geom = candidate
+            break
+          }
         }
-        const hasVCol = Boolean(geom && geom.getAttribute('color'))
+        const hasVCol = Boolean(geom.getAttribute('color'))
         const managedMat = matDef ? buildGenshinVfxMaterial(matDef, (id) => this.loadTexture(id), true, hasVCol) : null
         const trailMatDef = psr.trailMaterialId ? pkg.materials[psr.trailMaterialId] : undefined
         const managedTrailMat = trailMatDef ? buildGenshinVfxMaterial(trailMatDef, (id) => this.loadTexture(id), false, true) : null
         const shapeGeom = ps.shape?.meshId ? (meshMap.get(ps.shape.meshId) ?? null) : null
         const em = new ParticleEmitterInstance(path, node, ps, psr, grp, this.worldParticlesGroup, geom, managedMat, shapeGeom, managedTrailMat)
-        em.visible = node.active !== false
         this.emitters.push(em)
       }
 
@@ -1487,6 +1519,8 @@ export class VfxViewportEngine {
     this.vfxRoot.updateMatrixWorld(true)
 
     for (const em of this.emitters) em.prewarm(this.camera)
+    // Start the timeline only after all emitters and materials are ready.
+    this.currentPkg = pkg
     // Run 1 tiny step so burst-at-0 effects are immediately visible!
     this.tickSimulation(0.016)
     this.playing = true
@@ -1495,11 +1529,11 @@ export class VfxViewportEngine {
 
   private tickSimulation(dt: number) {
     if (!this.currentPkg) return
-    const scaled = dt * this.speed
-    this.simTime += scaled
+    this.simTime += dt
 
     for (const m of this.staticMats) m.setTime(this.simTime)
-    for (const em of this.emitters) em.step(scaled, this.camera, this.loopOverride, this.effectDuration)
+    for (const em of this.emitters) em.step(dt, this.camera, this.loopOverride, this.effectDuration)
+    this.cameraChanged = false
 
     // Auto-replay one-shot effects cleanly when loopOverride is enabled
     const renderableEmitters = this.emitters.filter((e) => e.mesh !== null || e.trailMesh !== null)
@@ -1507,8 +1541,7 @@ export class VfxViewportEngine {
     if (!anyLoopingEmitter && this.loopOverride) {
       const totalActive = renderableEmitters.reduce((sum, e) => sum + e.activeCount, 0)
       if ((this.simTime > this.effectDuration + 0.35 && totalActive === 0) || this.simTime > this.effectDuration + 1.2) {
-        this.simTime = 0
-        for (const em of this.emitters) em.reset()
+        this.resetSimulation()
       }
     } else if (anyLoopingEmitter && this.simTime > this.effectDuration) {
       this.simTime = this.simTime % this.effectDuration
@@ -1516,6 +1549,11 @@ export class VfxViewportEngine {
   }
 
   private renderFrame() {
+    // A paused frame or screenshot can follow a camera change without a simulation tick.
+    if (this.cameraChanged) {
+      for (const em of this.emitters) em.refreshGeometry(this.camera)
+      this.cameraChanged = false
+    }
     if (!this.bloomEnabled) {
       this.renderer.setRenderTarget(null)
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -1572,7 +1610,7 @@ export class VfxViewportEngine {
     this.fpsSmooth = this.fpsSmooth * 0.9 + (1 / rawDt) * 0.1
 
     if (this.playing) {
-      this.tickSimulation(rawDt)
+      this.tickSimulation(rawDt * this.speed)
     }
     this.renderFrame()
 

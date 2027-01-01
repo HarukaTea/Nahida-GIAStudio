@@ -70,7 +70,7 @@ const libStatusText = computed(() => {
     case 'applying':
       return '正在原子替换并热重载素材索引...'
     case 'done':
-      return '素材库热更新已生效（无需重启）'
+      return isLibraryHotUpdating.value ? '素材已安装，正在刷新编辑器索引...' : '素材库热更新已生效（无需重启）'
     case 'error':
       return '素材库热更新检查或应用失败'
     default:
@@ -248,7 +248,7 @@ async function clearIgnore() {
           </button>
         </header>
         <p class="status-line" role="status">{{ libStatusText }}</p>
-        <div v-if="isLibraryHotUpdating" class="progress-wrap">
+        <div v-if="isLibraryHotUpdating && libHot?.phase !== 'done'" class="progress-wrap">
           <div class="progress-meta">
             <span>{{ libHot?.phase === 'verifying' ? '校验 SHA-256' : libHot?.phase === 'applying' ? '应用补丁' : '下载中' }}</span>
             <span>{{ libProgress }}%</span>

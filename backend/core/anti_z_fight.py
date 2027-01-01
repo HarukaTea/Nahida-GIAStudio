@@ -1,7 +1,10 @@
-"""Conservative, opt-in relief for overlapping faces of coloured GIA primitives."""
+"""Conservative, opt-in relief for overlapping faces of GIA primitives."""
 import math
+import struct
 from collections import defaultdict
 
+from .appearance import normalize_color_spec, normalize_finish_spec, normalize_material_spec
+from .coordinates import native_affine, native_object, reflected_affine
 from .math3d import add, affine, mv
 
 STEP = .01
@@ -22,15 +25,37 @@ def cross(a, b):
     return (a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0])
 
 
-def solid(obj, snapped=False):
-    # Same local vertices as modelLibrary.ts. Work before the GIA basis change.
+def _float3(values):
+    return struct.unpack('<3f', struct.pack('<3f', *values))
+
+
+def _stored_vector(values, legacy):
+    if not legacy:
+        return _float3(values)
+    # The legacy writer divides by the original wrapper scale. Both the
+    # wrapper and its child are then stored separately as float32.
+    parent = struct.unpack('<f', struct.pack('<f', .01))[0]
+    return [parent*x for x in _float3(v/.01 for v in values)]
+
+
+def _stored_transform(obj, legacy):
+    # Round in GIA space, then return to the axes used by the editor.
     tid = obj['template_id']
+    native = native_object(dict(template_id=tid, position=obj['position'], rotation=obj['rotation']))
+    native['rotation'] = _float3(native['rotation'])
+    native['position'] = _stored_vector(native['position'], legacy)
+    native['scale'] = _stored_vector(obj['scale'], legacy)
+    return reflected_affine(native_affine(native), tid)
+
+
+def solid(tid, transform, snapped=False):
+    # Same local vertices as modelLibrary.ts.
     if tid == BOX:
         ring = [(-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5)]
     else:
         n = SIDES[tid]
         ring = [(.5*math.sin(math.tau*i/n), .5*math.cos(math.tau*i/n)) for i in range(n)]
-    m, p = affine(obj)
+    m, p = transform
     if snapped:
         p = [round(x, 2) for x in p]
     bottom, top = [[add(p, mv(m, (x, y, z))) for x, z in ring] for y in (-.5, .5)]
@@ -132,16 +157,31 @@ def neighbors(solids):
     return nearby
 
 
-def optimize(objects):
+def _surface(obj):
+    # Match the values actually written by the static encoder. The final flag
+    # in each channel only controls inheritance by attached decorations.
+    channels = normalize_color_spec(obj), normalize_material_spec(obj), normalize_finish_spec(obj)
+    return tuple(spec[:-1] if spec else None for spec in channels)
+
+
+def optimize(objects, *, legacy_decorations=False):
     """Only replace records in the flattened export list, never project nodes."""
-    solids = {i: solid(o) for i, o in enumerate(objects)
-              if (o['template_id'] == BOX or o['template_id'] in SIDES)
-              and o.get('color', {}).get('opacity', 100) == 100}
+    solids, snapped = {}, {}
+    for i, obj in enumerate(objects):
+        tid = obj['template_id']
+        if (tid != BOX and tid not in SIDES) or not obj.get('model_visible', True):
+            continue
+        if obj.get('color', {}).get('opacity', 100) != 100:
+            continue
+        transform = _stored_transform(obj, legacy_decorations)
+        solids[i] = solid(tid, transform)
+        snapped[i] = solid(tid, transform, True)
     nearby = neighbors(solids)
-    snapped = {i: solid(objects[i], True) for i in solids}
+    surfaces = {i: objects[i].get('color') if legacy_decorations else _surface(objects[i])
+                for i in solids}
 
     def pairs(i, j, geometry=solids):
-        if objects[i].get('color') != objects[j].get('color'):
+        if surfaces[i] != surfaces[j]:
             yield from contacts(min(i, j), max(i, j), geometry)
 
     def scan(geometry):
@@ -210,14 +250,24 @@ def optimize(objects):
                     for x, y in zip(solids[k][0][2], solids[k][1][2])]
             probes = ring + [tuple((u+v)/2 for u, v in zip(x, ring[l-1])) for l, x in enumerate(ring)]
             if not all(any(inside(p, solids[t]) for t in nearby[k]
-                           if objects[t].get('color') != obj.get('color')) for p in probes):
+                           if surfaces[t] != surfaces[k]) for p in probes):
                 continue
             offsets = [[-round(steps*x)*STEP for x in n] for steps in (2, 1)]
             offsets.append([-math.copysign(STEP, x) if abs(x) > .01 else 0 for x in n])
+            origin = _stored_vector(obj['position'], legacy_decorations)
             for delta in offsets:
-                if any(inside(add(center, delta), solids[t]) for t in nearby[k]):
-                    candidates.append(dict(obj, position=add(obj['position'], delta)))
-        if not candidates:
+                position = add(obj['position'], delta)
+                actual = sub(_stored_vector(position, legacy_decorations), origin)
+                # Far from the origin one representable step can exceed the
+                # entire adjustment budget, or swallow the proposed shift.
+                if not any(actual) or max(map(abs, actual)) > 2*STEP + PLANE_EPS:
+                    continue
+                if max(map(abs, position)) <= 1_000_000 and any(
+                        inside(add(center, actual), solids[t]) for t in nearby[k]):
+                    candidates.append(dict(obj, position=position))
+        # Keep decorated hosts in the scan. Changing the host transform would
+        # also change the world transforms of its local decorations.
+        if not candidates or objects[k].get('decorations'):
             continue
         existing = {hit for t in nearby[k] for hit, _ in pairs(k, t)}
         # Rounding can move a flush trim slightly in front of its own backing.
@@ -231,28 +281,30 @@ def optimize(objects):
         grid_hits = {hit for t in nearby[k] for hit, _ in pairs(k, t, snapped)}
         original, grid_original = solids[k], snapped[k]
         for candidate in candidates:
-            solids[k] = solid(candidate)
+            transform = _stored_transform(candidate, legacy_decorations)
+            solids[k] = solid(candidate['template_id'], transform)
             trial = {hit for t in nearby[k] for hit, _ in pairs(k, t)}
             if key in trial or not trial < existing:
                 continue
             if any(crosses_layer(original, solids[k], solids[t]) for t in nearby[k]
-                   if obj.get('color') != objects[t].get('color')):
+                   if surfaces[k] != surfaces[t]):
                 continue
             # The editor may quantize positions. Simulate it without rounding
             # away the actual GIA precision or snapping unrelated objects.
-            snapped[k] = solid(candidate, True)
+            snapped[k] = solid(candidate['template_id'], transform, True)
             grid_trial = {hit for t in nearby[k] for hit, _ in pairs(k, t, snapped)}
             if key in grid_trial or not grid_trial <= grid_hits:
                 continue
             if any(crosses_layer(grid_original, snapped[k], snapped[t], shared.get(t, ())) for t in nearby[k]
-                   if obj.get('color') != objects[t].get('color')):
+                   if surfaces[k] != surfaces[t]):
                 continue
             objects[k] = candidate
             break
         else:
             solids[k], snapped[k] = original, grid_original
     def reported_delta(new, old):
-        return [round(x, 2) for x in sub(new, old)]
+        actual = sub(_stored_vector(new, legacy_decorations), _stored_vector(old, legacy_decorations))
+        return [round(x, 8) for x in actual]
 
     def summary(geometry, count, exposed_keys):
         after = scan(geometry)

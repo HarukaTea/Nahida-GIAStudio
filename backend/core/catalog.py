@@ -1,5 +1,6 @@
 """Index the configured library, including a bundled portable installation."""
-import base64,json,os,re,threading
+import base64,json,math,os,re,shutil,threading,uuid
+from collections import Counter
 from pathlib import Path
 from .branding import environment
 from .workspace import client_data_dir
@@ -34,6 +35,21 @@ def has_index(root):
     return (root/'catalog.json').is_file() or (root/'inventory.json').is_file()
 
 
+def primitive_bounds(kind):
+    # modelLibrary.ts renders these procedurally, ignoring the extracted GLB's
+    # sample transform. Odd-sided rings have a slightly off-centre Z extent.
+    dimensions = [1, 0 if kind == 'plane' else 1, 1]
+    center = [0.0, 0.0, 0.0]
+    if kind.startswith(('prism', 'pyramid')):
+        sides = int(kind[-1])
+        angles = [math.tau * i / sides for i in range(sides)]
+        for axis, fn in ((0, math.sin), (2, math.cos)):
+            coords = [.5 * fn(angle) for angle in angles]
+            dimensions[axis] = round(max(coords) - min(coords), 6)
+            center[axis] = round((max(coords) + min(coords)) / 2, 6)
+    return dict(dimensions=dimensions, boundsCenter=center, footOffsetY=dimensions[1] / 2)
+
+
 class Catalog:
     def __init__(self,path=None,*,data_dir=None):
         base=Path(data_dir) if data_dir is not None else ROOT
@@ -44,8 +60,10 @@ class Catalog:
         self.root=(base/(configured or bundled)).resolve()
         self.install_root=self.root if configured or has_index(self.root) else base/'library'
         self.path=base/'projects'/'bindings.json';self.path.parent.mkdir(parents=True,exist_ok=True)
-        self.bindings=json.loads(self.path.read_text('utf-8')) if self.path.is_file() else {}
+        self.binding_warning = ''
+        self.bindings = self._read_bindings()
         self.assets=[];self.by_id={};self.by_template={};self.lock=threading.RLock();self.available=False
+        self._inventory_templates = set()
         self.schema=None;self.game_version=None
         self.load()
 
@@ -66,13 +84,61 @@ class Catalog:
 
     def _model_url(self, ident, rel, sha256=''):
         ver = (sha256 or '')[:12]
-        if not ver and rel:
+        # GLB responses with a version are immutable. A model-only patch
+        # can replace the file without updating the catalog's mesh digest.
+        if rel:
             try:
                 st = (self.root / rel).stat()
-                ver = f'{st.st_size:x}-{st.st_mtime_ns:x}'
+                stamp = f'{st.st_size:x}-{st.st_mtime_ns:x}'
+                ver = f'{ver}-{stamp}' if ver else stamp
             except OSError:
-                ver = ''
+                pass
         return f'/models/{ident}.glb?v={ver}' if ver else f'/models/{ident}.glb'
+
+    def _read_bindings(self):
+        try:
+            raw = json.loads(self.path.read_bytes())
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, RecursionError):
+            raw = None
+        valid = {}
+        if isinstance(raw, dict):
+            for key, tid in raw.items():
+                # Old preferences may store a decimal string. Do not coerce
+                # booleans or fractional numbers to a different template ID.
+                if isinstance(tid, str) and re.fullmatch(r'[0-9]{1,10}', tid.strip()):
+                    tid = int(tid)
+                if key.strip() and type(tid) is int and 1 <= tid <= 0xffffffff:
+                    valid[key] = tid
+            if len(valid) == len(raw):
+                return valid
+        self.binding_warning = ('projects/bindings.json 中有无法读取的模板绑定，请在导出前核对编号。'
+                                '下次保存绑定时会将原文件备份为 bindings.*.bak。')
+        return valid
+
+    def _restore_bindings(self):
+        self._recovered_aliases = {}
+        if not self.bindings:
+            return
+        # A former primary ID must still refer to just one model. Count primary
+        # keys too, as a different model may have acquired that ID in the meantime.
+        owners = Counter()
+        for asset in self.assets:
+            owners.update({asset['id'], *(alias['id'] for alias in asset['aliases'])})
+        for asset in self.assets:
+            key = asset['id']
+            if key in self.bindings:
+                asset.update(templateId=self.bindings[key], userBinding=True)
+            elif not asset['templateId']:
+                aliases = {a['id'] for a in asset['aliases'] if a['id'] in self.bindings and owners[a['id']] == 1}
+                if not aliases:
+                    continue
+                values = [self.bindings[k] for k in aliases]
+                if len(set(values)) != 1:
+                    continue
+                self._recovered_aliases[key] = aliases
+                asset.update(templateId=values[0], userBinding=True)
 
     def load(self):
         v2=self.root/'catalog.json'
@@ -127,6 +193,9 @@ class Catalog:
                 mesh=r.get('mesh') or {}
                 a=dict(id=ident,name=name,desc=r.get('desc',''),category=category,internalName=internal,aliases=[dict(id=str(al['id']),name=al['name']) for al in aliases],templateId=int_ids[0] if int_ids else None,tags=tags,dimensions=dims,boundsCenter=bc,footOffsetY=foot_offset,triangles=mesh.get('triangles',r.get('triangles',0)),modelUrl=self._model_url(ident,rel,mesh.get('sha256','')),glb=rel,warnings=r.get('warnings',[]),primitive=None)
                 self._apply_specials(a,int_ids)
+                if a.get('previewOffset') and isinstance(raw_bc, list) and len(raw_bc) == 3:
+                    # Match the offset subtracted by prepareModelPreview before rotation or scaling.
+                    a['boundsCenter'] = [v - offset for v, offset in zip(bc, a['previewOffset'])]
                 self.assets.append(a)
             self.available=True
         elif inventory.is_file():
@@ -139,7 +208,10 @@ class Catalog:
                 grouped.setdefault(r['internal_name'],[]).append(r)
             for internal,group in grouped.items():
                 r=group[0];ident=str(r['id']);data=stats.get(internal,{})
-                ids=[str(x['id']) for x in group if isinstance(x.get('id'),int)]
+                # Legacy inventories distinguish native integer IDs from local strings.
+                # Preserve that distinction before the public aliases become strings.
+                ids=[str(x['id']) for x in group if type(x.get('id')) is int and 1 <= x['id'] <= 0xffffffff]
+                self._inventory_templates.update((ident, tid) for tid in ids)
                 size=data.get('dimensions_in_blender',[1,1,1]);size=[size[0],size[2],size[1]]
                 bc=[0.0,size[1]/2.0,0.0]
                 searchable=' '.join([internal,*[str(x.get('name','')) for x in group],*ids])
@@ -150,12 +222,12 @@ class Catalog:
             self.available=True
         for tid,(name,kind) in PRIMITIVES.items():
             if not any(a['id']==str(tid) for a in self.assets):
-                pdims=[1,0,1] if kind=='plane' else [1,1,1]
-                pfoot=0.0 if kind=='plane' else 0.5
-                self.assets.append(dict(id=str(tid),name=name,desc=PRIMITIVE_DESCS.get(tid,''),category='几何体',internalName='primitive_'+kind,aliases=[],templateId=tid,tags=['基元'],dimensions=pdims,boundsCenter=[0.0,0.0,0.0],footOffsetY=pfoot,triangles=0,modelUrl=None,glb=None,warnings=[],primitive=kind))
+                self.assets.append(dict(id=str(tid),name=name,desc=PRIMITIVE_DESCS.get(tid,''),category='几何体',internalName='primitive_'+kind,aliases=[],templateId=tid,tags=['基元'],triangles=0,modelUrl=None,glb=None,warnings=[],primitive=kind))
         self.assets.sort(key=lambda a:(a['category'],a['name'],a['id']))
+        self._restore_bindings()
         for a in self.assets:
-            if a['id'] in self.bindings:a['templateId']=int(self.bindings[a['id']]);a['userBinding']=True
+            if a['primitive']:
+                a.update(primitive_bounds(a['primitive']))
             desc = ASSET_DESCRIPTIONS.get(a['internalName']) or a.get('desc') or ''
             if desc:
                 a['desc'] = desc
@@ -168,9 +240,55 @@ class Catalog:
             for alias in a['aliases']:self.by_id.setdefault(alias['id'],a)
             if a['templateId']:self.by_template.setdefault(a['templateId'],a)
 
+    def is_template_alias(self, ident):
+        primary = self.by_id[ident]['id']
+        if ident == primary or not ident.isdecimal():
+            return False
+        return self.schema != 'nahidagia-library/1' or (primary, ident) in self._inventory_templates
+
+    def template_id_for(self, ident):
+        return int(ident) if self.is_template_alias(ident) else self.by_id[ident]['templateId']
+
+    def resolve_reference(self, ident):
+        """Describe the template that using this exact ID in a scene will export."""
+        key = str(ident)
+        asset = self.by_id.get(key)
+        if asset is None:
+            return self.by_template.get(int(key)) if key.isdecimal() else None
+        if not self.is_template_alias(key):
+            return asset
+        # Sharing a GLB does not share a rebind of the primary template.
+        tid = self.template_id_for(key)
+        name = next((a['name'] for a in asset['aliases'] if a['id'] == key), None)
+        result = dict(asset, id=key, canonicalId=asset['id'], templateId=tid,
+                      name=name or asset['name'], exportable=bool(tid))
+        result.pop('userBinding', None)
+        return result
+
     def public(self,a):return {k:v for k,v in a.items() if k not in ('glb','thumb')}
     def all(self):return [self.public(a) for a in self.assets]
-    def search_page(self,query='',category='',ready=False,limit=60,offset=0,style='',exclude_primitives=False,min_size=None,max_size=None,sort='relevance'):
+
+    def editor_assets(self):
+        # The toolbox and decoration picker insert the row's ID. Two native
+        # templates can use the same GLB while having different game behavior.
+        rows = []
+        for asset in self.assets:
+            primary = self.public(asset)
+            primary['aliases'] = []
+            rows.append(primary)
+            seen = set()
+            for alias in asset['aliases']:
+                key = alias['id']
+                if self.by_id.get(key) is not asset or key in seen:
+                    continue
+                seen.add(key)
+                if self.is_template_alias(key):
+                    rows.append(dict(self.public(self.resolve_reference(key)), aliases=[]))
+                else:
+                    primary['aliases'].append(alias)
+        return rows
+
+    def search_page(self,query='',category='',ready=False,limit=60,offset=0,style='',exclude_primitives=False,min_size=None,max_size=None,sort='relevance',*,resolve_template_aliases=False):
         q_clean=str(query or '').strip()
         q_low=q_clean.casefold()
         tokens=[x.removeprefix('#') for x in re.split(r'[\s,，]+',q_low) if x and x != '#']
@@ -228,7 +346,11 @@ class Catalog:
         total=len(ranked)
         lim=max(1,min(500,int(limit)))
         off=max(0,int(offset))
-        page=[self.public(a) for _,_,a in ranked[off:off+lim]]
+        # Exact MCP lookups must return an ID safe to pass to scene_patch.
+        # General browsing and keyword searches still group assets by model.
+        key = tokens[0] if resolve_template_aliases and len(tokens) == 1 and tokens[0].isdecimal() else None
+        match = self.by_id.get(key)
+        page = [self.public(self.resolve_reference(key) if a is match else a) for _,_,a in ranked[off:off+lim]]
         return dict(assets=page,totalMatched=total,offset=off,limit=lim)
 
     def search(self,query='',category='',ready=False,limit=60,offset=0,style='',exclude_primitives=False,min_size=None,max_size=None,sort='relevance'):
@@ -258,13 +380,21 @@ class Catalog:
         with self.lock:
             a = self.by_id[str(ident)]
             bindings = {**self.bindings, a['id']: tid}
+            # Consolidate recovered aliases only on an explicit rebind. Merely
+            # loading or switching a library leaves the preferences untouched.
+            for alias in self._recovered_aliases.get(a['id'], ()):
+                bindings.pop(alias, None)
             tmp = self.path.with_suffix('.tmp')
             try:
                 tmp.write_text(json.dumps(bindings, ensure_ascii=False, indent=2), 'utf-8')
+                if self.binding_warning:
+                    shutil.copyfile(self.path, self.path.with_suffix(f'.{uuid.uuid4().hex}.bak'))
                 tmp.replace(self.path)
             finally:
                 tmp.unlink(missing_ok=True)
             self.bindings = bindings
+            self.binding_warning = ''
+            self._recovered_aliases.pop(a['id'], None)
             a.update(templateId=tid,exportable=True,userBinding=True)
             self.by_template.clear()
             for asset in self.assets:

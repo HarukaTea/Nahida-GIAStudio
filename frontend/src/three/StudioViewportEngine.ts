@@ -36,6 +36,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   } = createModelLibrary(assets, () => project.value.definitions)
   const objects = new Map<string, THREE.Group>(),
     loads = new Map<string, Promise<void>>(),
+    changedAssets = new Set<string>(),
     modelErrors = new Map<string, string>()
   let worldGeneration = 0,
     terrainLoading = false,
@@ -151,6 +152,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   function animate(now: number) {
     frame = requestAnimationFrame(animate)
     if (document.hidden) return
+    if (changedAssets.size && !dragging && !viewMove) refreshCatalog()
     const orbitMoved = !viewMove && orbit.update()
     if (orbitMoved) {
       dirtyFrame = true
@@ -241,6 +243,27 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
         statusFrame = 0
         loadStatus()
       })
+  }
+  function refreshCatalog(changes?: Set<string>) {
+    changes?.forEach((id) => changedAssets.add(id))
+    // Keep the object attached to the gizmo until the user finishes moving it.
+    if (dragging || viewMove) return
+    const affected = (n: SceneNode) =>
+      changedAssets.has(n.assetId) || n.decorations?.some((d) => changedAssets.has(d.assetId))
+    const definitions = Object.entries(project.value.definitions)
+    let previous: number
+    do {
+      previous = changedAssets.size
+      for (const [id, def] of definitions)
+        if (!changedAssets.has(id) && def.components.some(affected)) changedAssets.add(id)
+    } while (changedAssets.size !== previous)
+    for (const n of project.value.nodes) {
+      const object = objects.get(n.id)
+      if (object && affected(n)) delete object.userData.signature
+    }
+    changedAssets.clear()
+    syncWorld()
+    updateGizmo()
   }
   function syncWorld(force = false) {
     if (!project.value) return
@@ -998,13 +1021,13 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
           applyTransform(wrapper, n)
           wrapper.userData.nodeId = n.id
           output.add(wrapper)
-          const v = await visual(n.assetId, n.color, snapshot.definitions, 0, n)
+          const v = await visual(n.assetId, n.color, snapshot.definitions, 0, n, 'glb')
+          wrapper.visible = v.visible
           v.traverse((child) => {
             if (child instanceof THREE.Sprite) child.visible = false
           })
           wrapper.add(v)
         })
-      const count = jobs.length
       if (snapshot.terrain?.visible) {
         jobs.push(terrainExport.update(snapshot.terrain, catalog.value))
         output.add(terrain)
@@ -1012,6 +1035,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       const results = await Promise.allSettled(jobs),
         failed = results.find((r) => r.status === 'rejected')
       if (failed) throw failed.reason
+      const count = output.children.filter((child) => child !== terrain && child.visible).length
       // Renderer-only material references do not belong in glTF extras.
       delete terrain.userData.waterMaterial
       const result = await new GLTFExporter().parseAsync(output, { binary: true, onlyVisible: true })
@@ -1057,14 +1081,18 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     requestRender()
   }
   async function alignFoot(n: SceneNode) {
+    const obj = objects.get(n.id),
+      initialY = n.position[1]
+    if (!obj || project.value.definitions[n.assetId]) return
     await loads.get(n.id)
-    if (!project.value.nodes.includes(n) || project.value.definitions[n.assetId]) return
-    const obj = objects.get(n.id)
-    if (!obj) return
+    // A slow model load must not move an edited or locked object, or use a replacement's bounds.
+    if (nodeMap.get(n.id) !== n || objects.get(n.id) !== obj || modelErrors.has(n.id) ||
+        n.locked || n.position[1] !== initialY || (dragging && movableSelection().includes(n))) return
     const box = new THREE.Box3().setFromObject(obj),
-      offset = box.min.y - obj.position.y
-    if (!box.isEmpty() && Math.abs(offset) < 100 && offset !== 0) {
-      n.position[1] -= offset
+      offset = box.min.y - obj.position.y,
+      alignedY = initialY - offset
+    if (!box.isEmpty() && Math.abs(offset) < 100 && offset !== 0 && Math.abs(alignedY) <= 1e6) {
+      n.position[1] = alignedY
       if (viewMove?.nodes.includes(n)) previewViewMove()
       else {
         applyTransform(obj, n)
@@ -1078,6 +1106,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     visual,
     releaseVisual,
     syncWorld,
+    refreshCatalog,
     refreshShading,
     setSnap,
     selectionBoxes,

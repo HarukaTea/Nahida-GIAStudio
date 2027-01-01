@@ -24,8 +24,7 @@ from .appearance import (
     normalize_finish_spec,
     normalize_material_spec,
 )
-from .coordinates import native_affine, reflected_affine
-from .math3d import affine
+from .coordinates import check_affine_match
 from .naming import static_entity_label
 from .workspace import bundle_root
 
@@ -413,25 +412,6 @@ def _decode_transform_vectors(transform):
     return decoded
 
 
-def _check_affine_match(decoded, wanted, tid, expected_editor):
-    actual = native_affine(decoded)
-    if expected_editor:
-        actual_m, actual_p = reflected_affine(actual, tid)
-        wanted_m, wanted_p = affine(wanted)
-    else:
-        actual_m, actual_p = actual
-        wanted_m, wanted_p = native_affine(wanted)
-    actual_values = actual_p + sum(actual_m, [])
-    wanted_values = wanted_p + sum(wanted_m, [])
-    max_err = 0.0
-    for actual_v, target_v in zip(actual_values, wanted_values):
-        error = abs(actual_v - target_v)
-        max_err = max(max_err, error)
-        if error > max(.0002, abs(target_v) * .000002):
-            raise ValueError('静态实体世界变换或坐标转换回读不一致')
-    return max_err
-
-
 def check_static_gia(blob, expected_editor=None, *, expected_native=None):
     """Decode static entities (and any entity-attached decorations) and verify fields/TRS."""
     if expected_editor is not None and expected_native is not None:
@@ -561,7 +541,7 @@ def check_static_gia(blob, expected_editor=None, *, expected_native=None):
                 raise ValueError('静态实体碰撞或攀爬与工程不一致')
             if bool(model_visible) != bool(wanted.get('model_visible', True)):
                 raise ValueError('静态实体模型可见性与工程不一致')
-            max_error = max(max_error, _check_affine_match(decoded, wanted, tid, expected_editor is not None))
+            max_error = max(max_error, check_affine_match(decoded, wanted, expected_editor=expected_editor is not None))
 
         wanted_decs = (wanted.get('decorations') or []) if wanted is not None else None
         if wanted_decs is not None and len(listed_decs) != len(wanted_decs):
@@ -580,7 +560,8 @@ def check_static_gia(blob, expected_editor=None, *, expected_native=None):
                 if (dec['collision'], dec['climb']) != (bool(w_dec.get('collision', True)),
                                                         bool(w_dec.get('climb', False))):
                     raise ValueError('装饰物碰撞或攀爬与工程不一致')
-                max_error = max(max_error, _check_affine_match(dec['trs'], w_dec, dec['templateId'], expected_editor is not None))
+                max_error = max(max_error, check_affine_match(
+                    dec['trs'], w_dec, expected_editor=expected_editor is not None, parent_template_id=tid))
             dec_records.append(dict(
                 decorationId=did, templateId=dec['templateId'], name=dec['name'],
                 collision=dec['collision'], climb=dec['climb'], **dec_disp, **dec['trs'],

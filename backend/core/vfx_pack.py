@@ -140,6 +140,8 @@ class VfxPack:
             res = dict(self.state)
             res['packState'] = read_vfx_pack_state(self.root, self.library)
             res['stats'] = dict(getattr(self.library, 'stats', None) or {})
+            if res['phase'] == 'missing':
+                res['error'] = res['stats'].get('loadError', '')
             return res
 
     def start(self) -> dict:

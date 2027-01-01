@@ -1,8 +1,15 @@
 """Y-up, degrees, extrinsic X then Y then Z (Rz @ Ry @ Rx)."""
 import math
 
+def _cos_sin(degrees):
+    # A quarter turn should permute axes exactly, even at the coordinate limit.
+    if degrees % 90 == 0:
+        return ((1., 0.), (0., 1.), (-1., 0.), (0., -1.))[int(degrees // 90) % 4]
+    radians = math.radians(degrees)
+    return math.cos(radians), math.sin(radians)
+
 def rotation(v):
-    x,y,z=map(math.radians,v);cx,sx=math.cos(x),math.sin(x);cy,sy=math.cos(y),math.sin(y);cz,sz=math.cos(z),math.sin(z)
+    (cx, sx), (cy, sy), (cz, sz) = map(_cos_sin, v)
     return [[cz*cy,cz*sy*sx-sz*cx,cz*sy*cx+sz*sx],[sz*cy,sz*sy*sx+cz*cx,sz*sy*cx-cz*sx],[-sy,cy*sx,cy*cx]]
 
 def mm(a,b):return [[sum(a[i][k]*b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]

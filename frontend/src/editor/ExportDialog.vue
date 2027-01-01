@@ -133,7 +133,7 @@ function inspect() {
               <template v-else-if="risk">
                 已调整 {{ risk.adjusted }} 个组件，共面数由 {{ risk.before }} 变为 {{ risk.after }} 对。
               </template>
-              <template v-else>微调重叠的异色基元，仅影响导出文件。</template>
+              <template v-else>微调共面且外观不同的基元，仅影响导出文件。</template>
             </small>
           </span>
           <input

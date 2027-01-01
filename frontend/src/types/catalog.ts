@@ -40,4 +40,5 @@ export interface CatalogStatus {
   ready: number
   libraryAvailable: boolean
   assetRoot: string
+  bindingWarning?: string
 }

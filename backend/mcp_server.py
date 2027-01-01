@@ -50,7 +50,7 @@ def reset_connection_cache():
 TOOLS=[
  dict(name='level_design_guide',description='新建关卡或重新规划时首先调用：传入已知需求，取得下一轮关键问题，九阶段产出与AI协作规范。先需求分析/概念拆解，再二维平面，用户确认平面后才写入场景。局部修改沿用已有上下文。这是只读指导，不会改工程或自动确认阶段。',inputSchema=dict(type='object',properties=dict(brief=dict(type='object',properties={key:dict(type='string',maxLength=3000,description=label) for key,label,_,_ in FIELDS}),stage=dict(type='string',enum=[s['id'] for s in STAGES],default='brief')))),
  dict(name='catalog_search',description='搜索本机千星模型（多词优先 AND 精确匹配，支持按名称，描述 desc，地区风格，尺寸区间与分类筛选，返回 totalMatched 支持分页），ready=true 仅返回已绑定模板编号的资产。优先选择 primitive 为空的现成完整原生模型，保留原材质。',inputSchema=dict(type='object',properties=dict(
-     query=dict(type='string',description='关键词，多词空格分隔优先全匹配'),
+     query=dict(type='string',description='关键词，多词空格分隔优先全匹配。精确查询原生模板别名时，使用结果 id 放置，canonicalId 表示共用模型的主编号。'),
      category=dict(type='string',description='官方分类或标签'),
      style=dict(type='string',description='地区或主题风格，如蒙德，璃月，稻妻，须弥，枫丹，纳塔'),
      ready=dict(type='boolean',default=True),
@@ -159,7 +159,7 @@ VIEWPORT_TOOLS = [
 VIEWPORT_NAMES = {entry['name'] for entry in VIEWPORT_TOOLS}
 TOOLS.extend([
     tool('editor_status','检查服务，素材库，最近历史版本和工程摘要，服务离线时返回启动提示。',{}),
-    tool('catalog_inspect','按资产或模板编号核对原生模型的尺寸，boundsCenter，footOffsetY，材质类型，三角面与预览修正。传 includeThumbnails=true 可附带官方缩略图（最多 6 张）。',
+    tool('catalog_inspect','按资产或模板编号核对原生模型的尺寸，boundsCenter，footOffsetY，材质类型，三角面与预览修正。用结果 id 放置时将导出对应的 templateId，canonicalId 表示共用模型的主编号。传 includeThumbnails=true 可附带官方缩略图（最多 6 张）。',
          dict(assetIds=dict(type='array', minItems=1, maxItems=50, items=dict(type=['integer','string'])),
               assetId=dict(type=['string','integer']),
               includeThumbnails=dict(type='boolean',default=False,description='为 true 时附带官方 WebP 缩略图供多模态 AI 直接查看'))),
@@ -258,6 +258,12 @@ def http_config(url):
     )
 
 
+_READ_ONLY_POSTS = {
+    '/api/catalog/inspect', '/api/project/query', '/api/project/validate',
+    '/api/viewport/viewport_get', '/api/viewport/viewport_pick',
+}
+
+
 def _send_http(url, path, data=None, tool_name='editor_status'):
     global _HTTP_CONN
     parsed = urllib.parse.urlsplit(url)
@@ -274,28 +280,39 @@ def _send_http(url, path, data=None, tool_name='editor_status'):
     if body is not None:
         headers['Content-Type'] = 'application/json'
     method = 'GET' if body is None else 'POST'
+    read_only = method == 'GET' or path in _READ_ONLY_POSTS
     with _CONN_LOCK:
         for attempt in range(2):
-            if _HTTP_CONN is None or _HTTP_CONN.host != host or _HTTP_CONN.port != port:
+            if not read_only or _HTTP_CONN is None or _HTTP_CONN.host != host or _HTTP_CONN.port != port:
                 if _HTTP_CONN is not None:
                     try:
                         _HTTP_CONN.close()
                     except OSError:
                         pass
                 _HTTP_CONN = http.client.HTTPConnection(host, port, timeout=180)
+            sending = False
             try:
+                # Connect writes on a fresh socket so a stale endpoint can be
+                # rediscovered safely before any request bytes have been sent.
+                if not read_only:
+                    _HTTP_CONN.connect()
+                sending = True
                 _HTTP_CONN.request(method, path, body=body, headers=headers)
                 resp = _HTTP_CONN.getresponse()
                 raw = resp.read()
                 status = resp.status
                 reason = resp.reason
                 break
-            except (http.client.HTTPException, OSError):
+            except (http.client.HTTPException, OSError) as exc:
                 try:
                     _HTTP_CONN.close()
                 except OSError:
                     pass
                 _HTTP_CONN = None
+                if sending and not read_only:
+                    # The operation may already have committed. ValueError also
+                    # prevents api() from replaying it against a rediscovered URL.
+                    raise ValueError('连接中断，操作可能已生效，未自动重试。请先检查当前状态。') from exc
                 if attempt == 1:
                     raise
     if status >= 400:
