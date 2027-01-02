@@ -22,7 +22,7 @@ function measure() {
 }
 function resize(delta: number) {
   if (props.pane === 'toolbox') {
-    paneSizes['--toolbox-height'] = Math.max(160, size - delta) + 'px'
+    paneSizes['--toolbox-height'] = Math.max(116, size - delta) + 'px'
   } else if (props.pane === 'explorer') {
     const max = document.getElementById('scene-panel')!.clientHeight - 85
     paneSizes['--explorer-height'] = Math.max(48, Math.min(max, size + delta)) + 'px'

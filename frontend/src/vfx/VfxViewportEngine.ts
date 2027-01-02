@@ -917,11 +917,15 @@ export class VfxViewportEngine {
   private readonly textureLoader = new THREE.TextureLoader()
 
   private currentPkg: VfxPackage | null = null
+  private compositeCount = 0
+  private compositeRoots = new Map<string, THREE.Group>()
+  private previewScale = 1.0
   private pendingLoad: symbol | null = null
   private emitters: ParticleEmitterInstance[] = []
   private staticMats: ManagedVfxMaterial[] = []
   private nodeGroups = new Map<string, THREE.Group>()
   private hierarchyMeta: VfxHierarchyItem[] = []
+  private onCycleCb?: () => void
 
   // Playback state
   private playing = false
@@ -954,7 +958,7 @@ export class VfxViewportEngine {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      alpha: false,
+      alpha: true,
       preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
     })
@@ -1057,18 +1061,27 @@ export class VfxViewportEngine {
         tScene: { value: null },
         tBloom: { value: null },
         uBloomStrength: { value: this.bloomStrength },
+        uTransparent: { value: 0.0 },
       },
       vertexShader: fsVert,
       fragmentShader: `
-        varying vec2 vUv; uniform sampler2D tScene; uniform sampler2D tBloom; uniform float uBloomStrength;
+        varying vec2 vUv; uniform sampler2D tScene; uniform sampler2D tBloom;
+        uniform float uBloomStrength; uniform float uTransparent;
         vec3 aces(vec3 x) {
           return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
         }
         void main() {
-          vec3 col = texture2D(tScene, vUv).rgb + texture2D(tBloom, vUv).rgb * uBloomStrength;
+          vec4 sc = texture2D(tScene, vUv);
+          vec3 bl = texture2D(tBloom, vUv).rgb * uBloomStrength;
+          vec3 col = sc.rgb + bl;
           col = aces(col);
           col = pow(col, vec3(1.0 / 2.2));
-          gl_FragColor = vec4(col, 1.0);
+          float alpha = 1.0;
+          if (uTransparent > 0.5) {
+            float lum = max(max(col.r, col.g), col.b);
+            alpha = clamp(max(sc.a, lum), 0.0, 1.0);
+          }
+          gl_FragColor = vec4(col, alpha);
         }
       `,
       depthTest: false, depthWrite: false,
@@ -1171,6 +1184,37 @@ export class VfxViewportEngine {
     this.updateCamera()
   }
 
+  getCameraState() {
+    return {
+      target: [this.target.x, this.target.y, this.target.z] as Vec3,
+      radius: this.spherical.radius,
+      phi: this.spherical.phi,
+      theta: this.spherical.theta,
+    }
+  }
+
+  setCameraState(state: { target: Vec3; radius: number; phi: number; theta: number }) {
+    this.target.set(state.target[0], state.target[1], state.target[2])
+    this.spherical.set(state.radius, state.phi, state.theta)
+    this.updateCamera()
+  }
+
+  setPreviewScale(scale: number) {
+    this.previewScale = Math.max(0.1, Math.min(10, scale))
+    if (this.compositeCount === 0) {
+      this.vfxRoot.scale.setScalar(this.previewScale)
+      this.vfxRoot.updateMatrixWorld(true)
+    }
+  }
+
+  setOnCycleComplete(cb?: () => void) {
+    this.onCycleCb = cb
+  }
+
+  getEffectDuration() {
+    return this.effectDuration
+  }
+
   snapView(view: 'iso' | 'top' | 'front' | 'right') {
     this.target.set(0, 0.4, 0)
     if (view === 'iso') this.spherical.set(4.2, Math.PI * 0.44, Math.PI * 0.22)
@@ -1207,7 +1251,7 @@ export class VfxViewportEngine {
     }
   }
 
-  setPlaying(p: boolean) { this.playing = p && this.currentPkg !== null }
+  setPlaying(p: boolean) { this.playing = p && (this.currentPkg !== null || this.compositeCount > 0) }
   setSpeed(s: number) { this.speed = Math.max(0.05, Math.min(4, s)) }
   setLoopOverride(loop: boolean) { this.loopOverride = loop }
 
@@ -1221,7 +1265,7 @@ export class VfxViewportEngine {
   }
 
   restart() {
-    if (!this.currentPkg) return
+    if (!this.currentPkg && this.compositeCount === 0) return
     this.resetSimulation()
     this.playing = true
   }
@@ -1262,9 +1306,80 @@ export class VfxViewportEngine {
     return this.hierarchyMeta
   }
 
-  capturePngDataUrl(): string {
+  capturePngDataUrl(transparent = false): string {
+    if (!transparent) {
+      this.renderFrame()
+      return this.renderer.domElement.toDataURL('image/png')
+    }
+    const prevBg = this.scene.background
+    const prevGrid = this.helpersGroup.visible
+    const prevChar = this.charRefGroup.visible
+    this.helpersGroup.visible = false
+    this.charRefGroup.visible = false
+    this.scene.background = null
+    this.renderer.setClearColor(0x000000, 0)
+    this.compositeMat.uniforms.uTransparent.value = 1.0
     this.renderFrame()
-    return this.renderer.domElement.toDataURL('image/png')
+    const url = this.renderer.domElement.toDataURL('image/png')
+    this.compositeMat.uniforms.uTransparent.value = 0.0
+    this.renderer.setClearColor(0x000000, 1)
+    this.scene.background = prevBg
+    this.helpersGroup.visible = prevGrid
+    this.charRefGroup.visible = prevChar
+    this.renderFrame()
+    return url
+  }
+
+  captureSpriteSheet(cols = 4, rows = 4, cellSize = 256, transparent = true): string {
+    const totalFrames = Math.max(1, cols * rows)
+    const wasPlaying = this.playing
+    const prevTime = this.simTime
+    const prevBg = this.scene.background
+    const prevGrid = this.helpersGroup.visible
+    const prevChar = this.charRefGroup.visible
+
+    this.playing = false
+    if (transparent) {
+      this.helpersGroup.visible = false
+      this.charRefGroup.visible = false
+      this.scene.background = null
+      this.renderer.setClearColor(0x000000, 0)
+      this.compositeMat.uniforms.uTransparent.value = 1.0
+    }
+
+    const out = document.createElement('canvas')
+    out.width = cols * cellSize
+    out.height = rows * cellSize
+    const ctx = out.getContext('2d')!
+    const srcCanvas = this.renderer.domElement
+    const dur = Math.max(0.2, this.effectDuration || 2.0)
+
+    for (let i = 0; i < totalFrames; i++) {
+      const t = totalFrames === 1 ? 0 : (i / (totalFrames - 1)) * dur
+      this.scrubTo(t)
+      this.renderFrame()
+      const cx = (i % cols) * cellSize
+      const cy = Math.floor(i / cols) * cellSize
+      // Center-crop square from viewport canvas
+      const sw = srcCanvas.width
+      const sh = srcCanvas.height
+      const side = Math.min(sw, sh)
+      const sx = (sw - side) * 0.5
+      const sy = (sh - side) * 0.5
+      ctx.drawImage(srcCanvas, sx, sy, side, side, cx, cy, cellSize, cellSize)
+    }
+
+    if (transparent) {
+      this.compositeMat.uniforms.uTransparent.value = 0.0
+      this.renderer.setClearColor(0x000000, 1)
+      this.scene.background = prevBg
+      this.helpersGroup.visible = prevGrid
+      this.charRefGroup.visible = prevChar
+    }
+    this.scrubTo(prevTime)
+    this.playing = wasPlaying
+    this.renderFrame()
+    return out.toDataURL('image/png')
   }
 
   getCanvas(): HTMLCanvasElement {
@@ -1384,45 +1499,33 @@ export class VfxViewportEngine {
     for (const g of this.lineGeometries) g.dispose()
     this.lineGeometries.length = 0
     this.nodeGroups.clear()
+    this.compositeRoots.clear()
     this.hierarchyMeta = []
     while (this.vfxRoot.children.length > 0) this.vfxRoot.remove(this.vfxRoot.children[0])
     while (this.worldParticlesGroup.children.length > 0) this.worldParticlesGroup.remove(this.worldParticlesGroup.children[0])
+    this.vfxRoot.scale.set(1, 1, 1)
     this.pendingLoad = null
     this.currentPkg = null
+    this.compositeCount = 0
     this.playing = false
     this.simTime = 0
     this.effectDuration = 0
   }
 
-  async loadVfx(pkg: VfxPackage): Promise<VfxHierarchyItem[]> {
-    this.clearVfx()
-    // Each load owns its own request, even if the same package is selected twice.
-    const load = this.pendingLoad = Symbol()
-
-    // Preload all meshes referenced by this VFX in parallel
-    const neededMeshes = new Set<string>()
-    const scanMeshes = (n: VfxNode) => {
-      if (n.particleRenderer?.meshIds) for (const id of n.particleRenderer.meshIds) neededMeshes.add(id)
-      if (n.particleSystem?.shape?.meshId) neededMeshes.add(n.particleSystem.shape.meshId)
-      if (n.meshRenderer?.meshId) neededMeshes.add(n.meshRenderer.meshId)
-      if (n.children) for (const ch of n.children) scanMeshes(ch)
-    }
-    scanMeshes(pkg.root)
-    const meshMap = new Map<string, THREE.BufferGeometry | null>()
-    await Promise.all([...neededMeshes].map(async (id) => {
-      meshMap.set(id, await this.getMeshGeometry(id))
-    }))
-    if (this.pendingLoad !== load) return []
-    this.pendingLoad = null
-
-    const quadGeom = new THREE.PlaneGeometry(1, 1)
+  private mountPackageTree(
+    pkg: VfxPackage,
+    parentContainer: THREE.Object3D,
+    quadGeom: THREE.BufferGeometry,
+    meshMap: Map<string, THREE.BufferGeometry | null>,
+    pathPrefix: string,
+    depthOffset: number,
+    rootNameOverride?: string,
+  ): number {
     let computedDur = pkg.duration > 0 ? pkg.duration : 0
-
     const buildTree = (node: VfxNode, parentObj: THREE.Object3D, path: string, depth: number, isRoot: boolean) => {
       const grp = new THREE.Group()
-      grp.name = node.name
+      grp.name = isRoot && rootNameOverride ? rootNameOverride : node.name
       if (isRoot) {
-        // Place prefab root at origin (Unity prefab scenes store arbitrary artist offsets like y=330)
         grp.position.set(0, 0, 0)
         grp.quaternion.identity()
         grp.scale.set(1, 1, 1)
@@ -1437,7 +1540,7 @@ export class VfxViewportEngine {
 
       const hItem: VfxHierarchyItem = {
         path,
-        name: node.name,
+        name: grp.name,
         depth,
         active: node.active,
         visible: grp.visible,
@@ -1511,24 +1614,125 @@ export class VfxViewportEngine {
         node.children.forEach((ch, idx) => buildTree(ch, grp, `${path}/${idx}`, depth + 1, false))
       }
     }
+    buildTree(pkg.root, parentContainer, pathPrefix, depthOffset, true)
+    return computedDur
+  }
 
-    buildTree(pkg.root, this.vfxRoot, '0', 0, true)
+  async loadVfx(pkg: VfxPackage): Promise<VfxHierarchyItem[]> {
+    this.clearVfx()
+    const load = this.pendingLoad = Symbol()
+
+    const neededMeshes = new Set<string>()
+    const scanMeshes = (n: VfxNode) => {
+      if (n.particleRenderer?.meshIds) for (const id of n.particleRenderer.meshIds) neededMeshes.add(id)
+      if (n.particleSystem?.shape?.meshId) neededMeshes.add(n.particleSystem.shape.meshId)
+      if (n.meshRenderer?.meshId) neededMeshes.add(n.meshRenderer.meshId)
+      if (n.children) for (const ch of n.children) scanMeshes(ch)
+    }
+    scanMeshes(pkg.root)
+    const meshMap = new Map<string, THREE.BufferGeometry | null>()
+    await Promise.all([...neededMeshes].map(async (id) => {
+      meshMap.set(id, await this.getMeshGeometry(id))
+    }))
+    if (this.pendingLoad !== load) return []
+    this.pendingLoad = null
+
+    const quadGeom = new THREE.PlaneGeometry(1, 1)
+    const computedDur = this.mountPackageTree(pkg, this.vfxRoot, quadGeom, meshMap, '0', 0)
+    this.vfxRoot.scale.setScalar(this.previewScale)
     this.effectDuration = pkg.duration > 0
       ? Math.max(0.6, Math.min(10.0, pkg.duration + 0.5))
       : Math.max(1.5, Math.min(8.0, computedDur || 3.0))
     this.vfxRoot.updateMatrixWorld(true)
 
     for (const em of this.emitters) em.prewarm(this.camera)
-    // Start the timeline only after all emitters and materials are ready.
     this.currentPkg = pkg
-    // Run 1 tiny step so burst-at-0 effects are immediately visible!
     this.tickSimulation(0.016)
     this.playing = true
     return this.getHierarchy()
   }
 
+  async loadCompositeVfx(
+    entries: {
+      uid: string
+      label: string
+      pkg: VfxPackage
+      position: Vec3
+      rotation: Vec3
+      scale: Vec3
+      visible?: boolean
+    }[],
+  ): Promise<VfxHierarchyItem[]> {
+    this.clearVfx()
+    if (!entries.length) return []
+    const load = this.pendingLoad = Symbol()
+
+    const neededMeshes = new Set<string>()
+    const scanMeshes = (n: VfxNode) => {
+      if (n.particleRenderer?.meshIds) for (const id of n.particleRenderer.meshIds) neededMeshes.add(id)
+      if (n.particleSystem?.shape?.meshId) neededMeshes.add(n.particleSystem.shape.meshId)
+      if (n.meshRenderer?.meshId) neededMeshes.add(n.meshRenderer.meshId)
+      if (n.children) for (const ch of n.children) scanMeshes(ch)
+    }
+    for (const e of entries) scanMeshes(e.pkg.root)
+    const meshMap = new Map<string, THREE.BufferGeometry | null>()
+    await Promise.all([...neededMeshes].map(async (id) => {
+      meshMap.set(id, await this.getMeshGeometry(id))
+    }))
+    if (this.pendingLoad !== load) return []
+    this.pendingLoad = null
+
+    const quadGeom = new THREE.PlaneGeometry(1, 1)
+    let maxDur = 0
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i]
+      const wrapper = new THREE.Group()
+      wrapper.name = e.label
+      wrapper.position.set(e.position[0], e.position[1], e.position[2])
+      wrapper.rotation.set(e.rotation[0] * DEG2RAD, e.rotation[1] * DEG2RAD, e.rotation[2] * DEG2RAD, 'YXZ')
+      wrapper.scale.set(e.scale[0] || 1, e.scale[1] || 1, e.scale[2] || 1)
+      wrapper.visible = e.visible !== false
+      this.vfxRoot.add(wrapper)
+      this.compositeRoots.set(e.uid, wrapper)
+      const d = this.mountPackageTree(e.pkg, wrapper, quadGeom, meshMap, `q${i}`, 0, e.label)
+      const ed = e.pkg.duration > 0 ? Math.max(0.6, Math.min(10.0, e.pkg.duration + 0.5)) : Math.max(1.5, Math.min(8.0, d || 3.0))
+      if (ed > maxDur) maxDur = ed
+    }
+
+    this.compositeCount = entries.length
+    this.currentPkg = entries[0]?.pkg ?? null
+    this.effectDuration = maxDur || 3.0
+    this.vfxRoot.updateMatrixWorld(true)
+    for (const em of this.emitters) {
+      em.prewarm(this.camera)
+      em.syncVisibility()
+    }
+    this.tickSimulation(0.016)
+    this.playing = true
+    return this.getHierarchy()
+  }
+
+  updateCompositeTransform(uid: string, position: Vec3, rotation: Vec3, scale: Vec3) {
+    const grp = this.compositeRoots.get(uid)
+    if (!grp) return
+    grp.position.set(position[0], position[1], position[2])
+    grp.rotation.set(rotation[0] * DEG2RAD, rotation[1] * DEG2RAD, rotation[2] * DEG2RAD, 'YXZ')
+    grp.scale.set(scale[0] || 1, scale[1] || 1, scale[2] || 1)
+    grp.updateMatrixWorld(true)
+    this.cameraChanged = true
+  }
+
+  setCompositeVisible(uid: string, visible: boolean) {
+    const grp = this.compositeRoots.get(uid)
+    if (!grp) return
+    grp.visible = visible
+    for (const em of this.emitters) em.syncVisibility()
+    this.cameraChanged = true
+  }
+
   private tickSimulation(dt: number) {
-    if (!this.currentPkg) return
+    if (!this.currentPkg && this.compositeCount === 0) return
+    const prevTime = this.simTime
     this.simTime += dt
 
     for (const m of this.staticMats) m.setTime(this.simTime)
@@ -1538,12 +1742,17 @@ export class VfxViewportEngine {
     // Auto-replay one-shot effects cleanly when loopOverride is enabled
     const renderableEmitters = this.emitters.filter((e) => e.mesh !== null || e.trailMesh !== null)
     const anyLoopingEmitter = renderableEmitters.some((e) => e.ps.looping)
-    if (!anyLoopingEmitter && this.loopOverride) {
+    if (!anyLoopingEmitter) {
       const totalActive = renderableEmitters.reduce((sum, e) => sum + e.activeCount, 0)
-      if ((this.simTime > this.effectDuration + 0.35 && totalActive === 0) || this.simTime > this.effectDuration + 1.2) {
-        this.resetSimulation()
+      const finished = (this.simTime > this.effectDuration + 0.35 && totalActive === 0) || this.simTime > this.effectDuration + 1.2
+      if (finished) {
+        this.onCycleCb?.()
+        if (this.loopOverride) this.resetSimulation()
       }
-    } else if (anyLoopingEmitter && this.simTime > this.effectDuration) {
+    } else if (this.simTime >= this.effectDuration && prevTime < this.effectDuration) {
+      this.onCycleCb?.()
+      if (this.loopOverride) this.simTime = this.simTime % this.effectDuration
+    } else if (anyLoopingEmitter && this.loopOverride && this.simTime > this.effectDuration) {
       this.simTime = this.simTime % this.effectDuration
     }
   }

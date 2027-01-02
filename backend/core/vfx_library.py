@@ -1,6 +1,7 @@
 """Miliastra VFX library index, filtering, user favorites/queue, and asset resolution."""
 from __future__ import annotations
 
+import base64
 import json
 import math
 import re
@@ -349,18 +350,33 @@ class VfxLibrary:
         self,
         q: str = '',
         tag_ids: list[int] | None = None,
+        tag_names: list[str] | None = None,
+        tag_mode: str = 'all',  # all | any
         source_group: str = '',
         loop_mode: str = 'all',  # all | loop | once
         ready_only: bool = False,
         fav_only: bool = False,
-        sort: str = 'ready_id',  # ready_id | id | name | duration | loadCost
+        recent_only: bool = False,
+        max_load_cost: float | None = None,
+        sort: str = 'ready_id',  # ready_id | id | name | duration | loadCost | loadCostAsc
         offset: int = 0,
         limit: int = 80,
     ) -> dict:
         with self.lock:
             fav_set = set(self.state['favorites'])
+            recent_rank = {name: i for i, name in enumerate(self.state['recent'])}
             tokens = [t for t in q.strip().lower().split() if t]
             req_tags = set(tag_ids or [])
+            if tag_names:
+                name_to_id = {str(t.get('name', '')).strip().lower(): int(t['id']) for t in self.tags if 'id' in t}
+                for tn in tag_names:
+                    tid = name_to_id.get(str(tn).strip().lower())
+                    if tid is not None:
+                        req_tags.add(tid)
+                    else:
+                        # Unknown tag name yields empty intersection in AND mode
+                        if tag_mode != 'any':
+                            req_tags.add(-1)
 
             matched = []
             for row in self.effects:
@@ -368,21 +384,34 @@ class VfxLibrary:
                     continue
                 if fav_only and row['effectName'] not in fav_set:
                     continue
+                if recent_only and row['effectName'] not in recent_rank:
+                    continue
                 if source_group and row.get('sourceGroup') != source_group:
                     continue
                 if loop_mode == 'loop' and not row.get('isLoop'):
                     continue
                 if loop_mode == 'once' and row.get('isLoop'):
                     continue
-                if req_tags and not req_tags.issubset(set(row.get('tagIds') or [])):
-                    continue
+                if max_load_cost is not None:
+                    lc = row.get('loadCost')
+                    if lc is None or lc > max_load_cost:
+                        continue
+                if req_tags:
+                    row_tags = set(row.get('tagIds') or [])
+                    if tag_mode == 'any':
+                        if not (req_tags & row_tags):
+                            continue
+                    elif not req_tags.issubset(row_tags):
+                        continue
                 if tokens:
                     hay = row['_search']
                     if not all(tok in hay for tok in tokens):
                         continue
                 matched.append(row)
 
-            if sort == 'id':
+            if recent_only and sort == 'ready_id':
+                matched.sort(key=lambda r: recent_rank.get(r['effectName'], 999999))
+            elif sort == 'id':
                 matched.sort(key=lambda r: r.get('id', 0))
             elif sort == 'name':
                 matched.sort(key=lambda r: (r.get('name', ''), r.get('id', 0)))
@@ -390,15 +419,80 @@ class VfxLibrary:
                 matched.sort(key=lambda r: (0 if r.get('isLoop') else 1, -(r.get('duration') or 0), r.get('id', 0)))
             elif sort == 'loadCost':
                 matched.sort(key=lambda r: (-(r.get('loadCost') or 0), r.get('id', 0)))
+            elif sort == 'loadCostAsc':
+                matched.sort(key=lambda r: (1 if r.get('loadCost') is None else 0, r.get('loadCost') or 0, r.get('id', 0)))
             else:
                 # Prioritize real-time playable VFX first, then exact ID order
                 matched.sort(key=lambda r: (0 if r['hasVfx'] else 1, r.get('id', 0)))
 
             total = len(matched)
             off = max(0, int(offset))
-            lim = max(1, min(300, int(limit)))
+            lim = max(1, min(5000, int(limit)))
             page = [self._public_item(r, fav_set) for r in matched[off:off + lim]]
             return {'total': total, 'offset': off, 'limit': lim, 'items': page}
+
+    def inspect(self, idents: list, include_thumbnails: bool = False) -> dict:
+        with self.lock:
+            fav_set = set(self.state['favorites'])
+            items, missing, thumbs = [], [], []
+            for ident in idents:
+                row = None
+                if isinstance(ident, int) and not isinstance(ident, bool):
+                    row = self.by_id.get(ident)
+                elif isinstance(ident, str):
+                    s = ident.strip().lstrip('#')
+                    if s.isdecimal():
+                        row = self.by_id.get(int(s))
+                    if row is None:
+                        row = self.by_name.get(s)
+                if not row:
+                    missing.append(ident)
+                    continue
+                pub = self._public_item(row, fav_set)
+                items.append(pub)
+                if include_thumbnails and len(thumbs) < 6 and row.get('thumbUrl'):
+                    icon_name = str(row.get('iconName') or f"UI_{row['effectName']}")
+                    try:
+                        p = self.resolve_asset_file('thumbs', f'{icon_name}.webp')
+                        thumbs.append({
+                            'id': row.get('id'),
+                            'effectName': row['effectName'],
+                            'name': row.get('name', ''),
+                            'webp': base64.b64encode(p.read_bytes()).decode('ascii'),
+                        })
+                    except OSError:
+                        pass
+            out = {'items': items, 'missing': missing, 'available': bool(self.stats.get('available'))}
+            if thumbs:
+                out['thumbnails'] = thumbs
+            return out
+
+    def queue_summary(self) -> dict:
+        with self.lock:
+            total_load = 0.0
+            total_mem = 0.0
+            rows = []
+            for item in self.state['queue']:
+                meta = self.by_name.get(item['effectName']) or self.by_id.get(item['id'])
+                lc = meta.get('loadCost') if meta else None
+                mc = meta.get('memoryCost') if meta else None
+                if lc is not None:
+                    total_load += lc
+                if mc is not None:
+                    total_mem += mc
+                rows.append({
+                    **item,
+                    'loadCost': lc,
+                    'memoryCost': mc,
+                    'isLoop': meta.get('isLoop') if meta else None,
+                    'duration': meta.get('duration') if meta else None,
+                })
+            return {
+                'count': len(rows),
+                'totalLoadCost': round(total_load, 2),
+                'totalMemoryCost': round(total_mem, 2),
+                'queue': rows,
+            }
 
     def set_favorite(self, effect_name: str, favorite: bool) -> list[str]:
         with self.lock:

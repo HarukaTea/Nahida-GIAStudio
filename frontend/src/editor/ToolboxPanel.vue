@@ -128,7 +128,7 @@ function saveStringList(key: string, items: string[]) {
 function formatDims(dims: [number, number, number] | null): string {
   if (!dims) return ''
   const fmt = (n: number) => (n >= 10 ? n.toFixed(0) : n >= 1 ? n.toFixed(1) : n.toFixed(2))
-  return `${fmt(dims[0])}x${fmt(dims[1])}x${fmt(dims[2])}m`
+  return `${fmt(dims[0])}×${fmt(dims[1])}×${fmt(dims[2])}m`
 }
 
 function formatShortSize(dims: [number, number, number] | null): string {
@@ -140,14 +140,17 @@ function formatShortSize(dims: [number, number, number] | null): string {
 
 const search = ref('')
 const category = ref('all')
+const lastNonFavCategory = ref('all')
 const styleFilter = ref('')
 const sortBy = ref<SortMode>('default')
 const tab = ref<'native' | 'custom'>('native')
 const layout = ref<'grid' | 'list'>('grid')
 const ready = ref(true)
-const showDetail = ref(true)
+const showDetail = ref(false)
 const expanded = ref(false)
 const selectedId = ref('')
+const filterPopover = ref<HTMLElement>()
+const filterBtn = ref<HTMLElement>()
 
 const favorites = ref<string[]>(loadStringList(FAVORITES_KEY))
 const recent = ref<string[]>(loadStringList(RECENT_KEY))
@@ -158,12 +161,35 @@ const recentRank = computed(() => {
   return m
 })
 
+const customCount = computed(() => Object.keys(project.value.definitions).length)
+const hasExtraFilters = computed(
+  () => Boolean(styleFilter.value) || sortBy.value !== 'default' || !ready.value,
+)
+const hasAnyFilter = computed(
+  () => Boolean(search.value || styleFilter.value || category.value !== 'all' || sortBy.value !== 'default' || !ready.value),
+)
+const catalogTooltip = computed(() =>
+  catalogStatus.value
+    ? `本机模型 ${catalogStatus.value.total.toLocaleString()} | 已绑定 ${catalogStatus.value.ready.toLocaleString()} | 双击或拖入场景`
+    : '双击或拖入场景',
+)
+
 function toggleFavorite(id: string) {
   const next = favoriteSet.value.has(id)
     ? favorites.value.filter((x) => x !== id)
     : [id, ...favorites.value]
   favorites.value = next
   saveStringList(FAVORITES_KEY, next)
+}
+
+function toggleFavoritesView() {
+  if (tab.value !== 'native') tab.value = 'native'
+  if (category.value === 'favorites') {
+    category.value = lastNonFavCategory.value || 'all'
+  } else {
+    lastNonFavCategory.value = category.value
+    category.value = 'favorites'
+  }
 }
 
 function recordRecent(id: string) {
@@ -181,16 +207,16 @@ function handlePlace(id: string) {
 function toggleExpanded() {
   expanded.value = !expanded.value
   if (expanded.value) {
-    paneSizes['--toolbox-height'] = '58vh'
+    paneSizes['--toolbox-height'] = '54vh'
   } else {
     delete paneSizes['--toolbox-height']
   }
 }
 
 function selectCategory(key: string) {
+  if (key !== 'favorites') lastNonFavCategory.value = key
   category.value = key
   if (key === 'cat:地块' || key === 'cat:生物模型') {
-    // These categories currently have no bound template IDs; reveal them automatically if none are ready.
     const hasReady = catalogIndex.value.some((x) => x.raw.category === key.slice(4) && x.raw.exportable)
     if (!hasReady) ready.value = false
   }
@@ -200,7 +226,9 @@ function clearFilters() {
   search.value = ''
   styleFilter.value = ''
   category.value = 'all'
+  lastNonFavCategory.value = 'all'
   sortBy.value = 'default'
+  ready.value = true
 }
 
 function onSearchKeydown(e: KeyboardEvent) {
@@ -215,6 +243,25 @@ function applyTagShortcut(tag: string) {
     styleFilter.value = styleFilter.value === tag ? '' : tag
   } else {
     search.value = tag
+  }
+}
+
+function positionFilterPopover(e: Event) {
+  const el = filterPopover.value
+  const trigger = filterBtn.value
+  if (!el || !trigger || (e as ToggleEvent).newState !== 'open') return
+  const box = trigger.getBoundingClientRect()
+  const popW = 268
+  const popH = 230
+  const left = Math.max(8, Math.min(box.right - popW, window.innerWidth - popW - 8))
+  const above = box.top - popH - 6
+  el.style.left = `${left}px`
+  if (above >= 8) {
+    el.style.top = 'auto'
+    el.style.bottom = `${window.innerHeight - box.top + 6}px`
+  } else {
+    el.style.bottom = 'auto'
+    el.style.top = `${Math.min(box.bottom + 6, window.innerHeight - 120)}px`
   }
 }
 
@@ -327,7 +374,6 @@ function scoreMatch(item: IndexedAsset, tokens: string[]): number {
   return score
 }
 
-// Items in current category (used to show available style chips + counts)
 const categoryPool = computed(() => basePool.value.filter((x) => matchesCategory(x, category.value)))
 
 const styleCounts = computed(() => {
@@ -343,7 +389,6 @@ const styleCounts = computed(() => {
   )
 })
 
-// If user searches inside a narrowed category and gets fewer hits than global, offer 1-click expand
 const globalSearchCount = computed(() => {
   const tokens = queryTokens.value
   if (tab.value !== 'native' || !tokens.length || (category.value === 'all' && !styleFilter.value)) return 0
@@ -470,28 +515,28 @@ const selectedRow = computed<ToolboxRow | null>(() => {
   return rows.value[0] || null
 })
 
-// Virtualized scrolling - smooth across all 3,412 items with zero "Load more" clicks
+// Virtualized scrolling — compact visual-first gallery tiles
 const list = ref<HTMLElement>()
 const viewportW = ref(720)
-const viewportH = ref(240)
+const viewportH = ref(160)
 const scrollTop = ref(0)
 
-const GRID_CARD_MIN_W = 114
-const GRID_CARD_H = 136
+const GRID_CARD_MIN_W = 96
+const GRID_CARD_H = 84
 const GRID_GAP = 6
-const LIST_ROW_H = 46
+const LIST_ROW_H = 38
 
 const cols = computed(() =>
   layout.value === 'list'
     ? 1
-    : Math.max(1, Math.floor((Math.max(120, viewportW.value - 16) + GRID_GAP) / (GRID_CARD_MIN_W + GRID_GAP))),
+    : Math.max(1, Math.floor((Math.max(108, viewportW.value - 16) + GRID_GAP) / (GRID_CARD_MIN_W + GRID_GAP))),
 )
 const rowHeight = computed(() => (layout.value === 'list' ? LIST_ROW_H : GRID_CARD_H + GRID_GAP))
 const totalRows = computed(() => Math.ceil(rows.value.length / cols.value))
 const totalHeight = computed(() => totalRows.value * rowHeight.value)
 const startRow = computed(() => Math.max(0, Math.floor(scrollTop.value / rowHeight.value) - 2))
 const endRow = computed(() => {
-  const visibleRows = Math.ceil(Math.max(200, viewportH.value) / rowHeight.value) + 5
+  const visibleRows = Math.ceil(Math.max(160, viewportH.value) / rowHeight.value) + 5
   return Math.min(totalRows.value, startRow.value + visibleRows)
 })
 const offsetY = computed(() => startRow.value * rowHeight.value)
@@ -540,13 +585,12 @@ onMounted(() => {
   resizeObserver.observe(el)
 })
 
-// WebGL fallback thumbnail rendering (cached across scrolls, never wiped on paginate)
+// WebGL fallback thumbnail rendering (cached across scrolls)
 const images = shallowReactive(new Map<string, string>())
 const thumbs = thumbnailRenderer()
 const thumbnailRevision = ref(0)
 
 watch(() => catalog.value, () => {
-  // A hot update can replace either the GLB or its thumbnail under the same ID.
   images.clear()
   thumbs.clearCache()
   thumbnailRevision.value++
@@ -625,397 +669,379 @@ const currentCategoryLabel = computed(() => {
 </script>
 
 <template>
-  <aside class="library panel" id="toolbox-panel" :hidden="!docks.toolbox" aria-label="工具箱">
-    <header class="dock-title">
-      <span data-icon="toolbox"><StudioIcon name="toolbox" /></span>
-      <h2>工具箱</h2>
-      <div class="library-tabs">
+  <aside class="library panel tb-compact" id="toolbox-panel" :hidden="!docks.toolbox" aria-label="工具箱">
+    <!-- Single unified slim bar -->
+    <header class="dock-title tb-bar">
+      <span data-icon="toolbox" :title="catalogTooltip"><StudioIcon name="toolbox" /></span>
+      <h2 :title="catalogTooltip">工具箱</h2>
+
+      <div class="library-tabs tb-tabs">
         <button data-library="native" :class="{ active: tab === 'native' }" @click="tab = 'native'">
-          模型库
+          模型
         </button>
         <button data-library="custom" :class="{ active: tab === 'custom' }" @click="tab = 'custom'">
-          我的组合 <span id="custom-count">{{ Object.keys(project.definitions).length }}</span>
+          组合<span v-if="customCount" id="custom-count" class="tb-badge">{{ customCount }}</span>
         </button>
       </div>
-      <p id="library-count">
-        {{
-          catalogStatus
-            ? catalogStatus.total.toLocaleString() +
-              ' 个本机模型 | ' +
-              catalogStatus.ready.toLocaleString() +
-              ' 已绑定'
-            : '连接本机模型库'
-        }}
-      </p>
-      <div class="library-hint">
-        <span data-icon="mouse"><StudioIcon name="mouse" /></span> 单击看详情 | 双击或拖入场景
-      </div>
-      <div class="library-view-switch" role="group" aria-label="资产显示方式">
-        <button
-          data-library-view="grid"
-          :aria-pressed="layout === 'grid'"
-          @click="layout = 'grid'"
-          data-icon="grid"
-          aria-label="网格视图"
-          title="网格视图"
-          aria-controls="asset-list"
-        >
-          <StudioIcon name="grid" />
-        </button>
-        <button
-          data-library-view="list"
-          :aria-pressed="layout === 'list'"
-          @click="layout = 'list'"
-          data-icon="list"
-          aria-label="列表视图"
-          title="列表视图（显示完整说明与尺寸）"
-          aria-controls="asset-list"
-        >
-          <StudioIcon name="list" />
-        </button>
-        <button
-          :aria-pressed="showDetail"
-          @click="showDetail = !showDetail"
-          aria-label="切换详情预览栏"
-          title="切换右侧详情预览栏"
-        >
-          <StudioIcon name="sidebarRight" />
-        </button>
-        <button
-          :aria-pressed="expanded"
-          @click="toggleExpanded"
-          :aria-label="expanded ? '还原工具箱高度' : '放大工具箱便于浏览'"
-          :title="expanded ? '还原工具箱高度' : '放大工具箱便于浏览'"
-        >
-          <StudioIcon :name="expanded ? 'shrink' : 'expand'" />
-        </button>
-      </div>
-      <button
-        class="dock-close"
-        data-close="toolbox"
-        @click="toggleDock('toolbox', false)"
-        data-icon="close"
-        aria-label="关闭工具箱"
+
+      <select
+        v-if="tab === 'native'"
+        class="tb-cat-select"
+        :value="category"
+        aria-label="选择分类"
+        @change="selectCategory(($event.target as HTMLSelectElement).value)"
       >
-        <StudioIcon name="close" />
+        <option value="all">全部</option>
+        <option value="featured">精选 ({{ categoryCounts.featured }})</option>
+        <option value="recent">最近 ({{ categoryCounts.recent }})</option>
+        <option value="favorites">收藏 ({{ categoryCounts.favorites }})</option>
+        <optgroup label="用途">
+          <option v-for="fg in FUNCTION_GROUPS" :key="fg.key" :value="'fn:' + fg.key">
+            {{ fg.label }} ({{ categoryCounts['fn:' + fg.key] }})
+          </option>
+        </optgroup>
+        <optgroup label="官方分类">
+          <option v-for="c in OFFICIAL_CATEGORIES" :key="c" :value="'cat:' + c">
+            {{ c }} ({{
+              ready && categoryCounts['cat:' + c] === 0 && totalByOfficialCategory[c] > 0
+                ? totalByOfficialCategory[c] + '*'
+                : categoryCounts['cat:' + c]
+            }})
+          </option>
+        </optgroup>
+      </select>
+
+      <button
+        v-if="tab === 'native' && styleFilter"
+        type="button"
+        class="tb-pill"
+        title="点击清除风格筛选"
+        @click="styleFilter = ''"
+      >
+        {{ styleFilter }} <StudioIcon name="close" />
       </button>
+
+      <button
+        v-if="tab === 'native' && globalSearchCount > rows.length"
+        type="button"
+        class="tb-pill tb-pill-accent"
+        title="切换到全部模型查看所有匹配"
+        @click="category = 'all'; styleFilter = ''"
+      >
+        全库 {{ globalSearchCount }}
+      </button>
+
+      <div class="tb-right">
+        <label class="search tb-search">
+          <span data-icon="search"><StudioIcon name="search" /></span>
+          <input
+            id="asset-search"
+            v-model="search"
+            placeholder="搜索..."
+            autocomplete="off"
+            aria-label="搜索资产"
+            @keydown="onSearchKeydown"
+          />
+          <button
+            v-if="search"
+            type="button"
+            class="search-clear"
+            aria-label="清空搜索"
+            title="清空搜索 (Esc)"
+            @click="search = ''"
+          >
+            <StudioIcon name="close" />
+          </button>
+          <kbd v-else>/</kbd>
+        </label>
+
+        <button
+          v-if="tab === 'native'"
+          type="button"
+          class="tb-icon-btn"
+          :aria-pressed="category === 'favorites'"
+          :title="category === 'favorites' ? '返回上一分类' : '查看我的收藏'"
+          aria-label="我的收藏"
+          @click="toggleFavoritesView"
+        >
+          <StudioIcon :name="category === 'favorites' ? 'starFilled' : 'star'" />
+        </button>
+
+        <button
+          v-if="tab === 'native'"
+          ref="filterBtn"
+          type="button"
+          class="tb-icon-btn"
+          :class="{ 'has-dot': hasExtraFilters }"
+          popovertarget="toolbox-filter-menu"
+          aria-haspopup="true"
+          title="风格、排序与导出筛选"
+          aria-label="筛选与排序"
+        >
+          <StudioIcon name="sliders" />
+        </button>
+
+        <span id="result-count" class="tb-count" :title="catalogTooltip">{{ rows.length.toLocaleString() }}</span>
+
+        <div class="library-view-switch" role="group" aria-label="资产显示方式">
+          <button
+            data-library-view="grid"
+            :aria-pressed="layout === 'grid'"
+            @click="layout = 'grid'"
+            data-icon="grid"
+            aria-label="网格视图"
+            title="网格视图"
+            aria-controls="asset-list"
+          >
+            <StudioIcon name="grid" />
+          </button>
+          <button
+            data-library-view="list"
+            :aria-pressed="layout === 'list'"
+            @click="layout = 'list'"
+            data-icon="list"
+            aria-label="列表视图"
+            title="列表视图"
+            aria-controls="asset-list"
+          >
+            <StudioIcon name="list" />
+          </button>
+          <button
+            :aria-pressed="showDetail"
+            @click="showDetail = !showDetail"
+            aria-label="切换详情预览栏"
+            title="切换详情预览"
+          >
+            <StudioIcon name="sidebarRight" />
+          </button>
+          <button
+            :aria-pressed="expanded"
+            @click="toggleExpanded"
+            :aria-label="expanded ? '还原高度' : '展开工具箱'"
+            :title="expanded ? '还原高度' : '展开工具箱'"
+          >
+            <StudioIcon :name="expanded ? 'shrink' : 'expand'" />
+          </button>
+        </div>
+
+        <button
+          class="dock-close"
+          data-close="toolbox"
+          @click="toggleDock('toolbox', false)"
+          data-icon="close"
+          aria-label="关闭工具箱"
+        >
+          <StudioIcon name="close" />
+        </button>
+      </div>
     </header>
 
-    <div class="toolbox-body">
-      <!-- Left category navigation sidebar -->
-      <nav v-if="tab === 'native'" class="toolbox-sidebar" aria-label="资产分类导航">
-        <div class="nav-group">
-          <div class="nav-group-title">快捷</div>
-          <button
-            :class="{ active: category === 'all' }"
-            @click="selectCategory('all')"
-          >
-            <span>全部模型</span><small>{{ categoryCounts.all }}</small>
-          </button>
-          <button
-            :class="{ active: category === 'featured' }"
-            @click="selectCategory('featured')"
-          >
-            <span>精选常用</span><small>{{ categoryCounts.featured }}</small>
-          </button>
-          <button
-            :class="{ active: category === 'recent' }"
-            @click="selectCategory('recent')"
-          >
-            <span>最近使用</span><small>{{ categoryCounts.recent }}</small>
-          </button>
-          <button
-            :class="{ active: category === 'favorites' }"
-            @click="selectCategory('favorites')"
-          >
-            <span>我的收藏</span><small>{{ categoryCounts.favorites }}</small>
-          </button>
-        </div>
-
-        <div class="nav-group">
-          <div class="nav-group-title">按用途找</div>
-          <button
-            v-for="fg in FUNCTION_GROUPS"
-            :key="fg.key"
-            :class="{ active: category === 'fn:' + fg.key }"
-            @click="selectCategory('fn:' + fg.key)"
-          >
-            <span>{{ fg.label }}</span><small>{{ categoryCounts['fn:' + fg.key] }}</small>
-          </button>
-        </div>
-
-        <div class="nav-group">
-          <div class="nav-group-title">官方分类</div>
-          <button
-            v-for="catName in OFFICIAL_CATEGORIES"
-            :key="catName"
-            :class="{ active: category === 'cat:' + catName }"
-            @click="selectCategory('cat:' + catName)"
-          >
-            <span>{{ catName }}</span
-            ><small>{{
-              ready && categoryCounts['cat:' + catName] === 0 && totalByOfficialCategory[catName] > 0
-                ? totalByOfficialCategory[catName] + '*'
-                : categoryCounts['cat:' + catName]
-            }}</small>
-          </button>
-        </div>
-      </nav>
-
-      <!-- Center: filter bar + style chips + virtualized grid/list -->
-      <div class="toolbox-main">
-        <div class="library-filter-header">
-          <label class="search">
-            <span data-icon="search"><StudioIcon name="search" /></span>
-            <input
-              id="asset-search"
-              v-model="search"
-              placeholder="搜用途/风格/名称，如 稻妻 木屋，绿草 平顶，发光 铃铛"
-              autocomplete="off"
-              aria-label="搜索资产"
-              @keydown="onSearchKeydown"
-            />
-            <button
-              v-if="search"
-              type="button"
-              class="search-clear"
-              aria-label="清空搜索"
-              title="清空搜索 (Esc)"
-              @click="search = ''"
-            >
-              <StudioIcon name="close" />
-            </button>
-            <kbd v-else>/</kbd>
-          </label>
-
-          <!-- Compact mobile/narrow category dropdown -->
-          <select
-            v-if="tab === 'native'"
-            class="narrow-category-select"
-            :value="category"
-            aria-label="选择分类"
-            @change="selectCategory(($event.target as HTMLSelectElement).value)"
-          >
-            <option value="all">全部模型 ({{ categoryCounts.all }})</option>
-            <option value="featured">精选常用 ({{ categoryCounts.featured }})</option>
-            <option value="recent">最近使用 ({{ categoryCounts.recent }})</option>
-            <option value="favorites">我的收藏 ({{ categoryCounts.favorites }})</option>
-            <optgroup label="按用途找">
-              <option v-for="fg in FUNCTION_GROUPS" :key="fg.key" :value="'fn:' + fg.key">
-                {{ fg.label }} ({{ categoryCounts['fn:' + fg.key] }})
-              </option>
-            </optgroup>
-            <optgroup label="官方分类">
-              <option v-for="c in OFFICIAL_CATEGORIES" :key="c" :value="'cat:' + c">
-                {{ c }} ({{ categoryCounts['cat:' + c] }})
-              </option>
-            </optgroup>
-          </select>
-
-          <select
-            v-if="tab === 'native'"
-            v-model="sortBy"
-            class="toolbox-sort"
-            aria-label="排序方式"
-            title="排序方式"
-          >
-            <option value="default">{{ queryTokens.length ? '按相关度' : '默认排序' }}</option>
-            <option value="size-desc">尺寸：从大到小</option>
-            <option value="size-asc">尺寸：从小到大</option>
-            <option value="name">名称排序</option>
-          </select>
-
-          <label class="ready-filter" :hidden="tab === 'custom'" title="仅显示已绑定游戏模板编号且可直接导出到 GIA 的模型">
-            <input id="ready-only" v-model="ready" type="checkbox" />仅可导出
-          </label>
-
-          <span id="result-count">{{ rows.length.toLocaleString() }} 项</span>
-        </div>
-
-        <!-- Style / Region quick filter chips + cross-category search hint -->
-        <div
-          v-if="tab === 'native' && (styleCounts.length || globalSearchCount > rows.length)"
-          class="toolbox-chipbar"
-        >
-          <button
-            class="chip"
-            :class="{ active: !styleFilter }"
-            @click="styleFilter = ''"
-          >
-            全部风格
+    <!-- Floating filter & sort popover (only visible on demand) -->
+    <div
+      id="toolbox-filter-menu"
+      ref="filterPopover"
+      class="studio-menu tb-filter-popover"
+      popover
+      aria-label="筛选与排序"
+      @beforetoggle="positionFilterPopover"
+    >
+      <div class="tb-pop-section" v-if="styleCounts.length">
+        <div class="tb-pop-title">风格</div>
+        <div class="tb-pop-chips">
+          <button type="button" class="tb-chip" :class="{ active: !styleFilter }" @click="styleFilter = ''">
+            全部
           </button>
           <button
             v-for="st in styleCounts"
             :key="st.name"
-            class="chip"
+            type="button"
+            class="tb-chip"
             :class="{ active: styleFilter === st.name }"
             @click="styleFilter = styleFilter === st.name ? '' : st.name"
           >
-            {{ st.name }} <small>{{ st.count }}</small>
-          </button>
-          <button
-            v-if="globalSearchCount > rows.length"
-            class="chip chip-global"
-            @click="category = 'all'; styleFilter = ''"
-          >
-            全库找到 {{ globalSearchCount }} 项（切换全部）
+            {{ st.name }}<small>{{ st.count }}</small>
           </button>
         </div>
+      </div>
 
-        <!-- Virtualized scroll viewport -->
-        <div
-          id="asset-list"
-          ref="list"
-          class="asset-viewport"
-          :data-layout="layout"
-          aria-label="可用模型"
-          @scroll.passive="onScroll"
-        >
-          <div v-if="rows.length" class="asset-spacer" :style="{ height: totalHeight + 'px' }">
-            <div class="asset-grid" :data-layout="layout" :style="gridStyle">
-              <div
-                v-for="a in visible"
-                :key="a.id"
-                class="asset-card"
-                :class="{ selected: selectedRow?.id === a.id }"
-                :data-asset-id="a.id"
-                :data-has-thumb="a.thumbUrl ? '1' : undefined"
-                draggable="true"
-                tabindex="0"
-                :title="[a.name, a.description, formatDims(a.dimensions), assetSource(a.id), '双击或拖入场景'].filter(Boolean).join('\n')"
-                @click="selectedId = a.id"
-                @dblclick="handlePlace(a.id)"
-                @keydown.enter.prevent="handlePlace(a.id)"
-                @dragstart="drag($event, a.id)"
-              >
-                <div class="thumb">
-                  <img
-                    v-if="a.thumbUrl || images.get(a.id)"
-                    :key="thumbnailRevision"
-                    :src="a.thumbUrl || images.get(a.id)"
-                    :alt="a.name"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                  <StudioIcon v-else :name="classFor(a.id)[1]" />
-                </div>
+      <div class="tb-pop-section">
+        <div class="tb-pop-title">排序</div>
+        <div class="tb-pop-sort">
+          <button type="button" :class="{ active: sortBy === 'default' }" @click="sortBy = 'default'">
+            {{ queryTokens.length ? '相关' : '默认' }}
+          </button>
+          <button type="button" :class="{ active: sortBy === 'size-desc' }" @click="sortBy = 'size-desc'">
+            大→小
+          </button>
+          <button type="button" :class="{ active: sortBy === 'size-asc' }" @click="sortBy = 'size-asc'">
+            小→大
+          </button>
+          <button type="button" :class="{ active: sortBy === 'name' }" @click="sortBy = 'name'">
+            名称
+          </button>
+        </div>
+      </div>
 
-                <div class="card-body">
-                  <div class="card-name">{{ a.name }}</div>
-                  <div class="card-desc">{{ a.description }}</div>
-                  <div class="card-meta">
-                    <span v-if="a.dimensions" class="card-size">{{ formatShortSize(a.dimensions) }}</span>
-                    <span class="card-id">{{ a.identifier }}</span>
-                    <span v-if="a.unbound" class="unbound-tag">待绑定</span>
-                  </div>
-                </div>
+      <div class="tb-pop-footer">
+        <label class="tb-pop-check" title="仅显示已绑定游戏模板编号且可直接导出到 GIA 的模型">
+          <input id="ready-only" v-model="ready" type="checkbox" />仅可导出
+        </label>
+        <button v-if="hasAnyFilter" type="button" class="tb-pop-reset" @click="clearFilters">重置</button>
+      </div>
+    </div>
 
-                <div class="card-actions" @click.stop>
-                  <button
-                    v-if="!a.isCustom"
-                    type="button"
-                    class="card-act-btn"
-                    :class="{ favorited: favoriteSet.has(a.id) }"
-                    :title="favoriteSet.has(a.id) ? '取消收藏' : '收藏模型'"
-                    :aria-label="favoriteSet.has(a.id) ? '取消收藏' : '收藏模型'"
-                    @click="toggleFavorite(a.id)"
-                  >
-                    <StudioIcon :name="favoriteSet.has(a.id) ? 'starFilled' : 'star'" />
-                  </button>
-                  <button
-                    type="button"
-                    class="card-act-btn add-btn"
-                    title="添加到场景"
-                    aria-label="添加到场景"
-                    @click="handlePlace(a.id)"
-                  >
-                    <StudioIcon name="plus" />
-                  </button>
-                </div>
+    <div class="tb-body">
+      <!-- Pure visual-first virtualized gallery / compact list -->
+      <div
+        id="asset-list"
+        ref="list"
+        class="tb-viewport"
+        :data-layout="layout"
+        aria-label="可用模型"
+        @scroll.passive="onScroll"
+      >
+        <div v-if="rows.length" class="asset-spacer" :style="{ height: totalHeight + 'px' }">
+          <div class="tb-grid" :data-layout="layout" :style="gridStyle">
+            <div
+              v-for="a in visible"
+              :key="a.id"
+              class="asset-card tb-card"
+              :class="{ selected: selectedId === a.id }"
+              :data-asset-id="a.id"
+              :data-has-thumb="a.thumbUrl ? '1' : undefined"
+              draggable="true"
+              tabindex="0"
+              :title="[a.name, a.description, formatDims(a.dimensions), a.identifier, assetSource(a.id), '双击或拖入场景'].filter(Boolean).join('\n')"
+              @click="selectedId = a.id"
+              @dblclick="handlePlace(a.id)"
+              @keydown.enter.prevent="handlePlace(a.id)"
+              @dragstart="drag($event, a.id)"
+            >
+              <div class="tb-thumb">
+                <img
+                  v-if="a.thumbUrl || images.get(a.id)"
+                  :key="thumbnailRevision"
+                  :src="a.thumbUrl || images.get(a.id)"
+                  :alt="a.name"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <StudioIcon v-else :name="classFor(a.id)[1]" />
+              </div>
+
+              <span v-if="a.unbound" class="tb-unbound-dot" title="待绑定，暂不可直接导出" />
+
+              <!-- Grid mode: ultra-minimal bottom name overlay -->
+              <div v-if="layout === 'grid'" class="tb-caption">
+                <span>{{ a.name }}</span>
+              </div>
+
+              <!-- List mode: clean single-row text details -->
+              <div v-else class="tb-list-body">
+                <span class="tb-list-name">{{ a.name }}</span>
+                <span class="tb-list-desc">{{ a.description }}</span>
+                <span class="tb-list-meta">
+                  <span v-if="a.dimensions" class="card-size">{{ formatShortSize(a.dimensions) }}</span>
+                  <span class="card-id">{{ a.identifier }}</span>
+                </span>
+              </div>
+
+              <div class="card-actions" @click.stop>
+                <button
+                  v-if="!a.isCustom"
+                  type="button"
+                  class="card-act-btn"
+                  :class="{ favorited: favoriteSet.has(a.id) }"
+                  :title="favoriteSet.has(a.id) ? '取消收藏' : '收藏'"
+                  :aria-label="favoriteSet.has(a.id) ? '取消收藏' : '收藏'"
+                  @click="toggleFavorite(a.id)"
+                >
+                  <StudioIcon :name="favoriteSet.has(a.id) ? 'starFilled' : 'star'" />
+                </button>
+                <button
+                  type="button"
+                  class="card-act-btn add-btn"
+                  title="放入场景"
+                  aria-label="放入场景"
+                  @click="handlePlace(a.id)"
+                >
+                  <StudioIcon name="plus" />
+                </button>
               </div>
             </div>
           </div>
+        </div>
 
-          <div v-else class="toolbox-empty">
-            <p class="aside-note">
-              {{
-                tab === 'custom'
-                  ? '多选场景物件后点击组合，即可在这里复用。'
-                  : category === 'favorites'
-                    ? '还没有收藏的模型，点击卡片右上角星标即可收藏常用物件。'
-                    : category === 'recent'
-                      ? '还没有最近放置的记录，双击或拖入场景后会自动出现在这里。'
-                      : `在 ${currentCategoryLabel} 下没有找到匹配的资产。`
-              }}
-            </p>
-            <div class="empty-actions">
-              <button v-if="globalSearchCount > 0" class="primary" @click="category = 'all'; styleFilter = ''">
-                在全部模型中查看 ({{ globalSearchCount }} 项)
-              </button>
-              <button
-                v-if="tab === 'native' && ready && (category === 'cat:地块' || category === 'cat:生物模型')"
-                class="primary"
-                @click="ready = false"
-              >
-                显示待绑定资产
-              </button>
-              <button v-if="search || styleFilter || category !== 'all'" @click="clearFilters">
-                重置筛选
-              </button>
-            </div>
+        <div v-else class="tb-empty">
+          <p>
+            {{
+              tab === 'custom'
+                ? '暂无自定义组合'
+                : category === 'favorites'
+                  ? '暂无收藏模型'
+                  : category === 'recent'
+                    ? '暂无最近使用'
+                    : `在「${currentCategoryLabel}」下无匹配模型`
+            }}
+          </p>
+          <div class="empty-actions">
+            <button v-if="globalSearchCount > 0" class="primary" @click="category = 'all'; styleFilter = ''">
+              全库查看 ({{ globalSearchCount }})
+            </button>
+            <button
+              v-if="tab === 'native' && ready && (category === 'cat:地块' || category === 'cat:生物模型')"
+              class="primary"
+              @click="ready = false"
+            >
+              显示待绑定
+            </button>
+            <button v-if="hasAnyFilter" @click="clearFilters">重置筛选</button>
           </div>
         </div>
       </div>
 
-      <!-- Right: selected asset detail preview drawer -->
-      <aside v-if="showDetail && selectedRow" class="toolbox-detail" aria-label="选中模型详情">
-        <div class="detail-preview">
-          <img
-            v-if="selectedRow.thumbUrl || images.get(selectedRow.id)"
-            :key="thumbnailRevision"
-            :src="selectedRow.thumbUrl || images.get(selectedRow.id)"
-            :alt="selectedRow.name"
-          />
-          <StudioIcon v-else :name="classFor(selectedRow.id)[1]" />
-          <span v-if="selectedRow.unbound" class="detail-badge">待绑定</span>
+      <!-- Optional right detail preview (OFF by default) -->
+      <aside v-if="showDetail && selectedRow" class="tb-detail" aria-label="选中模型详情">
+        <div class="tb-detail-top">
+          <div class="tb-detail-preview">
+            <img
+              v-if="selectedRow.thumbUrl || images.get(selectedRow.id)"
+              :key="thumbnailRevision"
+              :src="selectedRow.thumbUrl || images.get(selectedRow.id)"
+              :alt="selectedRow.name"
+            />
+            <StudioIcon v-else :name="classFor(selectedRow.id)[1]" />
+            <span v-if="selectedRow.unbound" class="tb-unbound-dot" title="待绑定" />
+          </div>
+
+          <div class="tb-detail-info">
+            <div class="tb-detail-head">
+              <h3 :title="selectedRow.name">{{ selectedRow.name }}</h3>
+              <button
+                v-if="!selectedRow.isCustom"
+                type="button"
+                class="tb-detail-fav"
+                :class="{ favorited: favoriteSet.has(selectedRow.id) }"
+                :title="favoriteSet.has(selectedRow.id) ? '取消收藏' : '收藏'"
+                @click="toggleFavorite(selectedRow.id)"
+              >
+                <StudioIcon :name="favoriteSet.has(selectedRow.id) ? 'starFilled' : 'star'" />
+              </button>
+            </div>
+            <div class="tb-detail-meta">
+              <span v-if="selectedRow.dimensions">{{ formatDims(selectedRow.dimensions) }}</span>
+              <span>{{ selectedRow.identifier }}</span>
+              <span v-if="selectedRow.triangles">{{ selectedRow.triangles.toLocaleString() }} 面</span>
+            </div>
+            <button type="button" class="primary tb-detail-place" @click="handlePlace(selectedRow.id)">
+              <StudioIcon name="plus" />放入场景
+            </button>
+          </div>
         </div>
 
-        <div class="detail-head">
-          <h3 :title="selectedRow.name">{{ selectedRow.name }}</h3>
-          <button
-            v-if="!selectedRow.isCustom"
-            type="button"
-            class="detail-fav"
-            :class="{ favorited: favoriteSet.has(selectedRow.id) }"
-            :title="favoriteSet.has(selectedRow.id) ? '取消收藏' : '收藏模型'"
-            @click="toggleFavorite(selectedRow.id)"
-          >
-            <StudioIcon :name="favoriteSet.has(selectedRow.id) ? 'starFilled' : 'star'" />
-          </button>
-        </div>
+        <p class="tb-detail-desc">{{ selectedRow.description }}</p>
 
-        <p class="detail-desc">{{ selectedRow.description }}</p>
-
-        <dl class="detail-specs">
-          <div v-if="selectedRow.dimensions">
-            <dt>尺寸</dt>
-            <dd>{{ formatDims(selectedRow.dimensions) }}</dd>
-          </div>
-          <div>
-            <dt>编号</dt>
-            <dd>{{ selectedRow.identifier }}</dd>
-          </div>
-          <div>
-            <dt>分类</dt>
-            <dd>{{ selectedRow.category }}</dd>
-          </div>
-          <div v-if="selectedRow.triangles">
-            <dt>面数</dt>
-            <dd>{{ selectedRow.triangles.toLocaleString() }}</dd>
-          </div>
-        </dl>
-
-        <div v-if="selectedRow.tags.length" class="detail-tags">
+        <div v-if="selectedRow.tags.length" class="detail-tags tb-detail-tags">
           <button
             v-for="t in selectedRow.tags.slice(0, 6)"
             :key="t"
@@ -1027,13 +1053,558 @@ const currentCategoryLabel = computed(() => {
             {{ t }}
           </button>
         </div>
-
-        <div class="detail-actions">
-          <button type="button" class="primary" @click="handlePlace(selectedRow.id)">
-            <StudioIcon name="plus" />放入场景
-          </button>
-        </div>
       </aside>
     </div>
   </aside>
 </template>
+
+<style scoped>
+/* Unified compact top bar */
+.tb-bar {
+  height: 32px;
+  flex: 0 0 32px;
+  gap: 6px;
+  padding: 0 6px 0 8px;
+}
+
+.tb-tabs button {
+  padding-inline: 8px;
+  font-size: 11.5px;
+}
+
+.tb-badge {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--studio-hover);
+  color: var(--studio-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tb-cat-select {
+  height: 22px;
+  max-width: 112px;
+  padding: 0 5px;
+  font-size: 11px;
+  background: var(--studio-title);
+  border-color: var(--studio-hover);
+  color: var(--studio-secondary);
+  border-radius: 4px;
+}
+.tb-cat-select:hover,
+.tb-cat-select:focus {
+  border-color: var(--studio-line);
+  color: var(--studio-text);
+}
+
+.tb-pill {
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  gap: 3px;
+  border-radius: 99px;
+  font-size: 10.5px;
+  background: var(--studio-selected);
+  border: 1px solid color-mix(in srgb, var(--studio-accent) 55%, transparent);
+  color: var(--studio-accent);
+}
+.tb-pill svg {
+  width: 10px;
+  height: 10px;
+}
+.tb-pill-accent {
+  background: transparent;
+}
+
+.tb-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tb-search {
+  height: 22px;
+  width: clamp(104px, 16cqi, 180px);
+  padding: 0 6px;
+  gap: 4px;
+  border-color: var(--studio-hover);
+  transition: width 150ms var(--studio-motion-out), border-color 120ms ease;
+}
+.tb-search:focus-within {
+  width: clamp(140px, 24cqi, 240px);
+  border-color: var(--studio-accent);
+}
+.tb-search input {
+  font-size: 11.5px;
+}
+.tb-search svg {
+  width: 12px;
+  height: 12px;
+}
+
+.tb-icon-btn {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 3px;
+  color: var(--studio-secondary);
+}
+.tb-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.tb-icon-btn.has-dot::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--studio-accent);
+}
+
+.tb-count {
+  font-size: 10.5px;
+  color: var(--studio-muted);
+  font-variant-numeric: tabular-nums;
+  padding: 0 3px;
+  white-space: nowrap;
+}
+
+/* Floating filter popover */
+.tb-filter-popover {
+  width: 268px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tb-filter-popover:not(:popover-open) {
+  display: none;
+}
+.tb-pop-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.tb-pop-title {
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--studio-muted);
+  letter-spacing: 0.03em;
+}
+.tb-pop-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tb-chip {
+  width: auto;
+  min-height: 22px;
+  padding: 1px 7px;
+  border-radius: 99px;
+  font-size: 11px;
+  gap: 4px;
+  border: 1px solid var(--studio-hover);
+  background: var(--studio-tabs);
+  color: var(--studio-secondary);
+}
+.tb-chip small {
+  font-size: 9.5px;
+  color: var(--studio-muted);
+  font-variant-numeric: tabular-nums;
+}
+.tb-chip:hover {
+  border-color: var(--studio-line);
+  background: var(--studio-hover);
+}
+.tb-chip.active {
+  border-color: var(--studio-accent);
+  background: var(--studio-selected);
+  color: var(--studio-accent);
+}
+.tb-chip.active small {
+  color: var(--studio-accent);
+  opacity: 0.85;
+}
+.tb-pop-sort {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.tb-pop-sort button {
+  min-height: 24px;
+  padding: 2px 4px;
+  justify-content: center;
+  font-size: 11px;
+  border: 1px solid var(--studio-hover);
+  background: var(--studio-tabs);
+  color: var(--studio-secondary);
+}
+.tb-pop-sort button.active {
+  border-color: var(--studio-accent);
+  background: var(--studio-selected);
+  color: var(--studio-accent);
+}
+.tb-pop-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  border-top: 1px solid var(--studio-hover);
+}
+.tb-pop-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--studio-secondary);
+  cursor: pointer;
+}
+.tb-pop-reset {
+  width: auto;
+  min-height: 22px;
+  padding: 1px 8px;
+  font-size: 11px;
+  color: var(--studio-accent);
+}
+
+/* Main visual body */
+.tb-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.tb-viewport {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 8px;
+  position: relative;
+}
+
+.tb-grid {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: 6px;
+  will-change: transform;
+}
+.tb-grid[data-layout="list"] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+/* Visual-first gallery tile (Grid mode) */
+.tb-card {
+  position: relative;
+  min-width: 0;
+  height: 84px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--studio-hover) 90%, transparent);
+  background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.06), transparent 72%), var(--studio-title);
+  overflow: hidden;
+  cursor: grab;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+.tb-card:hover {
+  border-color: var(--studio-line);
+  background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.1), transparent 72%), var(--studio-tabs);
+}
+.tb-card.selected {
+  border-color: var(--studio-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--studio-accent) 40%, transparent);
+}
+.tb-card:focus-visible {
+  outline: none;
+  border-color: var(--studio-accent);
+}
+
+.tb-thumb {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--studio-muted);
+}
+.tb-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 3px 5px 17px;
+  object-fit: contain;
+  pointer-events: none;
+  transition: transform 160ms var(--studio-motion-out);
+}
+.tb-card:hover .tb-thumb img {
+  transform: scale(1.06);
+}
+.tb-thumb svg {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 10px;
+}
+
+.tb-unbound-dot {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--studio-accent);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.tb-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 10px 6px 3px;
+  background: linear-gradient(to top, rgba(20, 20, 24, 0.9) 0%, rgba(20, 20, 24, 0.45) 58%, transparent 100%);
+  pointer-events: none;
+}
+.tb-caption span {
+  display: block;
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--studio-secondary);
+  opacity: 0.86;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tb-card:hover .tb-caption span,
+.tb-card.selected .tb-caption span {
+  color: var(--studio-text);
+  opacity: 1;
+}
+
+/* Compact List Mode overrides */
+.tb-grid[data-layout="list"] .tb-card {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 3px 6px 3px 4px;
+  border-radius: 4px;
+  background: var(--studio-panel);
+  border-color: transparent;
+}
+.tb-grid[data-layout="list"] .tb-card:nth-child(even) {
+  background: color-mix(in srgb, var(--studio-bg) 45%, var(--studio-panel));
+}
+.tb-grid[data-layout="list"] .tb-card:hover {
+  background: var(--studio-hover);
+  border-color: var(--studio-line);
+}
+.tb-grid[data-layout="list"] .tb-card.selected {
+  background: color-mix(in srgb, var(--studio-selected) 65%, var(--studio-panel));
+  border-color: var(--studio-accent);
+  box-shadow: none;
+}
+.tb-grid[data-layout="list"] .tb-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 3px;
+  background: var(--studio-title);
+}
+.tb-grid[data-layout="list"] .tb-thumb img {
+  padding: 2px;
+}
+.tb-grid[data-layout="list"] .tb-thumb svg {
+  width: 16px;
+  height: 16px;
+  margin-bottom: 0;
+}
+.tb-grid[data-layout="list"] .tb-unbound-dot {
+  top: 4px;
+  left: 4px;
+}
+.tb-list-body {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(84px, 150px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.tb-list-name,
+.tb-list-desc {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tb-list-name {
+  font-size: 11.5px;
+  color: var(--studio-text);
+}
+.tb-list-desc {
+  font-size: 10.5px;
+  color: var(--studio-muted);
+}
+.tb-list-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tb-grid[data-layout="list"] .card-actions {
+  position: static;
+  opacity: 1;
+}
+.tb-grid[data-layout="list"] .card-act-btn.add-btn {
+  opacity: 1;
+}
+
+/* Empty state */
+.tb-empty {
+  height: 100%;
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--studio-muted);
+  font-size: 11.5px;
+}
+
+/* Optional right detail preview (collapsed by default) */
+.tb-detail {
+  flex: 0 0 264px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 9px;
+  background: var(--studio-tabs);
+  border-left: 1px solid var(--studio-hover);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tb-detail-top {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.tb-detail-preview {
+  position: relative;
+  flex: 0 0 68px;
+  height: 68px;
+  border-radius: 5px;
+  background: radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.07), transparent 74%), var(--studio-title);
+  border: 1px solid var(--studio-hover);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.tb-detail-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 3px;
+}
+.tb-detail-preview svg {
+  width: 24px;
+  height: 24px;
+  color: var(--studio-muted);
+}
+.tb-detail-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.tb-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tb-detail-head h3 {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.25;
+  font-weight: 650;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tb-detail-fav {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 3px;
+  color: var(--studio-muted);
+}
+.tb-detail-fav.favorited {
+  color: var(--studio-accent);
+}
+.tb-detail-fav svg {
+  width: 12px;
+  height: 12px;
+}
+.tb-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font-size: 10px;
+  color: var(--studio-muted);
+  font-variant-numeric: tabular-nums;
+}
+.tb-detail-place {
+  margin-top: auto;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+  align-self: flex-start;
+}
+.tb-detail-place svg {
+  width: 12px;
+  height: 12px;
+}
+.tb-detail-desc {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--studio-secondary);
+}
+.tb-detail-tags {
+  padding-bottom: 2px;
+}
+
+@container (max-width: 660px) {
+  .tb-bar h2,
+  .tb-count {
+    display: none;
+  }
+  .tb-detail {
+    display: none;
+  }
+}
+@container (max-width: 480px) {
+  .tb-search kbd,
+  .tb-pill {
+    display: none;
+  }
+  .tb-list-body {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .tb-list-desc {
+    display: none;
+  }
+}
+</style>

@@ -204,13 +204,50 @@ TOOLS.extend([
         targetRevision=dict(type='integer',description='目标历史 revision（优先于 steps）'),
         steps=dict(type='integer',minimum=1,maximum=20,default=1,description='向前回退步数，默认 1'),
     )),
-    tool('scene_validate','对当前工程或传入工程展开组合，检查静态单位，剪切，预算，未绑定编号以及 AABB 悬空，沉地与重度穿插诊断。',dict(project=dict(type='object')))
+    tool('scene_validate','对当前工程或传入工程展开组合，检查静态单位，剪切，预算，未绑定编号以及 AABB 悬空，沉地与重度穿插诊断。',dict(project=dict(type='object'))),
+    tool('vfx_search','搜索千星奇域 VFX 特效库，支持按关键词，官方标签（中文名或ID），来源分组，循环类型，最大负荷上限与排序方式筛选。返回 total 和匹配列表（含 id，effectName，name，isLoop，duration，loadCost，memoryCost，tags）。',dict(
+        query=dict(type='string',description='关键词（中文名，ID，Beyd_Eff_ 内部名或标签）'),
+        tags=dict(type='array',items=dict(type=['integer','string']),maxItems=20,description='官方标签 ID 或中文标签名列表'),
+        tagMode=dict(type='string',enum=['all','any'],default='all',description='多标签匹配模式：all=同时满足，any=任一满足'),
+        sourceGroup=dict(type='string',description='特效来源分组名称'),
+        loopMode=dict(type='string',enum=['all','loop','once'],default='all',description='循环过滤：all/loop/once'),
+        readyOnly=dict(type='boolean',default=True,description='仅返回已解包可实时预览的特效'),
+        maxLoadCost=dict(type='number',minimum=0,maximum=100000,description='最大负荷上限过滤'),
+        sort=dict(type='string',enum=['ready_id','id','name','duration','loadCost','loadCostAsc'],default='ready_id'),
+        limit=dict(type='integer',minimum=1,maximum=100,default=30),
+        offset=dict(type='integer',minimum=0,maximum=10000,default=0),
+    )),
+    tool('vfx_inspect','按特效数字 ID 或内部名（Beyd_Eff_*）查询千星 VFX 详细属性（时长，循环，负荷，内存，缩放建议与标签）。传 includeThumbnails=true 可附带官方缩略图（最多 6 张）供视觉核验。',dict(
+        ids=dict(type='array',minItems=1,maxItems=20,items=dict(type=['integer','string'])),
+        id=dict(type=['integer','string']),
+        includeThumbnails=dict(type='boolean',default=False),
+    )),
+    tool('vfx_queue','管理千星 VFX 导出队列或直接导出特效 .gia / 发送锚点到主场景编辑器。action 支持 get（查看队列与总负荷），add（追加特效条目），replace（覆盖队列），clear（清空），export（导出 GIA+ZIP），send_to_scene（将队列作为特效锚点写入当前场景）。',dict(
+        action=dict(type='string',enum=['get','add','replace','clear','export','send_to_scene']),
+        items=dict(type='array',maxItems=200,items=dict(
+            type='object',
+            additionalProperties=False,
+            properties=dict(
+                id=dict(type=['integer','string']),
+                effectName=dict(type='string'),
+                name=dict(type='string'),
+                position=VEC3,
+                rotation=VEC3,
+                scale=VEC3,
+            ),
+        )),
+        packageName=dict(type='string',description='export 时的导出包名'),
+        showMarker=dict(type='boolean',default=False,description='export 或 send_to_scene 时锚点方块是否可见'),
+        sceneId=dict(type='string',description='send_to_scene 时的目标场景 ID'),
+    ),['action']),
 ])
 TOOLS.extend(VIEWPORT_TOOLS)
 for entry in TOOLS:
     schema = entry['inputSchema']
     schema['additionalProperties'] = False
     if entry['name']=='catalog_inspect':
+        schema['minProperties'] = 1
+    elif entry['name']=='vfx_inspect':
         schema['minProperties'] = 1
     elif entry['name']=='scene_patch':
         schema['minProperties'] = 2
@@ -260,7 +297,7 @@ def http_config(url):
 
 _READ_ONLY_POSTS = {
     '/api/catalog/inspect', '/api/project/query', '/api/project/validate',
-    '/api/viewport/viewport_get', '/api/viewport/viewport_pick',
+    '/api/viewport/viewport_get', '/api/viewport/viewport_pick', '/api/vfx/inspect',
 }
 
 
@@ -390,6 +427,94 @@ def invoke(name,args):
         return api('/api/export',args,name)
     if name=='asset_recipes':
         return api('/api/ai/asset',dict(idea=args['idea'],mode='offline',allowPrimitives=args.get('allowPrimitives',False)),name)
+    if name=='vfx_search':
+        params = dict(
+            q=args.get('query', ''),
+            group=args.get('sourceGroup', ''),
+            loop=args.get('loopMode', 'all'),
+            readyOnly=str(args.get('readyOnly', True)).lower(),
+            tagMode=args.get('tagMode', 'all'),
+            sort=args.get('sort', 'ready_id'),
+            limit=min(100, args.get('limit', 30)),
+            offset=max(0, args.get('offset', 0)),
+        )
+        raw_tags = args.get('tags') or []
+        t_ids = [str(t) for t in raw_tags if isinstance(t, int) or (isinstance(t, str) and t.strip().isdigit())]
+        t_names = [str(t).strip() for t in raw_tags if isinstance(t, str) and t.strip() and not t.strip().isdigit()]
+        if t_ids:
+            params['tags'] = ','.join(t_ids)
+        if t_names:
+            params['tagNames'] = ','.join(t_names)
+        if 'maxLoadCost' in args:
+            params['maxLoadCost'] = str(args['maxLoadCost'])
+        return api('/api/vfx/catalog?' + urllib.parse.urlencode(params), tool_name=name)
+    if name=='vfx_inspect':
+        ids = args.get('ids', [args.get('id')])
+        return api('/api/vfx/inspect', dict(ids=ids, includeThumbnails=bool(args.get('includeThumbnails', False))), name)
+    if name=='vfx_queue':
+        action = args['action']
+        if action == 'get':
+            return api('/api/vfx/queue', tool_name=name)
+        if action == 'clear':
+            return api('/api/vfx/queue', dict(items=[]), name)
+        if action in ('add', 'replace'):
+            incoming = args.get('items') or []
+            if not incoming:
+                raise ValueError(f'{action} 需要提供 items 列表')
+            # Resolve missing effectName/id via vfx_inspect
+            lookups = [x for x in (it.get('id') if it.get('id') is not None else it.get('effectName') for it in incoming) if x is not None]
+            meta_items = []
+            for start in range(0, len(lookups), 20):
+                meta_items.extend(api('/api/vfx/inspect', dict(ids=lookups[start:start + 20]), name).get('items', []))
+            by_id = {m['id']: m for m in meta_items if 'id' in m}
+            by_name = {m['effectName']: m for m in meta_items if 'effectName' in m}
+            built = []
+            for idx, it in enumerate(incoming):
+                m = None
+                if it.get('id') is not None and str(it['id']).lstrip('#').isdigit():
+                    m = by_id.get(int(str(it['id']).lstrip('#')))
+                if m is None and it.get('effectName'):
+                    m = by_name.get(str(it['effectName']).strip())
+                eid = int(str(it['id']).lstrip('#')) if it.get('id') is not None and str(it['id']).lstrip('#').isdigit() else (m['id'] if m else None)
+                ename = str(it.get('effectName') or (m['effectName'] if m else '') or (f'Effect_{eid}' if eid else '')).strip()
+                if not eid or not ename:
+                    raise ValueError(f'第 {idx + 1} 项缺少有效特效 ID 或内部名')
+                built.append(dict(
+                    uid=f'mcp_{int(time.time() * 1000)}_{idx}',
+                    id=eid,
+                    effectName=ename,
+                    name=str(it.get('name') or (m['name'] if m else ename)),
+                    position=it.get('position', [0, 0, 0]),
+                    rotation=it.get('rotation', [0, 0, 0]),
+                    scale=it.get('scale', [1, 1, 1]),
+                ))
+            if action == 'add':
+                cur = api('/api/vfx/queue', tool_name=name).get('queue', [])
+                existing = [dict(uid=r['uid'], id=r['id'], effectName=r['effectName'], name=r['name'],
+                                 position=r['position'], rotation=r['rotation'], scale=r['scale']) for r in cur]
+                built = existing + built
+            return api('/api/vfx/queue', dict(items=built), name)
+        if action == 'export':
+            items = args.get('items')
+            if not items:
+                items = api('/api/vfx/queue', tool_name=name).get('queue', [])
+            if not items:
+                raise ValueError('特效队列为空，请先 add 或直接传入 items')
+            return api('/api/gia/export', dict(
+                items=items,
+                packageName=args.get('packageName', 'MiliastraVFX'),
+                showMarker=bool(args.get('showMarker', False)),
+            ), name)
+        if action == 'send_to_scene':
+            items = args.get('items')
+            if not items:
+                items = api('/api/vfx/queue', tool_name=name).get('queue', [])
+            if not items:
+                raise ValueError('特效队列为空，请先 add 或直接传入 items')
+            payload = dict(items=items, showMarker=bool(args.get('showMarker', True)))
+            if args.get('sceneId'):
+                payload['sceneId'] = args['sceneId']
+            return api('/api/vfx/send-to-scene', payload, name)
     routes = {
         'scene_patch':'/api/project/patch',
         'scene_query':'/api/project/query',
@@ -426,6 +551,12 @@ def validate_tool(name,args):
         ids=args.get('assetIds',[args.get('assetId')])
         if not 1<=len(ids)<=50 or any(type(i) not in (int,str) for i in ids):
             raise ValueError('请提供 1-50 个资产或模板编号')
+    if name=='vfx_inspect':
+        if 'ids' not in args and 'id' not in args:
+            raise ValueError('请提供 id 或 ids')
+        ids=args.get('ids',[args.get('id')])
+        if not 1<=len(ids)<=20 or any(type(i) not in (int,str) for i in ids):
+            raise ValueError('请提供 1-20 个特效 ID 或内部名')
     if name=='scene_manage':
         if args['action'] in ('activate','close') and not args.get('sceneId'):
             raise ValueError(f"{args['action']} 需要提供 sceneId")
@@ -499,7 +630,7 @@ def dispatch(message):
         try:
             result = invoke(name,args)
             image = result.pop('jpeg', None) if name=='viewport_capture' else None
-            thumbs = result.pop('thumbnails', None) if name=='catalog_inspect' else None
+            thumbs = result.pop('thumbnails', None) if name in ('catalog_inspect', 'vfx_inspect') else None
             content = [dict(type='text',text=json.dumps(result,ensure_ascii=False))]
             if image:
                 content.append(dict(type='image',mimeType='image/jpeg',data=image))

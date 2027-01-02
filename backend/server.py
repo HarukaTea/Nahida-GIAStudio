@@ -298,17 +298,27 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/vfx/catalog':
             raw_tags = qs.get('tags', [''])[0]
             tag_ids = [int(t) for t in raw_tags.split(',') if t.strip().isdigit()] if raw_tags else []
+            raw_tag_names = qs.get('tagNames', [''])[0]
+            tag_names = [t.strip() for t in raw_tag_names.split(',') if t.strip()] if raw_tag_names else []
+            raw_max_load = qs.get('maxLoadCost', [''])[0]
+            max_load_cost = float(raw_max_load) if raw_max_load else None
             return self.json(app.vfx_library.search(
                 q=qs.get('q', [''])[0],
                 tag_ids=tag_ids,
+                tag_names=tag_names,
+                tag_mode=qs.get('tagMode', ['all'])[0],
                 source_group=qs.get('group', [''])[0],
                 loop_mode=qs.get('loop', ['all'])[0],
                 ready_only=qs.get('readyOnly', ['false'])[0].lower() == 'true',
                 fav_only=qs.get('favOnly', ['false'])[0].lower() == 'true',
+                recent_only=qs.get('recentOnly', ['false'])[0].lower() == 'true',
+                max_load_cost=max_load_cost,
                 sort=qs.get('sort', ['ready_id'])[0],
                 offset=int(qs.get('offset', ['0'])[0]),
                 limit=int(qs.get('limit', ['80'])[0]),
             ))
+        if path=='/api/vfx/queue':
+            return self.json({'ok': True, **app.vfx_library.queue_summary(), 'giaStatus': gia_vfx_status(app.data_dir)})
         if path.startswith('/api/vfx/effect/'):
             en = path[len('/api/vfx/effect/'):].strip('/')
             lib = app.vfx_library
@@ -581,9 +591,43 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/vfx/recent':
             en = str(data.get('effectName') or '').strip()
             return self.json({'ok': True, 'recent': app.vfx_library.push_recent(en)})
+        if path=='/api/vfx/inspect':
+            ids = data.get('ids', [data.get('id')]) if ('ids' in data or 'id' in data) else []
+            if not isinstance(ids, list) or not 1 <= len(ids) <= 20:
+                raise ValueError('请提供 1-20 个特效 ID 或内部名')
+            return self.json(app.vfx_library.inspect(ids, include_thumbnails=bool(data.get('includeThumbnails', False))))
         if path=='/api/vfx/queue':
             items = data.get('items')
-            return self.json({'ok': True, 'queue': app.vfx_library.set_queue(items)})
+            saved = app.vfx_library.set_queue(items)
+            return self.json({'ok': True, 'queue': saved, **{k: v for k, v in app.vfx_library.queue_summary().items() if k != 'queue'}})
+        if path=='/api/vfx/send-to-scene':
+            raw_items = data.get('items') or []
+            if not isinstance(raw_items, list) or not raw_items:
+                raise ValueError('请提供至少一个要发送到场景的特效')
+            show_marker = bool(data.get('showMarker', True))
+            layer = str(data.get('layer') or '特效').strip() or '特效'
+            scene_id = data.get('sceneId')
+            from core.vfx_library import normalize_vfx_item
+            from core.gia_vfx import ANCHOR_TEMPLATE_ID
+            add_nodes = []
+            for idx, raw_item in enumerate(raw_items[:200]):
+                meta = app.vfx_library.by_name.get(str(raw_item.get('effectName') or '').strip()) if isinstance(raw_item, dict) else None
+                it = normalize_vfx_item(raw_item, meta)
+                add_nodes.append({
+                    'assetId': str(ANCHOR_TEMPLATE_ID),
+                    'name': f"VFX_{it['id']}_{it['name']}"[:120],
+                    'layer': layer,
+                    'position': it['position'],
+                    'rotation': it['rotation'],
+                    'scale': it['scale'],
+                    'collision': False,
+                    'climb': False,
+                    'modelVisible': show_marker,
+                })
+            state = app.store.get(scene_id)
+            res = app.store.patch({'addNodes': add_nodes}, state['revision'], scene_id=scene_id, source='vfx')
+            app.notify_sync()
+            return self.json({'ok': True, 'addedCount': len(add_nodes), 'sceneId': res.get('sceneId') or scene_id or app.store.active_id, 'revision': res['revision']})
         if path=='/api/gia/export':
             items = data.get('items') or []
             pkg_name = str(data.get('packageName') or 'MiliastraVFX')

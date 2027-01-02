@@ -91,10 +91,13 @@ export const vfxApi = {
   catalog: async (params: {
     q?: string
     tags?: number[]
+    tagMode?: 'all' | 'any'
     group?: string
     loop?: 'all' | 'loop' | 'once'
     readyOnly?: boolean
     favOnly?: boolean
+    recentOnly?: boolean
+    maxLoadCost?: number | null
     sort?: string
     offset?: number
     limit?: number
@@ -102,10 +105,13 @@ export const vfxApi = {
     const qs = new URLSearchParams()
     if (params.q) qs.set('q', params.q)
     if (params.tags?.length) qs.set('tags', params.tags.join(','))
+    if (params.tagMode && params.tagMode !== 'all') qs.set('tagMode', params.tagMode)
     if (params.group) qs.set('group', params.group)
     if (params.loop && params.loop !== 'all') qs.set('loop', params.loop)
     if (params.readyOnly) qs.set('readyOnly', 'true')
     if (params.favOnly) qs.set('favOnly', 'true')
+    if (params.recentOnly) qs.set('recentOnly', 'true')
+    if (params.maxLoadCost != null && params.maxLoadCost > 0) qs.set('maxLoadCost', String(params.maxLoadCost))
     if (params.sort) qs.set('sort', params.sort)
     if (params.offset) qs.set('offset', String(params.offset))
     if (params.limit) qs.set('limit', String(params.limit))
@@ -157,5 +163,10 @@ export const vfxApi = {
     req<{ ok: boolean; giaStatus: GiaStatus }>('/api/gia/calibrate', {
       method: 'POST',
       body: JSON.stringify({ effectId, fileBase64 }),
+    }),
+  sendToScene: (payload: { items: VfxQueueItem[]; showMarker?: boolean; layer?: string; sceneId?: string }) =>
+    req<{ ok: boolean; addedCount: number; sceneId: string; revision: number }>('/api/vfx/send-to-scene', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 }

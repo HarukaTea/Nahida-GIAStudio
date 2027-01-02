@@ -110,7 +110,7 @@ small, kbd { font-size: 10px; color: var(--studio-muted); }
 .studio-menu { position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 164px; max-height: 80dvh; border: 1px solid var(--studio-line); color: var(--studio-text); background: var(--studio-panel); box-shadow: 0 6px 18px #0005; }
 .studio-menu button { width: 100%; justify-content: flex-start; min-height: 26px; }
 .studio-menu hr { border: 0; border-top: 1px solid var(--studio-line); margin: 3px; }
-.workspace { position: relative; display: flex; overflow: hidden; min-height: 0; --toolbox-height: clamp(220px, 36%, 320px); --scene-width: clamp(284px, 22vw, 360px); --explorer-height: 42%; }
+.workspace { position: relative; display: flex; overflow: hidden; min-height: 0; --toolbox-height: clamp(144px, 20%, 192px); --scene-width: clamp(284px, 22vw, 360px); --explorer-height: 42%; }
 .panel, .center-column, #scene-panel, .viewport-wrap { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .panel, #scene-panel { background: var(--studio-panel); }
 #toolbox-panel { flex: 0 0 var(--toolbox-height); max-height: 75%; container-type: inline-size; }

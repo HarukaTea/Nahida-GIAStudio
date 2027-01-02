@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import StudioIcon from '../components/StudioIcon.vue'
-import type { IconName } from '../icons/icons'
 
 interface HomeStatus {
   tool: string
@@ -17,61 +16,26 @@ interface HomeStatus {
     readyEffects: number
     available: boolean
   }
-  vfxGameVersion?: string
-}
-
-interface HomeTool {
-  href: string
-  icon: IconName
-  name: string
-  description: string
-  badge: string
-  delay: number
 }
 
 const status = ref<HomeStatus | null>(null)
 
-const tools = computed<HomeTool[]>(() => {
-  const modelStatus = status.value?.catalogStatus
-  const modelBadge = modelStatus
-    ? modelStatus.libraryAvailable
-      ? `${modelStatus.total.toLocaleString()} 个场景模型`
-      : '等待安装模型库'
-    : '三维搭建与导出'
+const versionText = computed(() => {
+  const v = status.value?.version?.trim()
+  if (!v) return ''
+  return v.startsWith('v') ? v : `v${v}`
+})
 
-  const vfxStats = status.value?.vfxStats
-  const vfxBadge = vfxStats
-    ? vfxStats.available
-      ? `${vfxStats.readyEffects}/${vfxStats.totalEffects} 实时特效`
-      : '等待安装特效库 (65.5 MB)'
-    : '千星实时粒子渲染'
+const modelStat = computed(() => {
+  const s = status.value?.catalogStatus
+  if (!s) return '3D'
+  return s.libraryAvailable ? `${s.total.toLocaleString()} 模型` : '待安装'
+})
 
-  return [
-    {
-      href: '/editor',
-      icon: 'meshpart',
-      name: '场景编辑器',
-      description: '三维搭建、外观材质、MCP 协作与 GIA / GLB 导出',
-      badge: modelBadge,
-      delay: 3,
-    },
-    {
-      href: '/vfx',
-      icon: 'sparkles',
-      name: 'VFX 特效预览',
-      description: '千星实时特效 3D 预览、粒子材质检视与 GIA 导出',
-      badge: vfxBadge,
-      delay: 4,
-    },
-    {
-      href: '/guide',
-      icon: 'book',
-      name: 'MCP 与地编教程',
-      description: '外部 AI 接入指南、需求卡与九阶段搭建规范',
-      badge: '18 项 MCP 工具',
-      delay: 4,
-    },
-  ]
+const vfxStat = computed(() => {
+  const s = status.value?.vfxStats
+  if (!s) return '3D'
+  return s.available ? `${s.readyEffects.toLocaleString()} 特效` : '待安装'
 })
 
 onMounted(async () => {
@@ -79,44 +43,134 @@ onMounted(async () => {
     const res = await fetch('/api/home', { headers: { 'X-NahidaGIAStudio': '1' } })
     if (res.ok) status.value = (await res.json()) as HomeStatus
   } catch {
-    // 离线或服务初始化时仍允许正常展示入口卡片
+    // Allow entry cards when offline or initializing.
   }
 })
 </script>
 
 <template>
-  <div class="home-container">
-    <div class="home-hero">
-      <div class="home-avatar-wrap home-avatar-float">
-        <img src="/favicon.png" alt="NahidaGIAStudio 图标" class="home-avatar" />
+  <main class="home-shell">
+    <div class="home-ambient" aria-hidden="true">
+      <span class="ambient-orb orb-gold" />
+      <span class="ambient-orb orb-jade" />
+    </div>
+
+    <header class="home-brand home-anim home-anim-1">
+      <div class="brand-avatar-ring">
+        <img src="/favicon.png" alt="NahidaGIAStudio" class="brand-avatar" />
       </div>
-      <h1 class="home-title home-anim home-anim-delay-1">
-        {{ status?.displayName || 'NahidaGIAStudio' }}
-      </h1>
-      <p class="home-subtitle home-anim home-anim-delay-2">选择你要进入的功能</p>
-    </div>
+      <div class="brand-text">
+        <h1 class="brand-title">{{ status?.displayName || 'NahidaGIAStudio' }}</h1>
+        <span v-if="versionText" class="brand-ver">{{ versionText }}</span>
+      </div>
+    </header>
 
-    <div class="home-buttons">
-      <a
-        v-for="tool in tools"
-        :key="tool.href"
-        :href="tool.href"
-        class="home-card home-anim"
-        :class="'home-anim-delay-' + tool.delay"
-      >
-        <span class="card-icon"><StudioIcon :name="tool.icon" /></span>
-        <span class="card-name">{{ tool.name }}</span>
-        <span class="card-desc">{{ tool.description }}</span>
-        <span class="card-badge">{{ tool.badge }}</span>
+    <nav class="home-stage" aria-label="选择你要进入的功能">
+      <!-- Card 1: Scene Editor -->
+      <a href="/editor" class="studio-portal portal-scene home-anim home-anim-2">
+        <div class="portal-visual" aria-hidden="true">
+          <svg class="portal-art" viewBox="0 0 320 150" fill="none">
+            <!-- Subtle isometric floor grid -->
+            <g stroke="currentColor" stroke-opacity="0.14" stroke-width="1">
+              <path d="M40 112 L160 64 L280 112 L160 144 Z" />
+              <path d="M80 96 L200 133 M120 80 L240 122 M240 96 L120 133 M200 80 L80 122" />
+            </g>
+            <!-- Wireframe architectural blocks -->
+            <g class="art-float-slow">
+              <path d="M160 28 L212 52 L160 76 L108 52 Z" fill="url(#sceneTop)" stroke="#f6c86d" stroke-opacity="0.7" stroke-width="1.2" />
+              <path d="M108 52 L160 76 L160 118 L108 94 Z" fill="url(#sceneLeft)" stroke="#f6c86d" stroke-opacity="0.4" stroke-width="1.1" />
+              <path d="M212 52 L160 76 L160 118 L212 94 Z" fill="url(#sceneRight)" stroke="#f6c86d" stroke-opacity="0.5" stroke-width="1.1" />
+            </g>
+            <!-- Floating accent block -->
+            <g class="art-float-fast">
+              <path d="M228 42 L252 53 L228 64 L204 53 Z" fill="#f6c86d" fill-opacity="0.22" stroke="#f6c86d" stroke-opacity="0.65" stroke-width="1" />
+              <path d="M204 53 L228 64 L228 84 L204 73 Z" fill="#f6c86d" fill-opacity="0.08" stroke="#f6c86d" stroke-opacity="0.35" stroke-width="1" />
+              <path d="M252 53 L228 64 L228 84 L252 73 Z" fill="#f6c86d" fill-opacity="0.14" stroke="#f6c86d" stroke-opacity="0.45" stroke-width="1" />
+            </g>
+            <!-- Axis hints -->
+            <circle cx="96" cy="108" r="2.5" fill="#f6c86d" fill-opacity="0.65" />
+            <circle cx="224" cy="108" r="2" fill="#8fd694" fill-opacity="0.55" />
+            <defs>
+              <linearGradient id="sceneTop" x1="108" y1="28" x2="212" y2="76" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#f6c86d" stop-opacity="0.34" />
+                <stop offset="1" stop-color="#f6c86d" stop-opacity="0.08" />
+              </linearGradient>
+              <linearGradient id="sceneLeft" x1="108" y1="52" x2="160" y2="118" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#f6c86d" stop-opacity="0.14" />
+                <stop offset="1" stop-color="#f6c86d" stop-opacity="0.02" />
+              </linearGradient>
+              <linearGradient id="sceneRight" x1="212" y1="52" x2="160" y2="118" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#f6c86d" stop-opacity="0.22" />
+                <stop offset="1" stop-color="#f6c86d" stop-opacity="0.04" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+
+        <div class="portal-bar">
+          <div class="portal-ident">
+            <span class="portal-icon"><StudioIcon name="meshpart" /></span>
+            <span class="portal-name">场景编辑器</span>
+          </div>
+          <div class="portal-tail">
+            <span class="portal-stat">{{ modelStat }}</span>
+            <span class="portal-arrow" aria-hidden="true">
+              <StudioIcon name="chevronRight" />
+            </span>
+          </div>
+        </div>
       </a>
-    </div>
 
-    <footer class="home-footer home-anim home-anim-delay-4">
-      <span>{{ status?.displayName || 'NahidaGIAStudio' }}</span>
-      <span v-if="status?.version">{{
-        status.version.startsWith('v') ? status.version : 'v' + status.version
-      }}</span>
-      <span>千星奇域场景与特效工作台</span>
-    </footer>
-  </div>
+      <!-- Card 2: VFX Preview -->
+      <a href="/vfx" class="studio-portal portal-vfx home-anim home-anim-3">
+        <div class="portal-visual" aria-hidden="true">
+          <svg class="portal-art" viewBox="0 0 320 150" fill="none">
+            <!-- Orbital energy rings -->
+            <g class="art-orbit">
+              <ellipse cx="160" cy="78" rx="76" ry="26" stroke="url(#vfxRing)" stroke-width="1.3" transform="rotate(-14 160 78)" />
+              <ellipse cx="160" cy="78" rx="54" ry="18" stroke="#f6c86d" stroke-opacity="0.32" stroke-width="1" stroke-dasharray="4 5" transform="rotate(18 160 78)" />
+            </g>
+            <!-- Core star -->
+            <g class="art-float-slow">
+              <circle cx="160" cy="76" r="24" fill="url(#vfxCore)" />
+              <path d="M160 44 L165.5 69.5 L191 75 L165.5 80.5 L160 106 L154.5 80.5 L129 75 L154.5 69.5 Z" fill="#f6c86d" fill-opacity="0.82" />
+              <circle cx="160" cy="75" r="5" fill="#fff7e2" />
+            </g>
+            <!-- Floating particles -->
+            <g class="art-float-fast">
+              <circle cx="106" cy="54" r="3" fill="#8fd694" fill-opacity="0.8" />
+              <circle cx="222" cy="52" r="2.5" fill="#f6c86d" fill-opacity="0.85" />
+              <circle cx="206" cy="108" r="3.2" fill="#9bc2ff" fill-opacity="0.7" />
+              <circle cx="118" cy="104" r="2" fill="#f6c86d" fill-opacity="0.6" />
+              <path d="M232 82 L234 87 L239 89 L234 91 L232 96 L230 91 L225 89 L230 87 Z" fill="#f6c86d" fill-opacity="0.65" />
+            </g>
+            <defs>
+              <radialGradient id="vfxCore" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(160 76) scale(24)">
+                <stop stop-color="#f6c86d" stop-opacity="0.45" />
+                <stop offset="1" stop-color="#f6c86d" stop-opacity="0" />
+              </radialGradient>
+              <linearGradient id="vfxRing" x1="84" y1="78" x2="236" y2="78" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#8fd694" stop-opacity="0.15" />
+                <stop offset="0.5" stop-color="#f6c86d" stop-opacity="0.8" />
+                <stop offset="1" stop-color="#9bc2ff" stop-opacity="0.25" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+
+        <div class="portal-bar">
+          <div class="portal-ident">
+            <span class="portal-icon"><StudioIcon name="sparkles" /></span>
+            <span class="portal-name">VFX 特效预览</span>
+          </div>
+          <div class="portal-tail">
+            <span class="portal-stat">{{ vfxStat }}</span>
+            <span class="portal-arrow" aria-hidden="true">
+              <StudioIcon name="chevronRight" />
+            </span>
+          </div>
+        </div>
+      </a>
+    </nav>
+  </main>
 </template>
