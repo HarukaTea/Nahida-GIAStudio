@@ -45,6 +45,7 @@ venv/
 # 本地工具脚本与测试目录（仅本地保留，不纳入仓库）
 /tools/
 /tests/
+/desktop/NahidaGIAStudio.SmokeTests/
 
 # 大型外部素材库，游戏提取贴图与内嵌运行时（随发行包或在线拉取分发）
 library/

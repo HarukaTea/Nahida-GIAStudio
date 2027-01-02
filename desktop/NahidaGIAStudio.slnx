@@ -1,5 +1,4 @@
 <Solution>
   <Project Path="NahidaGIAStudio.Desktop/NahidaGIAStudio.Desktop.csproj" />
   <Project Path="NahidaGIAStudio.Patcher/NahidaGIAStudio.Patcher.csproj" />
-  <Project Path="NahidaGIAStudio.SmokeTests/NahidaGIAStudio.SmokeTests.csproj" />
 </Solution>
