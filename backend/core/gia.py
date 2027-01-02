@@ -10,6 +10,7 @@ from .scene import flatten,validate
 from .coordinates import check_affine_match,native_affine,native_object
 from .naming import export_label
 from .branding import TOOL,VERSION
+from .i18n import tr
 from .workspace import bundle_root
 
 ROOT=bundle_root()
@@ -24,7 +25,10 @@ SLOTS=0xfffff
 
 class ExportBlocked(ValueError):
     def __init__(self,blocked):
-        super().__init__('场景含有未绑定游戏模板编号的模型，请绑定编号，隐藏这些物件，或先保存工程。')
+        super().__init__(tr(
+            '场景含有未绑定游戏模板编号的模型，请绑定编号，隐藏这些物件，或先保存工程。',
+            'Scene contains visible models without bound in-game template IDs. Bind their IDs, hide them, or save the project first.',
+        ))
         self.blocked=blocked
 
 def payload(fields,container,kind,field):

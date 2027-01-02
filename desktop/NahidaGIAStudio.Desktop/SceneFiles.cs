@@ -23,13 +23,17 @@ internal sealed record LaunchOptions(string? Root, bool Development, List<string
                 root = args[++i];
             else if (arg.StartsWith('-'))
 #if DEBUG
-                throw new ArgumentException($"无效参数 {arg}。用法：NahidaGIAStudio.exe [--root <工作目录>] [--dev] [场景文件...]");
+                throw new ArgumentException(Locale.Pick(
+                    $"无效参数 {arg}。用法：NahidaGIAStudio.exe [--root <工作目录>] [--dev] [场景文件...]",
+                    $"Invalid argument {arg}. Usage: NahidaGIAStudio.exe [--root <workspace>] [--dev] [scene files...]"));
 #else
-                throw new ArgumentException($"无效参数 {arg}。用法：NahidaGIAStudio.exe [--root <工作目录>] [场景文件...]");
+                throw new ArgumentException(Locale.Pick(
+                    $"无效参数 {arg}。用法：NahidaGIAStudio.exe [--root <工作目录>] [场景文件...]",
+                    $"Invalid argument {arg}. Usage: NahidaGIAStudio.exe [--root <workspace>] [scene files...]"));
 #endif
             else if (Path.GetExtension(arg).ToLowerInvariant() is ".gia" or ".zip" or ".json" or ".nahidagia" or ".maplemw")
                 files.Add(Path.GetFullPath(arg));
-            else throw new ArgumentException("不支持的场景文件：" + arg);
+            else throw new ArgumentException(Locale.Pick("不支持的场景文件：", "Unsupported scene file: ") + arg);
         }
         return new(root, development, files);
     }
@@ -51,7 +55,7 @@ internal static class SceneFiles
                 var limit = binary ? 32 * 1024 * 1024 : 12_000_000;
                 using var stream = File.OpenRead(path);
                 if (stream.Length > (binary ? limit / 4 * 3 : limit))
-                    throw new InvalidDataException("文件超过导入大小限制");
+                    throw new InvalidDataException(Locale.Pick("文件超过导入大小限制", "File exceeds the import size limit"));
                 byte[] payload;
                 if (binary)
                 {
@@ -62,13 +66,16 @@ internal static class SceneFiles
                 else
                 {
                     using var project = JsonDocument.Parse(stream, new JsonDocumentOptions { MaxDepth = 256 });
-                    if (project.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("工程必须为 JSON 对象");
+                    if (project.RootElement.ValueKind != JsonValueKind.Object)
+                        throw new InvalidDataException(Locale.Pick("工程必须为 JSON 对象", "Project must be a JSON object"));
                     payload = JsonSerializer.SerializeToUtf8Bytes(new { project = project.RootElement, source = "desktop-open" }, Json);
                 }
-                if (payload.Length > limit) throw new InvalidDataException("请求超过导入大小限制");
+                if (payload.Length > limit)
+                    throw new InvalidDataException(Locale.Pick("请求超过导入大小限制", "Request exceeds the import size limit"));
                 var route = binary ? "api/import/gia" : "api/scenes/open";
                 using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, route));
                 request.Headers.Add("X-NahidaGIAStudio", "1");
+                request.Headers.Add("X-NahidaGIAStudio-Lang", Locale.IsChinese ? "zh" : "en");
                 request.Content = new ByteArrayContent(payload);
                 request.Content.Headers.ContentType = new("application/json");
                 using var response = Client.Send(request);
@@ -81,7 +88,7 @@ internal static class SceneFiles
             catch (Exception e) when (e is IOException or InvalidDataException or JsonException or HttpRequestException
                 or UnauthorizedAccessException or OperationCanceledException)
             {
-                errors.Add(Path.GetFileName(path) + "：" + e.Message);
+                errors.Add(Path.GetFileName(path) + Locale.Pick("：", ": ") + e.Message);
             }
         }
         return errors;

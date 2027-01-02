@@ -9,20 +9,23 @@ from .appearance import (
     export_appearance_fields,
     validate_appearance,
 )
+from .i18n import tr
 from .math3d import add,affine,combine,decompose,euler,mm,mv,rotation
 
 SCHEMA='nahidagia/1'
 MAX_NODES=16000
 COMPONENT_BUDGET=16000
 def uid(prefix='n'):return prefix+'_'+uuid.uuid4().hex[:12]
-def empty(name='未命名场景'):
+def empty(name=None):
+    if name is None:
+        name = tr('未命名场景', 'Untitled Scene')
     return dict(schema=SCHEMA,name=name,nodes=[],definitions={},settings=dict(snap=1,rotateSnap=15,atmosphere='studio'),design=None)
 
 def vec(value,default,scale=False):
     v=default if value is None else value
-    if not isinstance(v,(list,tuple)) or len(v)!=3 or any(isinstance(x,bool) or not isinstance(x,(int,float)) or not math.isfinite(x) for x in v):raise ValueError('三维参数必须由三个有限数字组成')
-    if scale and any(x<.001 or x>10000 for x in v):raise ValueError('缩放必须在 0.001-10000 之间')
-    if any(abs(x)>1000000 for x in v):raise ValueError('位置/角度超出本工具可处理范围')
+    if not isinstance(v,(list,tuple)) or len(v)!=3 or any(isinstance(x,bool) or not isinstance(x,(int,float)) or not math.isfinite(x) for x in v):raise ValueError(tr('三维参数必须由三个有限数字组成', '3D vector must contain three finite numbers'))
+    if scale and any(x<.001 or x>10000 for x in v):raise ValueError(tr('缩放必须在 0.001-10000 之间', 'Scale must be between 0.001 and 10000'))
+    if any(abs(x)>1000000 for x in v):raise ValueError(tr('位置/角度超出本工具可处理范围', 'Position or rotation is out of supported range'))
     return list(map(float,v))
 
 def native_template(asset_id):
@@ -142,7 +145,7 @@ def validate(scene,catalog,*,allow_missing_assets=False):
             heights[k]=h;return h
         return 0
     for k in defs:acyclic(k,[])
-    s['name']=str(s.get('name','未命名场景'))[:120];s['definitions']=defs
+    s['name']=str(s.get('name',tr('未命名场景', 'Untitled Scene')))[:120];s['definitions']=defs
     settings=s.get('settings') or {}
     if not isinstance(settings,dict):raise ValueError('工程设置无效')
     for k,default,lo,hi in [('snap',1,0,100),('rotateSnap',15,1,180)]:
@@ -681,7 +684,7 @@ class ProjectStore:
                 raise ValueError(f'最多同时打开 {self.MAX_OPEN_SCENES} 个场景窗口')
             if type(activate) is not bool or not isinstance(source,str):
                 raise ValueError('场景打开参数无效')
-            scene = validate(empty(name or '未命名场景') if project is None else project,self.catalog)
+            scene = validate(empty(name) if project is None else project,self.catalog)
             key = uid('s')
             entries = {**self.entries,key:dict(project=scene,revision=self.workspace_seq,source=source)}
             self._commit(entries, key if activate else self.active_id)

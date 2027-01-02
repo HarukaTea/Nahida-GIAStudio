@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { brief, stage, info, save, completed, notify, answers, progress, current, copy } from './progress'
 import { kickstart } from '../mcp/mcpConfig'
 import { api, download, messageOf } from '../api/client'
+import { t } from '../i18n'
 import type { WorkflowGuidePayload } from '../types'
 const busy = ref(false)
 function choose(id: string) {
@@ -26,7 +27,10 @@ function confirm(e: Event) {
   )
   if (stage.value === 'brief' && input.checked && missing?.length) {
     input.checked = false
-    notify('先确认基本信息：' + missing.map((f) => f.label).join('，'), true)
+    notify(
+      t('先确认基本信息：', 'Confirm required fields first: ') + missing.map((f) => f.label).join(t('，', ', ')),
+      true,
+    )
     return
   }
   completed.value = completed.value.filter((k) => k !== stage.value)
@@ -35,21 +39,22 @@ function confirm(e: Event) {
 }
 async function task() {
   busy.value = true
-  const confirmed = completed.value.join('，')
+  const sep = t('，', ', ')
+  const confirmed = completed.value.join(sep)
   try {
     const r = await api<WorkflowGuidePayload>('/api/workflow/guide', { brief: answers(), stage: stage.value })
     await copy(
       kickstart +
         '\n\n' +
         r.instructions +
-        '\n\n## 当前需求（用户资料）\n' +
+        t('\n\n## 当前需求（用户资料）\n', '\n\n## Current Brief (User Input)\n') +
         JSON.stringify(r.brief, null, 2) +
-        '\n\n当前阶段：' +
+        t('\n\n当前阶段：', '\n\nCurrent Stage: ') +
         r.currentStage.title +
-        '\n用户自行勾选完成的阶段：' +
+        t('\n用户自行勾选完成的阶段：', '\nStages completed by user: ') +
         confirmed +
-        '\n未确定项：' +
-        r.missingQuestions.map((q) => q.label).join('，'),
+        t('\n未确定项：', '\nOpen items: ') +
+        r.missingQuestions.map((q) => q.label).join(sep),
     )
   } catch (e) {
     notify(messageOf(e), true)
@@ -60,10 +65,14 @@ async function task() {
 </script>
 <template>
   <section id="workflow" class="card">
-    <h2>04 九阶段制作</h2>
+    <h2>{{ t('04 九阶段制作', '04 Nine-Stage Workflow') }}</h2>
     <p>
-      需求与平面是关键确认点，之后边搭建边复核。这里记录制作进度并生成本阶段指令，场景操作在编辑器或外部 MCP
-      客户端中完成。
+      {{
+        t(
+          '需求与平面是关键确认点，之后边搭建边复核。这里记录制作进度并生成本阶段指令，场景操作在编辑器或外部 MCP 客户端中完成。',
+          'The brief and 2D floor plan are key checkpoints before iterative building. Track stage progress and generate stage prompts here while editing in the studio or your MCP client.',
+        )
+      }}
     </p>
     <div class="workflow-layout">
       <ol id="stages">
@@ -73,7 +82,7 @@ async function task() {
             :class="{ active: s.id === stage, done: completed.includes(s.id) }"
             @click="choose(s.id)"
           >
-            <span v-if="completed.includes(s.id)" class="check-icon" role="img" aria-label="已完成"></span>
+            <span v-if="completed.includes(s.id)" class="check-icon" role="img" :aria-label="t('已完成', 'Completed')"></span>
             {{ String(i + 1).padStart(2, '0') }} {{ s.title }}
           </button>
         </li>
@@ -81,11 +90,16 @@ async function task() {
       <div>
         <article id="stage-detail" v-if="current">
           <h3>{{ current.title }}</h3>
-          <p>阶段产出：{{ current.output }}</p>
-          <p>检查：{{ current.check }}</p>
-          <p>在哪里做：{{ current.where }}</p>
+          <p>{{ t('阶段产出：', 'Deliverables: ') }}{{ current.output }}</p>
+          <p>{{ t('检查：', 'Check: ') }}{{ current.check }}</p>
+          <p>{{ t('在哪里做：', 'Where: ') }}{{ current.where }}</p>
           <p v-if="stage === 'plan'">
-            先提供可比较平面，标明尺寸，入口，分区，动线，视线与高差。下方四合院图仅是示例。
+            {{
+              t(
+                '先提供可比较平面，标明尺寸，入口，分区，动线，视线与高差。下方四合院图仅是示例。',
+                'Present comparable 2D plans with dimensions, entrances, zones, paths, sightlines, and elevation changes. The courtyard diagram below is an example.',
+              )
+            }}
           </p>
         </article>
         <label class="confirm"
@@ -94,7 +108,7 @@ async function task() {
             :checked="completed.includes(stage)"
             @change="confirm"
             type="checkbox"
-          />我已完成并检查这一阶段</label
+          />{{ t('我已完成并检查这一阶段', 'I have completed and verified this stage') }}</label
         >
         <div class="actions">
           <button
@@ -102,24 +116,28 @@ async function task() {
             :disabled="!completed.includes(stage) || stage === info?.stages.at(-1)?.id"
             @click="advance"
           >
-            进入下一阶段</button
+            {{ t('进入下一阶段', 'Next Stage') }}</button
           ><button id="copy-task" :disabled="busy" @click="task" class="primary">
-            复制当前阶段 MCP 协作指令</button
+            {{ t('复制当前阶段 MCP 协作指令', 'Copy Stage MCP Prompt') }}</button
           ><button
             id="download-brief"
             @click="
               download(
                 JSON.stringify({ schema: 'nahidagia-level-design/1', ...progress() }, null, 2),
-                'NahidaGIAStudio-需求卡与进度.json',
+                t('NahidaGIAStudio-需求卡与进度.json', 'NahidaGIAStudio-brief-progress.json'),
               )
             "
           >
-            下载需求卡与进度
+            {{ t('下载需求卡与进度', 'Download Brief & Progress') }}
           </button>
         </div>
         <p class="note">
-          需求有实质变化时，回到需求分析，重新确认受影响的平面与主体方案。复制的完整指令会要求 AI
-          沿用已知信息，并先询问关键缺项。
+          {{
+            t(
+              '需求有实质变化时，回到需求分析，重新确认受影响的平面与主体方案。复制的完整指令会要求 AI 沿用已知信息，并先询问关键缺项。',
+              'If requirements change materially, revisit Brief Analysis to reconfirm affected plans and blockouts. The copied prompt instructs the AI to reuse existing answers and clarify key gaps first.',
+            )
+          }}
         </p>
       </div>
     </div>

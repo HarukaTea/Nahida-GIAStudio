@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .branding import TOOL, VERSION, environment
+from .i18n import current_lang, lang_context, tr
 
 DEFAULT_REPO = 'HarukaTea/Nahida-GIAStudio'
 DEFAULT_MANIFEST_URL = 'https://haruka.cn-nb1.rains3.com/NahidaGIAStudio/release-manifest.json'
@@ -286,8 +287,14 @@ def _format_rate_limit_hint(exc: urllib.error.HTTPError) -> str:
     if reset_raw and str(reset_raw).isdigit():
         wait_sec = max(60, int(reset_raw) - int(time.time()))
         mins = max(1, math.ceil(wait_sec / 60))
-        return f'GitHub API 请求频率受限（约 {mins} 分钟后恢复），且备用更新源暂不可达，请稍后重试。'
-    return 'GitHub API 请求频率受限，且备用更新源暂不可达，请稍后重试。'
+        return tr(
+            f'GitHub API 请求频率受限（约 {mins} 分钟后恢复），且备用更新源暂不可达，请稍后重试。',
+            f'GitHub API rate limit exceeded (resets in ~{mins} min) and fallback sources are unreachable. Please try again later.',
+        )
+    return tr(
+        'GitHub API 请求频率受限，且备用更新源暂不可达，请稍后重试。',
+        'GitHub API rate limit exceeded and fallback sources are unreachable. Please try again later.',
+    )
 
 
 class AppUpdater:
@@ -605,7 +612,11 @@ class AppUpdater:
                 self._save_cache()
                 return self._apply_check_result(release, source, force=force)
         except urllib.error.HTTPError as exc:
-            msg = _format_rate_limit_hint(exc) if exc.code in (403, 429) else f'检查更新失败（HTTP {exc.code}）。'
+            msg = (
+                _format_rate_limit_hint(exc)
+                if exc.code in (403, 429)
+                else tr(f'检查更新失败（HTTP {exc.code}）。', f'Update check failed (HTTP {exc.code}).')
+            )
             with self.lock:
                 self.phase = 'error'
                 self.error = msg
@@ -613,24 +624,29 @@ class AppUpdater:
         except (urllib.error.URLError, TimeoutError, OSError, ValueError, ET.ParseError) as exc:
             with self.lock:
                 self.phase = 'error'
-                self.error = f'无法连接更新服务器：{exc}'
+                self.error = tr(f'无法连接更新服务器：{exc}', f'Unable to reach update server: {exc}')
                 return self.status()
 
     def start_download(self) -> dict:
         with self.lock:
             if self.phase == 'checking':
-                raise ValueError('正在检查更新，请等待检查完成后再下载。')
+                raise ValueError(tr('正在检查更新，请等待检查完成后再下载。', 'Update check in progress. Please wait before downloading.'))
             if self.phase in ('downloading', 'verifying', 'applying'):
                 return self.status()
             if not self.release or not self.release.get('downloadUrl'):
-                raise ValueError('当前版本没有可供下载的安装包。')
+                raise ValueError(tr('当前版本没有可供下载的安装包。', 'No downloadable package available for this release.'))
             self.phase = 'downloading'
             self.done = 0
             self.total = int(self.release.get('assetSize') or 0)
             self.error = ''
             release = dict(self.release)
-            threading.Thread(target=self._download_worker, args=(release,), daemon=True).start()
+            lang = current_lang()
+            threading.Thread(target=self._download_worker_lang, args=(release, lang), daemon=True).start()
             return self.status()
+
+    def _download_worker_lang(self, release: dict, lang: str):
+        with lang_context(lang):
+            self._download_worker(release)
 
     def _download_from_url(self, url: str, part_path: Path, expected_size: int) -> int:
         offset = part_path.stat().st_size if part_path.is_file() else 0
@@ -650,7 +666,7 @@ class AppUpdater:
             if resp.status == 200:
                 offset = 0
             elif resp.status != 206:
-                raise ValueError(f'更新包下载失败（HTTP {resp.status}）。')
+                raise ValueError(tr(f'更新包下载失败（HTTP {resp.status}）。', f'Update download failed (HTTP {resp.status}).'))
             content_len = resp.headers.get('Content-Length')
             total = expected_size or ((offset + int(content_len)) if content_len and content_len.isdigit() else 0)
             with self.lock:
@@ -661,14 +677,14 @@ class AppUpdater:
                     out.write(block)
                     offset += len(block)
                     if expected_size and offset > expected_size:
-                        raise ValueError('下载文件大小超出预期。')
+                        raise ValueError(tr('下载文件大小超出预期。', 'Downloaded file size exceeded expected size.'))
                     with self.lock:
                         self.done = offset
                         if total < offset:
                             self.total = offset
 
         if expected_size and offset != expected_size:
-            raise ValueError('下载中断，点击重试将从断点继续。')
+            raise ValueError(tr('下载中断，点击重试将从断点继续。', 'Download interrupted. Retry to resume from where it left off.'))
         return offset
 
     def _verify_download(self, part_path: Path, filename: str, expected_sha256: str):
@@ -684,7 +700,7 @@ class AppUpdater:
                 with self.lock:
                     self.done = stream.tell()
         if expected_sha256 and sha.hexdigest() != expected_sha256:
-            raise ValueError('更新包 SHA-256 校验失败，请重新下载。')
+            raise ValueError(tr('更新包 SHA-256 校验失败，请重新下载。', 'Update package SHA-256 verification failed. Please re-download.'))
         if filename.lower().endswith('.zip'):
             self._verify_zip(part_path)
 
@@ -779,11 +795,11 @@ class AppUpdater:
     def apply(self, shutdown_callback=None) -> dict:
         with self.lock:
             if not self.can_self_update():
-                raise ValueError('当前为源码/浏览器运行模式，不支持自动覆盖安装，请从 GitHub 下载安装。')
+                raise ValueError(tr('当前为源码/浏览器运行模式，不支持自动覆盖安装，请从 GitHub 下载安装。', 'Auto-update is not available in source/browser mode. Please download from GitHub.'))
             if self.phase != 'ready-to-install' or not self.downloaded_file or not self.downloaded_file.is_file():
-                raise ValueError('尚未准备好可安装的更新包，请先完成下载。')
+                raise ValueError(tr('尚未准备好可安装的更新包，请先完成下载。', 'Update package is not ready yet. Finish downloading first.'))
             if not self.downloaded_file.name.lower().endswith('.zip'):
-                raise ValueError('仅支持自动安装 ZIP 发行包，请手动运行下载的安装程序。')
+                raise ValueError(tr('仅支持自动安装 ZIP 发行包，请手动运行下载的安装程序。', 'Only ZIP release archives support automatic installation.'))
             zip_path = self.downloaded_file
             self.phase = 'applying'
 

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, messageOf } from '../api/client'
 import StudioIcon from '../components/StudioIcon.vue'
 import EditorApp from './EditorApp.vue'
+import { t } from '../i18n'
 
 type Phase = 'missing' | 'outdated' | 'thumbs_missing' | 'cleanup' | 'download' | 'verify' | 'extract' | 'ready' | 'error'
 interface PackStatus {
@@ -26,9 +27,19 @@ const stepLabel = computed(() => {
   const phase = activeStep.value
   if (!phase) return ''
   if (status.value?.currentItem === 'thumbs') {
-    return { cleanup: '清理旧版文件', download: '下载缩略图包', verify: '校验缩略图包', extract: '解压缩略图' }[phase]
+    return {
+      cleanup: t('清理旧版文件', 'Cleaning up old files'),
+      download: t('下载缩略图包', 'Downloading thumbnail pack'),
+      verify: t('校验缩略图包', 'Verifying thumbnail pack'),
+      extract: t('解压缩略图', 'Extracting thumbnails'),
+    }[phase]
   }
-  return { cleanup: '清理旧版模型库', download: '下载模型资源包', verify: '校验模型资源包', extract: '解压模型' }[phase]
+  return {
+    cleanup: t('清理旧版模型库', 'Cleaning up legacy library'),
+    download: t('下载模型资源包', 'Downloading model pack'),
+    verify: t('校验模型资源包', 'Verifying model pack'),
+    extract: t('解压模型', 'Extracting models'),
+  }[phase]
 })
 const activeStep = computed(() => {
   const phase = status.value?.phase
@@ -49,7 +60,7 @@ async function refresh(start = false) {
     status.value = await api<PackStatus>('/api/model-pack', start ? {} : undefined)
     if (activeStep.value && !disposed) timer = setTimeout(refresh, 500)
   } catch (e) {
-    requestError.value = '无法连接本机资源服务。' + messageOf(e)
+    requestError.value = t('无法连接本机资源服务。', 'Cannot connect to local asset service. ') + messageOf(e)
   } finally {
     pending.value = false
   }
@@ -62,21 +73,34 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
   <EditorApp v-if="skipped || status?.phase === 'ready'" />
   <main v-else class="pack-setup">
     <header>
-      <a class="home-back-link" href="/" title="返回功能选择首页"><StudioIcon name="home" /><span>首页</span></a>
+      <a class="home-back-link" href="/" :title="t('返回功能选择首页', 'Back to Home')"><StudioIcon name="home" /><span>{{ t('首页', 'Home') }}</span></a>
       <img src="/favicon.png" alt="" />NahidaGIAStudio
     </header>
     <section aria-labelledby="pack-title" class="pack-content">
       <StudioIcon name="meshpart" class="pack-icon" />
       <h1 id="pack-title">{{
-        status?.legacyDetected ? '更新模型资源包' : status?.thumbsOnly ? '补充安装缩略图包' : '安装模型资源包'
+        status?.legacyDetected
+          ? t('更新模型资源包', 'Update Model Library')
+          : status?.thumbsOnly
+            ? t('补充安装缩略图包', 'Install Thumbnail Pack')
+            : t('安装模型资源包', 'Install Model Library')
       }}</h1>
       <p>
         {{
           status?.legacyDetected
-            ? '检测到旧版或不兼容的模型库。新版模型和缩略图下载并校验完成后，将替换旧版文件。工程和自定义绑定会保留。'
+            ? t(
+                '检测到旧版或不兼容的模型库。新版模型和缩略图下载并校验完成后，将替换旧版文件。工程和自定义绑定会保留。',
+                'A legacy or incompatible model library was detected. Once the updated models and thumbnails are downloaded and verified, old files will be replaced while keeping your projects and bindings.',
+              )
             : status?.thumbsOnly
-              ? '主模型库已就绪，仅需补充下载独立缩略图包即可加速工具箱浏览（无需重下 704.9 MB 主模型包）。'
-              : '安装模型库与缩略图包后，即可在工具箱中快速浏览并使用房屋，植被和场景模型。'
+              ? t(
+                  '主模型库已就绪，仅需补充下载独立缩略图包即可加速工具箱浏览（无需重下 704.9 MB 主模型包）。',
+                  'The main model library is ready. Download the standalone thumbnail pack for faster toolbox browsing (no need to re-download the 704.9 MB model pack).',
+                )
+              : t(
+                  '安装模型库与缩略图包后，即可在工具箱中快速浏览并使用房屋，植被和场景模型。',
+                  'Install the model and thumbnail packs to browse and place buildings, foliage, and scene assets from the toolbox.',
+                )
         }}
       </p>
       <div class="pack-file">
@@ -84,30 +108,38 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
         <div>
           <strong>{{
             status?.thumbsOnly
-              ? `NahidaGIAStudio 缩略图包 ${status?.packVersion || '7.3.0-261221'}`
-              : `NahidaGIAStudio 模型库 ${status?.packVersion || '7.3.0-261220'}`
+              ? t(`NahidaGIAStudio 缩略图包 ${status?.packVersion || '7.3.0-261221'}`, `NahidaGIAStudio Thumbnail Pack ${status?.packVersion || '7.3.0-261221'}`)
+              : t(`NahidaGIAStudio 模型库 ${status?.packVersion || '7.3.0-261220'}`, `NahidaGIAStudio Model Library ${status?.packVersion || '7.3.0-261220'}`)
           }}</strong>
           <small>{{
             status?.thumbsOnly
-              ? `2,877 张官方缩略图 | 下载约 ${sizeMB} MB`
-              : `3,412 个模型 + 2,877 张缩略图 | 下载约 ${sizeMB} MB`
+              ? t(`2,877 张官方缩略图 | 下载约 ${sizeMB} MB`, `2,877 official thumbnails | ~${sizeMB} MB download`)
+              : t(`3,412 个模型 + 2,877 张缩略图 | 下载约 ${sizeMB} MB`, `3,412 models + 2,877 thumbnails | ~${sizeMB} MB download`)
           }}</small>
         </div>
       </div>
-      <p v-if="status" class="pack-path">安装位置 <span>{{ status.directory }}</span></p>
+      <p v-if="status" class="pack-path">{{ t('安装位置', 'Install Path') }} <span>{{ status.directory }}</span></p>
       <div v-if="activeStep" class="pack-progress">
         <div><b role="status">{{ stepLabel }}</b><span>{{ Math.floor(progress) }}%</span></div>
         <progress :value="progress" max="100" :aria-label="stepLabel" />
       </div>
       <p v-if="error" class="pack-error" role="alert">{{ error }}</p>
-      <p v-else-if="!status" role="status">正在检查本机模型库...</p>
+      <p v-else-if="!status" role="status">{{ t('正在检查本机模型库...', 'Checking local model library...') }}</p>
       <div v-if="(!activeStep && status) || error" class="pack-actions">
         <button class="primary" :disabled="pending" @click="refresh(!requestError)">
           <StudioIcon name="download" />{{
-            requestError ? '重新连接' : error ? '重试安装' : status?.legacyDetected ? '下载并更新' : status?.thumbsOnly ? '下载缩略图包' : '下载并安装'
+            requestError
+              ? t('重新连接', 'Reconnect')
+              : error
+                ? t('重试安装', 'Retry Install')
+                : status?.legacyDetected
+                  ? t('下载并更新', 'Download & Update')
+                  : status?.thumbsOnly
+                    ? t('下载缩略图包', 'Download Thumbnails')
+                    : t('下载并安装', 'Download & Install')
           }}
         </button>
-        <button :disabled="pending" @click="skipped = true">暂时跳过</button>
+        <button :disabled="pending" @click="skipped = true">{{ t('暂时跳过', 'Skip for Now') }}</button>
       </div>
     </section>
   </main>

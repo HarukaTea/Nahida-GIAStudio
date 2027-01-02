@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { t } from '../i18n'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
@@ -199,7 +200,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
         .toArray()
         .map((v, i) => ['X', 'Y', 'Z'][i] + ' ' + v.toFixed(1))
         .join('  ')
-      ui.renderStats = `${(triangles / 1000).toFixed(0)}k 三角面`
+      ui.renderStats = t(`${(triangles / 1000).toFixed(0)}k 三角面`, `${(triangles / 1000).toFixed(0)}k tris`)
     }
   }
   frame = requestAnimationFrame(animate)
@@ -222,10 +223,10 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   function loadStatus() {
     const pending = loads.size + Number(terrainLoading)
     ui.loadStatus = pending
-      ? `载入模型 ${pending}...`
+      ? t(`载入模型 ${pending}...`, `Loading models (${pending})...`)
       : modelErrors.size
-        ? `${modelErrors.size} 个模型预览失败`
-        : '模型已就绪'
+        ? t(`${modelErrors.size} 个模型预览失败`, `${modelErrors.size} model preview(s) failed`)
+        : t('模型已就绪', 'Models ready')
     ui.loadErrors = modelErrors.size ? [...modelErrors.values()].join('\n') : ''
     requestRender()
   }
@@ -627,7 +628,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     if (!project.value || dragging || canvasPointer?.buttons) return
     const nodes = movableSelection()
     if (!nodes.length) {
-      notify('请先选择可见且未锁定的物件')
+      notify(t('请先选择可见且未锁定的物件', 'Select visible, unlocked objects first'))
       return
     }
 
@@ -638,7 +639,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     const forward = camera.getWorldDirection(new THREE.Vector3())
     const depth = new THREE.Vector3().subVectors(origin, camera.position).dot(forward)
     if (depth <= 0) {
-      notify('物件原点在镜头后方，请先按 F 聚焦')
+      notify(t('物件原点在镜头后方，请先按 F 聚焦', 'Object pivot is behind the camera. Press F to focus first.'))
       return
     }
 
@@ -697,7 +698,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
         )
         return
       }
-      notify('位置超出允许范围', true)
+      notify(t('位置超出允许范围', 'Position is out of bounds'), true)
     }
 
     for (const node of nodes) objects.get(node.id)!.position.fromArray(node.position)
@@ -880,7 +881,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
   function captureViewport(maxEdge = 1280, atmosphere = project.value.settings.atmosphere) {
     const temporary = atmosphere !== project.value.settings.atmosphere
     if (temporary && !usesSceneLighting(shadingOptions.value.mode))
-      throw new Error('试光需要先用 viewport_set 切到 rendered 或 toon')
+      throw new Error(t('试光需要先用 viewport_set 切到 rendered 或 toon', 'Switch to rendered or toon shading with viewport_set before previewing lighting'))
     const output = document.createElement('canvas')
     const scale = Math.min(1, maxEdge / Math.max(canvas.width, canvas.height))
     output.width = Math.max(1, Math.round(canvas.width * scale))
@@ -911,9 +912,9 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     if (command.tool === 'viewport_set' || command.tool === 'viewport_capture') {
       const { mode, outline, shadows, view, frame, position, target, selectIds } = command.args
       const missing = selectIds?.find((id) => !nodeMap.has(id))
-      if (missing) throw new Error('找不到节点 ' + missing)
+      if (missing) throw new Error(t('找不到节点 ' + missing, 'Node not found: ' + missing))
       if (frame === 'selection' && !(selectIds ?? [...selected.value]).some((id) => objects.get(id)?.visible))
-        throw new Error('请先选中可见物件')
+        throw new Error(t('请先选中可见物件', 'Select a visible object first'))
       if (selectIds) select(selectIds)
       if (outline !== undefined) shading.outline = outline
       if (shadows !== undefined) shading.shadows = shadows
@@ -951,12 +952,12 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     knobLayer = svgElement('g', {})
   viewSelector.append(lineLayer, knobLayer)
   const viewAxes = [
-    ['right', '右 X', 'X', '#e86a5e'],
-    ['left', '左 -X', '-X', '#e86a5e'],
-    ['top', '顶 Y', 'Y', '#7ec868'],
-    ['bottom', '底 -Y', '-Y', '#7ec868'],
-    ['front', '前 Z', 'Z', '#5ca8ff'],
-    ['back', '后 -Z', '-Z', '#5ca8ff'],
+    ['right', t('右 X', 'Right X'), 'X', '#e86a5e'],
+    ['left', t('左 -X', 'Left -X'), '-X', '#e86a5e'],
+    ['top', t('顶 Y', 'Top Y'), 'Y', '#7ec868'],
+    ['bottom', t('底 -Y', 'Bottom -Y'), '-Y', '#7ec868'],
+    ['front', t('前 Z', 'Front Z'), 'Z', '#5ca8ff'],
+    ['back', t('后 -Z', 'Back -Z'), '-Z', '#5ca8ff'],
   ].map(([view, name, label, color]) => {
     const line = svgElement('line', { x1: 39, y1: 39, stroke: color, 'stroke-width': 2 })
     const handle = svgElement('g', { role: 'button', tabindex: 0, 'aria-label': name })
@@ -1011,7 +1012,7 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     output.name = snapshot.name
     terrain.name = terrainGroup.name
     ui.exportingGlb = true
-    notify('正在整理场景模型与贴图...')
+    notify(t('正在整理场景模型与贴图...', 'Preparing scene models and textures...'))
     try {
       // The exporter reads textures asynchronously. Its snapshot owns references until parsing finishes.
       const jobs = snapshot.nodes
@@ -1039,11 +1040,16 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
       // Renderer-only material references do not belong in glTF extras.
       delete terrain.userData.waterMaterial
       const result = await new GLTFExporter().parseAsync(output, { binary: true, onlyVisible: true })
-      if (!(result instanceof ArrayBuffer)) throw Error('GLB 编码失败')
+      if (!(result instanceof ArrayBuffer)) throw Error(t('GLB 编码失败', 'GLB encoding failed'))
       download(result, safeName(output.name) + '.glb', 'model/gltf-binary')
-      notify('GLB 已导出 | ' + count + ' 个可见物件 | ' + (result.byteLength / 1048576).toFixed(2) + ' MiB')
+      notify(
+        t(
+          'GLB 已导出 | ' + count + ' 个可见物件 | ' + (result.byteLength / 1048576).toFixed(2) + ' MiB',
+          `GLB exported | ${count} visible objects | ${(result.byteLength / 1048576).toFixed(2)} MiB`,
+        ),
+      )
     } catch (e) {
-      notify('GLB 导出：' + messageOf(e), true)
+      notify(t('GLB 导出：', 'GLB export: ') + messageOf(e), true)
     } finally {
       terrain.removeFromParent()
       terrainExport.update(null, catalog.value)
@@ -1123,13 +1129,13 @@ export function createViewport(viewport: HTMLElement, viewSelector: SVGSVGElemen
     viewportReady: () => !loads.size && !terrainLoading && !lampFrame && !pointerDown,
     viewportBlocker: () =>
       loads.size
-        ? `仍有 ${loads.size} 个模型正在加载，请稍后重试`
+        ? t(`仍有 ${loads.size} 个模型正在加载，请稍后重试`, `${loads.size} model(s) still loading. Please retry shortly.`)
         : terrainLoading
-          ? '地形网格正在加载，请稍后重试'
+          ? t('地形网格正在加载，请稍后重试', 'Terrain mesh is still loading. Please retry shortly.')
           : pointerDown
-            ? '用户正在操作视口，请稍后重试'
+            ? t('用户正在操作视口，请稍后重试', 'Viewport is currently being manipulated. Please retry shortly.')
             : lampFrame
-              ? '正在刷新场景光源，请稍后重试'
+              ? t('正在刷新场景光源，请稍后重试', 'Refreshing scene lights. Please retry shortly.')
               : '',
     busy: () => !!viewMove || dragging,
     finishDrag() {

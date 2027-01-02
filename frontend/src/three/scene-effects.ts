@@ -10,6 +10,7 @@ import type {
   TerrainData,
   Vec3,
 } from '../types'
+import { t } from '../i18n'
 import { patchRockShader } from './rockMaterials'
 import { applySkyLook, createSkyDome, createSkyUniforms, genshinLooks, SKY_GLSL } from './genshinSky'
 
@@ -32,10 +33,10 @@ interface SkyPreset {
   direction: Vec3
 }
 export const atmosphereNames = {
-  studio: '工作室默认',
-  daylight: '晴朗昼景',
-  sunset: '夕照暖阳',
-  night: '静谧夜色',
+  studio: t('工作室默认', 'Studio Default'),
+  daylight: t('晴朗昼景', 'Clear Daylight'),
+  sunset: t('夕照暖阳', 'Warm Sunset'),
+  night: t('静谧夜色', 'Quiet Night'),
 }
 const presets: Record<AtmosphereMode, SkyPreset> = {
   studio: {

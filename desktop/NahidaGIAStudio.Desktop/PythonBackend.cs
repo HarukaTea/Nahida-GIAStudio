@@ -64,7 +64,7 @@ internal sealed class PythonBackend : IDisposable
             if (ReadServer(record) is { } server && Healthy(server.Origin, dataDir)) return server.Origin;
             Thread.Sleep(100);
         } while (elapsed.Elapsed < TimeSpan.FromSeconds(20));
-        throw new IOException("无法连接到此工作区的编辑器。");
+        throw new IOException(Locale.Pick("无法连接到此工作区的编辑器。", "Could not connect to the editor for this workspace."));
     }
 
     private static string? RecordedEngine(string recordPath)
@@ -100,8 +100,9 @@ internal sealed class PythonBackend : IDisposable
         while (Healthy(origin, dataDir))
         {
             if (elapsed.Elapsed > TimeSpan.FromSeconds(5))
-                throw new IOException("此工作区有一个旧的后台服务还在运行，但它的程序文件已经不在了。" +
-                    "请先结束对应的 python.exe 进程，再重新打开 NahidaGIAStudio。");
+                throw new IOException(Locale.Pick(
+                    "此工作区有一个旧的后台服务还在运行，但它的程序文件已经不在了。请先结束对应的 python.exe 进程，再重新打开 NahidaGIAStudio。",
+                    "An old background server is still running for this workspace, but its program files are missing. Terminate the python.exe process and reopen NahidaGIAStudio."));
             Thread.Sleep(100);
         }
     }
@@ -141,11 +142,13 @@ internal sealed class PythonBackend : IDisposable
                     backend.Dispose(); // Another workspace won the bind race.
                     continue;
                 }
-                throw new InvalidOperationException($"Python 服务未能启动，请查看 {log}");
+                throw new InvalidOperationException(Locale.Pick(
+                    $"Python 服务未能启动，请查看 {log}",
+                    $"Failed to start Python backend. Check {log}"));
             }
             catch { backend.Dispose(); throw; }
         }
-        throw new IOException("本机端口 8770-8790 均已占用。");
+        throw new IOException(Locale.Pick("本机端口 8770-8790 均已占用。", "Local ports 8770-8790 are all in use."));
     }
 
     private static bool PortAvailable(int port)

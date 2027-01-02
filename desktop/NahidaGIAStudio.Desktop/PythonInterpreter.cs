@@ -29,7 +29,9 @@ internal sealed record PythonInterpreter(string Executable, bool Launcher = fals
             }
             catch (System.ComponentModel.Win32Exception) { }
         }
-        throw new FileNotFoundException("需要 Python 3.10 或更新版本。请设置 NAHIDAGIASTUDIO_PYTHON 或将 Python 放在 runtime\\python。");
+        throw new FileNotFoundException(Locale.Pick(
+            "需要 Python 3.10 或更新版本。请设置 NAHIDAGIASTUDIO_PYTHON 或将 Python 放在 runtime\\python。",
+            "Python 3.10 or newer is required. Set NAHIDAGIASTUDIO_PYTHON or place Python in runtime\\python."));
     }
 
     private static IEnumerable<PythonInterpreter> Candidates(HostPaths paths)

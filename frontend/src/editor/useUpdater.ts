@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { api, messageOf } from '../api/client'
 import type { LibraryPackStatus, UpdateSettings, UpdateState } from '../types'
 import { notify, reloadCatalog, ui } from './useEditorStore'
+import { t } from '../i18n'
 
 const SILENT_CATALOG_MAX_BYTES = 1024 * 1024
 
@@ -109,12 +110,19 @@ async function refreshInstalledCatalog() {
     libPollDelay = 450
     notify(
       silentHotUpdatePending
-        ? `已自动完成素材库索引热更新（共 ${catStatus.ready} 个可导出模型）`
-        : `素材库热更新已生效（共 ${catStatus.ready} 个可导出模型）`,
+        ? t(
+            `已自动完成素材库索引热更新（共 ${catStatus.ready} 个可导出模型）`,
+            `Catalog hot-update completed (${catStatus.ready} exportable models)`,
+          )
+        : t(
+            `素材库热更新已生效（共 ${catStatus.ready} 个可导出模型）`,
+            `Library hot-update applied (${catStatus.ready} exportable models)`,
+          ),
     )
     silentHotUpdatePending = false
   } catch (e) {
-    libraryRequestError.value = '暂时无法读取新素材索引，正在重试。' + messageOf(e)
+    libraryRequestError.value =
+      t('暂时无法读取新素材索引，正在重试。', 'Unable to read updated catalog yet, retrying. ') + messageOf(e)
     scheduleLibPoll(true)
   } finally {
     refreshingCatalog = false
@@ -209,7 +217,7 @@ export async function initAutoUpdateCheck() {
     if (checked && updateState.value === startupState) {
       receiveUpdateStatus(checked)
       if (checked.phase === 'available' && !checked.ignored && checked.release) {
-        notify(`发现新版本 ${checked.release.version}`)
+        notify(t(`发现新版本 ${checked.release.version}`, `New version available: ${checked.release.version}`))
         shouldOpenDialog = true
       }
     }
@@ -221,8 +229,8 @@ export async function initAutoUpdateCheck() {
           void startLibraryHotUpdate({ silent: true })
         } else {
           const mb = (hot.downloadBytes / (1024 * 1024)).toFixed(1)
-          const kind = hot.catalogOnly ? '索引热更' : '增量素材更新'
-          notify(`发现素材库${kind}（约 ${mb} MB）`)
+          const kind = hot.catalogOnly ? t('索引热更', 'catalog hot-update') : t('增量素材更新', 'library patch')
+          notify(t(`发现素材库${kind}（约 ${mb} MB）`, `Library ${kind} available (~${mb} MB)`))
           shouldOpenDialog = true
         }
       }
@@ -268,12 +276,15 @@ export async function applyUpdateAndRestart() {
     if (window.flushStudioForClose) {
       const saved = await window.flushStudioForClose()
       if (!saved) {
-        updateRequestError.value = '有未保存的工程修改未能自动保存，请先手动保存后再重启安装。'
+        updateRequestError.value = t(
+          '有未保存的工程修改未能自动保存，请先手动保存后再重启安装。',
+          'Some unsaved edits could not be auto-saved. Please save manually before restarting.',
+        )
         return
       }
     }
     updateState.value = await api<UpdateState>('/api/update/apply', {})
-    notify('正在退出并安装更新，软件将自动重启...')
+    notify(t('正在退出并安装更新，软件将自动重启...', 'Exiting to install update; the app will restart automatically...'))
     setTimeout(() => {
       window.close()
     }, 250)

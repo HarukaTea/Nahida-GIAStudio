@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue'
 import StudioIcon from '../components/StudioIcon.vue'
 import { download, messageOf, safeName } from '../api/client'
+import { displayVfxGroup, isZh, t } from '../i18n'
 import { VfxViewportEngine } from './VfxViewportEngine'
 import { vfxApi, type GiaExportResult, type GiaStatus, type VfxBootData, type VfxQueueItem } from './vfxApi'
 import type {
@@ -333,7 +334,7 @@ async function fetchCatalog() {
     if (request.signal.aborted) return
     items.value = []
     totalCount.value = 0
-    catalogError.value = messageOf(err) || '本机服务连接失败'
+    catalogError.value = messageOf(err) || t('本机服务连接失败', 'Local server connection failed')
   } finally {
     if (!request.signal.aborted) loadingList.value = false
   }
@@ -389,7 +390,7 @@ async function selectEffect(item: VfxCatalogItem) {
   selectedMeta.value = item
   loadingVfx.value = item.hasVfx
   if (!item.hasVfx) {
-    notify('该特效暂未解包实时数据，仅显示官方缩略图与属性')
+    notify(t('该特效暂未解包实时数据，仅显示官方缩略图与属性', 'Real-time data unavailable for this effect; showing thumbnail and metadata only.'))
     return
   }
   try {
@@ -404,7 +405,7 @@ async function selectEffect(item: VfxCatalogItem) {
   } catch (err) {
     if (request.signal.aborted) return
     engine?.clearVfx()
-    notify(`加载特效失败: ${(err as Error).message}`, true)
+    notify(t(`加载特效失败: ${(err as Error).message}`, `Failed to load VFX: ${(err as Error).message}`), true)
   } finally {
     if (!request.signal.aborted) loadingVfx.value = false
   }
@@ -412,7 +413,7 @@ async function selectEffect(item: VfxCatalogItem) {
 
 async function previewQueueComposite() {
   if (disposed || !engine) return
-  if (!queue.value.length) return notify('GIA 队列为空，请先加入特效', true)
+  if (!queue.value.length) return notify(t('GIA 队列为空，请先加入特效', 'GIA queue is empty. Add effects first.'), true)
   previewMode.value = 'queue'
   effectRequest?.abort()
   const request = effectRequest = new AbortController()
@@ -446,7 +447,7 @@ async function previewQueueComposite() {
     }))
     if (request.signal.aborted || !engine) return
     if (!loadedEntries.length) {
-      notify('队列中没有可实时播放的特效资源', true)
+      notify(t('队列中没有可实时播放的特效资源', 'No real-time playable effects in the queue'), true)
       return
     }
     // Preserve exact queue ordering
@@ -457,10 +458,15 @@ async function previewQueueComposite() {
     activePkg.value = loadedEntries[0].pkg
     hierarchy.value = h
     selectedNodePath.value = h[0]?.path || 'q0'
-    notify(`合景预览已加载 ${loadedEntries.length} 个特效${skipped ? `（跳过 ${skipped} 个仅图标项）` : ''}`)
+    notify(
+      t(
+        `合景预览已加载 ${loadedEntries.length} 个特效${skipped ? `（跳过 ${skipped} 个仅图标项）` : ''}`,
+        `Composite preview loaded ${loadedEntries.length} effect(s)${skipped ? ` (${skipped} icon-only skipped)` : ''}`,
+      ),
+    )
   } catch (err) {
     if (request.signal.aborted) return
-    notify(`合景加载失败: ${(err as Error).message}`, true)
+    notify(t(`合景加载失败: ${(err as Error).message}`, `Composite load failed: ${(err as Error).message}`), true)
   } finally {
     if (!request.signal.aborted) loadingVfx.value = false
   }
@@ -483,10 +489,10 @@ function toggleFav(item: VfxCatalogItem) {
     const res = await vfxApi.setFavorite(item.effectName, next)
     favorites.value = res.favorites
     if (filterTab.value === 'fav') void fetchCatalog()
-    notify(next ? `已收藏「${item.name}」` : `已取消收藏「${item.name}」`)
+    notify(next ? t(`已收藏「${item.name}」`, `Favorited "${item.name}"`) : t(`已取消收藏「${item.name}」`, `Unfavorited "${item.name}"`))
     return true
   }).catch((err) => {
-    notify(`收藏保存失败：${err.message}`, true)
+    notify(t(`收藏保存失败：${err.message}`, `Failed to save favorite: ${err.message}`), true)
     return false
   })
 }
@@ -519,8 +525,8 @@ function editQueue(change: (rows: VfxQueueItem[]) => void, message?: string) {
       return true
     } catch (err) {
       queue.value = next
-      queueError.value = (err as Error).message || '本机服务连接失败'
-      notify(`队列保存失败：${queueError.value}`, true)
+      queueError.value = (err as Error).message || t('本机服务连接失败', 'Local server connection failed')
+      notify(t(`队列保存失败：${queueError.value}`, `Failed to save queue: ${queueError.value}`), true)
       return false
     }
   }).finally(() => { pendingQueueWrites-- })
@@ -531,7 +537,7 @@ async function retryQueueSave() {
   if (retryingQueue.value) return
   retryingQueue.value = true
   try {
-    await editQueue(() => {}, '特效队列已保存')
+    await editQueue(() => {}, t('特效队列已保存', 'VFX queue saved'))
   } finally {
     retryingQueue.value = false
   }
@@ -539,7 +545,7 @@ async function retryQueueSave() {
 
 function addToQueue(item: VfxCatalogItem) {
   void editQueue((rows) => {
-    if (rows.length >= 200) throw new Error('特效队列最多 200 项')
+    if (rows.length >= 200) throw new Error(t('特效队列最多 200 项', 'VFX queue is limited to 200 items'))
     rows.push({
       uid: crypto.randomUUID(),
       effectName: item.effectName,
@@ -549,14 +555,14 @@ function addToQueue(item: VfxCatalogItem) {
       rotation: [0, 0, 0],
       scale: [1, 1, 1],
     })
-  }, `已加入 GIA 队列：${item.name} (#${item.id})`).then(() => {
+  }, t(`已加入 GIA 队列：${item.name} (#${item.id})`, `Added to GIA queue: ${item.name} (#${item.id})`)).then(() => {
     if (previewMode.value === 'queue') void previewQueueComposite()
   })
 }
 
 function duplicateQueueItem(q: VfxQueueItem) {
   void editQueue((rows) => {
-    if (rows.length >= 200) throw new Error('特效队列最多 200 项')
+    if (rows.length >= 200) throw new Error(t('特效队列最多 200 项', 'VFX queue is limited to 200 items'))
     const idx = rows.findIndex((r) => r.uid === q.uid)
     const clone: VfxQueueItem = {
       ...structuredClone(toRaw(q)),
@@ -564,7 +570,7 @@ function duplicateQueueItem(q: VfxQueueItem) {
       position: [+(q.position[0] + 1).toFixed(2), q.position[1], q.position[2]],
     }
     rows.splice(idx >= 0 ? idx + 1 : rows.length, 0, clone)
-  }, `已复制「${q.name}」`).then(() => {
+  }, t(`已复制「${q.name}」`, `Duplicated "${q.name}"`)).then(() => {
     if (previewMode.value === 'queue') void previewQueueComposite()
   })
 }
@@ -599,7 +605,12 @@ function setQueueAxis(item: VfxQueueItem, key: 'position' | 'rotation' | 'scale'
   if (invalid) {
     delete axisDrafts[draft]
     input.value = String(item[key][axis])
-    return notify(key === 'scale' ? '缩放范围为 0.001 到 10000' : '数值超出允许范围', true)
+    return notify(
+      key === 'scale'
+        ? t('缩放范围为 0.001 到 10000', 'Scale must be between 0.001 and 10000')
+        : t('数值超出允许范围', 'Value is out of bounds'),
+      true,
+    )
   }
   // Immediate live viewport update in composite mode
   if (previewMode.value === 'queue') {
@@ -632,13 +643,18 @@ async function sendToEditorScene(singleOnly: boolean) {
         scale: [previewScale.value, previewScale.value, previewScale.value],
       }] : [])
     : queue.value
-  if (!payloadItems.length) return notify(singleOnly ? '请先选择一个特效' : 'GIA 队列为空', true)
+  if (!payloadItems.length) return notify(singleOnly ? t('请先选择一个特效', 'Select an effect first') : t('GIA 队列为空', 'GIA queue is empty'), true)
   sendingToScene.value = true
   try {
     const res = await vfxApi.sendToScene({ items: payloadItems, showMarker: true, layer: '特效' })
-    notify(`已向主场景编辑器发送 ${res.addedCount} 个特效锚点（图层「特效」）`)
+    notify(
+      t(
+        `已向主场景编辑器发送 ${res.addedCount} 个特效锚点（图层「特效」）`,
+        `Sent ${res.addedCount} VFX anchor(s) to Scene Editor (layer "VFX")`,
+      ),
+    )
   } catch (err) {
-    notify(`发送失败：${messageOf(err)}`, true)
+    notify(t(`发送失败：${messageOf(err)}`, `Send failed: ${messageOf(err)}`), true)
   } finally {
     sendingToScene.value = false
   }
@@ -656,9 +672,15 @@ async function flushVfxEdits() {
 
 async function goHome() {
   const saved = await flushVfxEdits()
-  if (recording.value) return notify(finishingRecording.value ? '正在保存视频，请稍候' : '请先停止录制并保存视频', true)
-  if (giaBusy.value) return notify('请等待 GIA 校准或导出完成', true)
-  if (!saved && !window.confirm('特效队列或收藏未能保存。仍要返回首页吗？')) return
+  if (recording.value)
+    return notify(
+      finishingRecording.value
+        ? t('正在保存视频，请稍候', 'Saving video, please wait')
+        : t('请先停止录制并保存视频', 'Stop recording and save the video first'),
+      true,
+    )
+  if (giaBusy.value) return notify(t('请等待 GIA 校准或导出完成', 'Wait for GIA calibration or export to finish'), true)
+  if (!saved && !window.confirm(t('特效队列或收藏未能保存。仍要返回首页吗？', 'VFX queue or favorites could not be saved. Return home anyway?'))) return
   discardQueueOnLeave = !saved
   window.location.assign('/')
 }
@@ -669,7 +691,7 @@ function closeExportDialog() { exportDialog.value?.close() }
 async function exportCurrentOrQueue(singleOnly: boolean) {
   if (giaBusy.value || disposed) return
   const item = singleOnly ? selectedMeta.value : null
-  if (singleOnly && !item) return notify('请先选择特效', true)
+  if (singleOnly && !item) return notify(t('请先选择特效', 'Select an effect first'), true)
   const queueSave = queueWrites
   const packageName = item ? `${item.name}_${item.id}` : queuePackageName.value
   const showMarker = giaShowMarker.value
@@ -678,9 +700,9 @@ async function exportCurrentOrQueue(singleOnly: boolean) {
     if (!item) {
       if (!await queueSave || disposed) return
       if (queueSave !== queueWrites || packageName !== queuePackageName.value || showMarker !== giaShowMarker.value) {
-        return notify('队列或导出选项已更改，请确认后重新导出', true)
+        return notify(t('队列或导出选项已更改，请确认后重新导出', 'Queue or export options changed. Review and export again.'), true)
       }
-      if (!queue.value.length) return notify('请先将特效加入 GIA 队列', true)
+      if (!queue.value.length) return notify(t('请先将特效加入 GIA 队列', 'Add effects to the GIA queue first'), true)
     }
     const payloadItems: VfxQueueItem[] = item ? [{
       uid: 'single', effectName: item.effectName, id: item.id, name: item.name,
@@ -690,14 +712,20 @@ async function exportCurrentOrQueue(singleOnly: boolean) {
     const res = await vfxApi.exportGia({ items: payloadItems, packageName, showMarker })
     if (disposed) return
     if (item || queueSave === queueWrites) completedExport.value = { result: res, item, packageName, showMarker }
-    const mode = res.nativeEffectComponentInjected ? '已写入特效组件' : '仅静态锚点，特效清单见 ZIP'
-    notify(lastExport.value ? `已导出 ${res.giaFile}（${mode}）` : `已导出 ${res.giaFile}，未包含后续更改`)
+    const mode = res.nativeEffectComponentInjected
+      ? t('已写入特效组件', 'native VFX component injected')
+      : t('仅静态锚点，特效清单见 ZIP', 'static anchors only; see manifest in ZIP')
+    notify(
+      lastExport.value
+        ? t(`已导出 ${res.giaFile}（${mode}）`, `Exported ${res.giaFile} (${mode})`)
+        : t(`已导出 ${res.giaFile}，未包含后续更改`, `Exported ${res.giaFile} (subsequent edits excluded)`),
+    )
     const a = document.createElement('a')
     a.href = res.giaUrl
     a.download = res.giaFile
     a.click()
   } catch (err) {
-    notify(`导出 GIA 失败: ${(err as Error).message}`, true)
+    notify(t(`导出 GIA 失败: ${(err as Error).message}`, `GIA export failed: ${(err as Error).message}`), true)
   } finally {
     exportingGia.value = false
   }
@@ -710,7 +738,7 @@ async function onCalibrateFile(e: Event) {
   if (!file || giaBusy.value) return
   const eid = Number(calEffectId.value)
   if (!Number.isInteger(eid) || eid <= 0) {
-    notify('请先输入样本中挂接的已知特效 ID（正整数）', true)
+    notify(t('请先输入样本中挂接的已知特效 ID（正整数）', 'Enter the known VFX ID (positive integer) attached in the sample first'), true)
     return
   }
   calibrating.value = true
@@ -722,9 +750,14 @@ async function onCalibrateFile(e: Event) {
     const res = await vfxApi.calibrateGia(eid, btoa(bin))
     giaStatus.value = res.giaStatus
     completedExport.value = null
-    notify('原生特效组件校准成功！后续导出的 .gia 将直接注入原生特效组件')
+    notify(
+      t(
+        '原生特效组件校准成功！后续导出的 .gia 将直接注入原生特效组件',
+        'Native VFX component calibrated! Future .gia exports will inject native VFX components directly.',
+      ),
+    )
   } catch (err) {
-    notify(`校准失败: ${(err as Error).message}`, true)
+    notify(t(`校准失败: ${(err as Error).message}`, `Calibration failed: ${(err as Error).message}`), true)
   } finally {
     calibrating.value = false
   }
@@ -761,9 +794,9 @@ async function reloadLibrary() {
       const first = items.value.find(x => x.hasVfx) || items.value[0]
       if (first) void selectEffect(first)
     }
-    notify(`已刷新特效库：${res.stats.readyEffects}/${res.stats.totalEffects} 实时可用`)
+    notify(t(`已刷新特效库：${res.stats.readyEffects}/${res.stats.totalEffects} 实时可用`, `VFX library reloaded: ${res.stats.readyEffects}/${res.stats.totalEffects} playable`))
   } catch (err) {
-    notify(`刷新失败: ${(err as Error).message}`, true)
+    notify(t(`刷新失败: ${(err as Error).message}`, `Reload failed: ${(err as Error).message}`), true)
   } finally {
     reloading = false
   }
@@ -771,7 +804,7 @@ async function reloadLibrary() {
 
 function copyText(text: string, label: string) {
   void navigator.clipboard?.writeText(text)
-  notify(`已复制${label}：${text}`)
+  notify(t(`已复制${label}：${text}`, `Copied ${label}: ${text}`))
 }
 
 function copyLuaSnippet() {
@@ -779,10 +812,10 @@ function copyLuaSnippet() {
     const lines = queue.value.map(
       (q) => `  { id = ${q.id}, name = ${JSON.stringify(q.name)}, key = ${JSON.stringify(q.effectName)}, pos = {${q.position.join(', ')}}, rot = {${q.rotation.join(', ')}}, scale = {${q.scale.join(', ')}} },`,
     )
-    copyText(`local VFX_LIST = {\n${lines.join('\n')}\n}`, 'Lua 队列片段')
+    copyText(`local VFX_LIST = {\n${lines.join('\n')}\n}`, t('Lua 队列片段', 'Lua queue snippet'))
   } else if (selectedMeta.value) {
     const m = selectedMeta.value
-    copyText(`{ id = ${m.id}, name = ${JSON.stringify(m.name)}, key = ${JSON.stringify(m.effectName)} }`, 'Lua 片段')
+    copyText(`{ id = ${m.id}, name = ${JSON.stringify(m.name)}, key = ${JSON.stringify(m.effectName)} }`, t('Lua 片段', 'Lua snippet'))
   }
 }
 
@@ -817,16 +850,16 @@ function toggleCameraBookmark() {
   if (!engine) return
   if (savedCamera.value) {
     engine.setCameraState(savedCamera.value)
-    notify('已恢复锁定机位')
+    notify(t('已恢复锁定机位', 'Restored saved camera'))
   } else {
     savedCamera.value = engine.getCameraState()
-    notify('已保存当前对比机位（再次点击恢复，右键清除）')
+    notify(t('已保存当前对比机位（再次点击恢复，右键清除）', 'Camera bookmarked (click to restore, right-click to clear)'))
   }
 }
 
 function clearCameraBookmark() {
   savedCamera.value = null
-  notify('已清除保存的机位')
+  notify(t('已清除保存的机位', 'Cleared camera bookmark'))
 }
 
 function toggleLoop() {
@@ -879,7 +912,7 @@ function capturePng(transparent = false) {
   const base = previewMode.value === 'queue' ? queuePackageName.value : (selectedMeta.value?.effectName || 'vfx')
   a.download = `${safeName(base)}${transparent ? '_alpha' : ''}.png`
   a.click()
-  notify(transparent ? '已保存透明背景 PNG 截图' : '已保存当前帧 PNG 截图')
+  notify(transparent ? t('已保存透明背景 PNG 截图', 'Saved transparent PNG snapshot') : t('已保存当前帧 PNG 截图', 'Saved PNG snapshot'))
 }
 
 function exportSpriteSheet() {
@@ -890,7 +923,7 @@ function exportSpriteSheet() {
   const base = previewMode.value === 'queue' ? queuePackageName.value : (selectedMeta.value?.effectName || 'vfx')
   a.download = `${safeName(base)}_spritesheet_4x4.png`
   a.click()
-  notify('已导出 4×4 透明通道雪碧图 (1024×1024 PNG)')
+  notify(t('已导出 4×4 透明通道雪碧图 (1024×1024 PNG)', 'Exported 4x4 alpha sprite sheet (1024x1024 PNG)'))
 }
 
 function releaseRecorder() {
@@ -923,14 +956,14 @@ function startOrStopRecordWebm(oneCycle = false) {
     mediaRecorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data) }
     mediaRecorder.onerror = () => {
       releaseRecorder()
-      notify('WebM 录制中断，请重新录制', true)
+      notify(t('WebM 录制中断，请重新录制', 'WebM recording interrupted. Please try again.'), true)
     }
     mediaRecorder.onstop = () => {
       const wasOne = recordingOneCycle.value
       releaseRecorder()
-      if (!chunks.length) return notify('未录制到视频帧，请重新录制', true)
+      if (!chunks.length) return notify(t('未录制到视频帧，请重新录制', 'No video frames captured. Please try again.'), true)
       download(new Blob(chunks), filename, 'video/webm')
-      notify(wasOne ? '已自动录满 1 周期并导出 WebM 视频' : '已导出 60fps WebM 视频')
+      notify(wasOne ? t('已自动录满 1 周期并导出 WebM 视频', 'Recorded 1 full cycle and exported WebM') : t('已导出 60fps WebM 视频', 'Exported 60fps WebM video'))
     }
     mediaRecorder.start(250)
     recording.value = true
@@ -943,14 +976,19 @@ function startOrStopRecordWebm(oneCycle = false) {
           mediaRecorder.stop()
         }
       })
-      notify(`正在精准录制 1 个周期（约 ${engine.getEffectDuration().toFixed(1)}s）...`)
+      notify(
+        t(
+          `正在精准录制 1 个周期（约 ${engine.getEffectDuration().toFixed(1)}s）...`,
+          `Recording 1 exact cycle (~${engine.getEffectDuration().toFixed(1)}s)...`,
+        ),
+      )
     } else {
-      notify('开始录制 60fps WebM...')
+      notify(t('开始录制 60fps WebM...', 'Recording 60fps WebM...'))
     }
   } catch (err) {
     if (!mediaRecorder) stream?.getTracks().forEach(track => track.stop())
     releaseRecorder()
-    notify('WebM 录制失败：' + messageOf(err), true)
+    notify(t('WebM 录制失败：', 'WebM recording failed: ') + messageOf(err), true)
   }
 }
 
@@ -1007,11 +1045,18 @@ function onSearchKeydown(e: KeyboardEvent) {
 }
 
 function renderModeLabel(m?: number) {
-  return ['公告板', '拉伸公告板', '水平公告板', '垂直公告板', '3D网格', '无渲染'][m ?? 0] ?? String(m)
+  return [
+    t('公告板', 'Billboard'),
+    t('拉伸公告板', 'Stretched Billboard'),
+    t('水平公告板', 'Horizontal Billboard'),
+    t('垂直公告板', 'Vertical Billboard'),
+    t('3D网格', '3D Mesh'),
+    t('无渲染', 'None'),
+  ][m ?? 0] ?? String(m)
 }
 
 function durationLabel(seconds: VfxCatalogItem['duration'], compact = false) {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return '时长未知'
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds)) return t('时长未知', 'Unknown')
   return `${compact ? seconds.toFixed(1) : seconds}s`
 }
 
@@ -1022,7 +1067,7 @@ function costLabel(item: VfxCatalogItem, digits: number) {
 
 function blendLabel(floats: Record<string, number>) {
   const dst = Math.round(floats._DstBlendMode ?? floats._DstBlend ?? 10)
-  return dst === 1 ? 'Additive 加法' : 'AlphaBlend 混合'
+  return dst === 1 ? t('Additive 加法', 'Additive') : t('AlphaBlend 混合', 'Alpha Blend')
 }
 
 function colorCss(c?: number[]) {
@@ -1068,7 +1113,7 @@ onMounted(async () => {
     const firstPlayable = items.value.find((x) => x.hasVfx) || items.value[0]
     if (firstPlayable && !selectedMeta.value) void selectEffect(firstPlayable)
   } catch (err) {
-    notify(`初始化失败: ${(err as Error).message}`, true)
+    notify(t(`初始化失败: ${(err as Error).message}`, `Initialization failed: ${(err as Error).message}`), true)
   }
 })
 
@@ -1090,48 +1135,53 @@ onUnmounted(() => {
 <template>
   <!-- Row 1: Studio TopBar (34px) -->
   <header class="topbar">
-    <a class="home-back-link" href="/" title="返回功能选择首页" @click.prevent="goHome">
-      <StudioIcon name="home" /><span>首页</span>
+    <a class="home-back-link" href="/" :title="t('返回功能选择首页', 'Back to Home')" @click.prevent="goHome">
+      <StudioIcon name="home" /><span>{{ t('首页', 'Home') }}</span>
     </a>
     <button class="file-button" popovertarget="vfx-file-menu" aria-haspopup="menu">
-      文件<span data-icon="chevronDown"><StudioIcon name="chevronDown" /></span>
+      {{ t('文件', 'File') }}<span data-icon="chevronDown"><StudioIcon name="chevronDown" /></span>
     </button>
     <div class="quick-access">
-      <button @click="restartPlay" title="重播特效 R"><StudioIcon name="rotate" /></button>
-      <button @click="engine?.resetCamera()" title="重置视角 F"><StudioIcon name="focus" /></button>
-      <button @click="reloadLibrary" title="刷新特效库"><StudioIcon name="layers" /></button>
+      <button @click="restartPlay" :title="t('重播特效 R', 'Replay VFX (R)')"><StudioIcon name="rotate" /></button>
+      <button @click="engine?.resetCamera()" :title="t('重置视角 F', 'Reset Camera (F)')"><StudioIcon name="focus" /></button>
+      <button @click="reloadLibrary" :title="t('刷新特效库', 'Reload VFX Library')"><StudioIcon name="layers" /></button>
     </div>
-    <div role="tablist" aria-label="功能区" class="ribbon-tabs">
-      <button role="tab" :aria-selected="ribbonTab === 'home'" @click="ribbonTab = 'home'">主页</button>
-      <button role="tab" :aria-selected="ribbonTab === 'playback'" @click="ribbonTab = 'playback'">播放与采集</button>
-      <button role="tab" :aria-selected="ribbonTab === 'view'" @click="ribbonTab = 'view'">视图</button>
+    <div role="tablist" :aria-label="t('功能区', 'Ribbon')" class="ribbon-tabs">
+      <button role="tab" :aria-selected="ribbonTab === 'home'" @click="ribbonTab = 'home'">{{ t('主页', 'Home') }}</button>
+      <button role="tab" :aria-selected="ribbonTab === 'playback'" @click="ribbonTab = 'playback'">{{ t('播放与采集', 'Playback & Capture') }}</button>
+      <button role="tab" :aria-selected="ribbonTab === 'view'" @click="ribbonTab = 'view'">{{ t('视图', 'View') }}</button>
     </div>
     <div class="project-title">
       <i class="dot" :class="{ dirty: queue.length > 0 }"></i>
-      <input v-model="giaPkgName" :disabled="exportingGia" aria-label="导出包名称" maxlength="120" />
+      <input v-model="giaPkgName" :disabled="exportingGia" :aria-label="t('导出包名称', 'Export Package Name')" maxlength="120" />
       <span id="save-state" v-if="boot">
-        千星 {{ boot.gameVersion }} | {{ boot.stats.readyEffects }}/{{ boot.stats.totalEffects }} 实时特效
+        {{ t(`千星 ${boot.gameVersion} | ${boot.stats.readyEffects}/${boot.stats.totalEffects} 实时特效`, `Miliastra ${boot.gameVersion} | ${boot.stats.readyEffects}/${boot.stats.totalEffects} Live VFX`) }}
       </span>
     </div>
     <nav>
-      <button class="secondary" :disabled="sendingToScene || (!selectedMeta && !queue.length)" title="将当前特效或队列锚点发送到场景编辑器" @click="sendToEditorScene(previewMode === 'single')">
-        <StudioIcon name="export" />发至场景
+      <button
+        class="secondary"
+        :disabled="sendingToScene || (!selectedMeta && !queue.length)"
+        :title="t('将当前特效或队列锚点发送到场景编辑器', 'Send current effect or queue anchors to Scene Editor')"
+        @click="sendToEditorScene(previewMode === 'single')"
+      >
+        <StudioIcon name="export" />{{ t('发至场景', 'Send to Scene') }}
       </button>
       <button id="export" class="primary" :disabled="exportingGia" @click="openExportDialog">
-        <StudioIcon name="download" />导出 GIA{{ queue.length ? ` (${queue.length})` : '' }}
+        <StudioIcon name="download" />{{ t('导出 GIA', 'Export GIA') }}{{ queue.length ? ` (${queue.length})` : '' }}
       </button>
     </nav>
   </header>
 
   <div id="vfx-file-menu" popover class="studio-menu" role="menu">
-    <button role="menuitem" @click="reloadLibrary"><StudioIcon name="layers" />刷新本地特效库</button>
-    <button role="menuitem" :disabled="!activePkg" @click="capturePng(false)"><StudioIcon name="export" />保存当前帧 PNG</button>
-    <button role="menuitem" :disabled="!activePkg" @click="capturePng(true)"><StudioIcon name="sparkles" />保存透明背景 PNG</button>
-    <button role="menuitem" :disabled="!activePkg" @click="exportSpriteSheet"><StudioIcon name="grid" />导出 4×4 雪碧图 PNG</button>
-    <button role="menuitem" :disabled="!canToggleRecording" @click="startOrStopRecordWebm(true)"><StudioIcon name="clock" />{{ recording ? '停止录制 WebM' : '精准录制 1 周期 WebM' }}</button>
+    <button role="menuitem" @click="reloadLibrary"><StudioIcon name="layers" />{{ t('刷新本地特效库', 'Reload Local VFX Library') }}</button>
+    <button role="menuitem" :disabled="!activePkg" @click="capturePng(false)"><StudioIcon name="export" />{{ t('保存当前帧 PNG', 'Save Frame PNG') }}</button>
+    <button role="menuitem" :disabled="!activePkg" @click="capturePng(true)"><StudioIcon name="sparkles" />{{ t('保存透明背景 PNG', 'Save Transparent PNG') }}</button>
+    <button role="menuitem" :disabled="!activePkg" @click="exportSpriteSheet"><StudioIcon name="grid" />{{ t('导出 4×4 雪碧图 PNG', 'Export 4x4 Sprite Sheet PNG') }}</button>
+    <button role="menuitem" :disabled="!canToggleRecording" @click="startOrStopRecordWebm(true)"><StudioIcon name="clock" />{{ recording ? t('停止录制 WebM', 'Stop Recording WebM') : t('精准录制 1 周期 WebM', 'Record 1 Cycle WebM') }}</button>
     <hr />
-    <button role="menuitem" :disabled="sendingToScene" @click="sendToEditorScene(previewMode === 'single')"><StudioIcon name="place" />发送到主场景编辑器</button>
-    <button role="menuitem" @click="openExportDialog"><StudioIcon name="download" />导出千星 GIA...</button>
+    <button role="menuitem" :disabled="sendingToScene" @click="sendToEditorScene(previewMode === 'single')"><StudioIcon name="place" />{{ t('发送到主场景编辑器', 'Send to Scene Editor') }}</button>
+    <button role="menuitem" @click="openExportDialog"><StudioIcon name="download" />{{ t('导出千星 GIA...', 'Export Miliastra GIA...') }}</button>
   </div>
 
   <!-- Row 2: Studio RibbonBar (66px) -->
@@ -1139,89 +1189,104 @@ onUnmounted(() => {
     <section :hidden="ribbonTab !== 'home'" role="tabpanel">
       <div class="ribbon-group">
         <div class="commands">
-          <button :class="{ active: telemetry.playing }" @click="togglePlay" title="播放/暂停 Space">
-            <StudioIcon name="clock" />{{ telemetry.playing ? '暂停' : '播放' }}
+          <button :class="{ active: telemetry.playing }" @click="togglePlay" :title="t('播放/暂停 Space', 'Play/Pause (Space)')">
+            <StudioIcon name="clock" />{{ telemetry.playing ? t('暂停', 'Pause') : t('播放', 'Play') }}
           </button>
-          <button @click="restartPlay" title="重播 R">
-            <StudioIcon name="rotate" />重播
+          <button @click="restartPlay" :title="t('重播 R', 'Replay (R)')">
+            <StudioIcon name="rotate" />{{ t('重播', 'Replay') }}
           </button>
-          <button @click="stepFrame" title="单步前进 1 帧">
-            <StudioIcon name="chevronRight" />单步
+          <button @click="stepFrame" :title="t('单步前进 1 帧', 'Step forward 1 frame')">
+            <StudioIcon name="chevronRight" />{{ t('单步', 'Step') }}
           </button>
           <button :class="{ active: telemetry.loopOverride }" :aria-pressed="telemetry.loopOverride" @click="toggleLoop">
-            <StudioIcon name="undo" />循环
+            <StudioIcon name="undo" />{{ t('循环', 'Loop') }}
           </button>
         </div>
-        <span class="group-label">播放控制</span>
+        <span class="group-label">{{ t('播放控制', 'Playback') }}</span>
       </div>
 
       <div class="ribbon-group">
         <div class="commands">
           <button :class="{ active: envPreset === 'studio-dark' }" @click="setEnv('studio-dark')">
-            <StudioIcon name="shadeSolid" />暗影
+            <StudioIcon name="shadeSolid" />{{ t('暗影', 'Dark') }}
           </button>
           <button :class="{ active: envPreset === 'studio-gray' }" @click="setEnv('studio-gray')">
-            <StudioIcon name="shadeMaterial" />中性灰
+            <StudioIcon name="shadeMaterial" />{{ t('中性灰', 'Gray') }}
           </button>
           <button :class="{ active: envPreset === 'teyvat-day' }" @click="setEnv('teyvat-day')">
-            <StudioIcon name="shadeRendered" />昼景
+            <StudioIcon name="shadeRendered" />{{ t('昼景', 'Day') }}
           </button>
           <button :class="{ active: envPreset === 'teyvat-night' }" @click="setEnv('teyvat-night')">
-            <StudioIcon name="shadeToon" />星夜
+            <StudioIcon name="shadeToon" />{{ t('星夜', 'Night') }}
           </button>
         </div>
-        <span class="group-label">背景环境</span>
+        <span class="group-label">{{ t('背景环境', 'Backdrop') }}</span>
       </div>
 
       <div class="ribbon-group">
         <div class="commands">
           <button :class="{ active: bloomEnabled }" :aria-pressed="bloomEnabled" @click="toggleBloom">
-            <StudioIcon name="sun" />泛光
+            <StudioIcon name="sun" />{{ t('泛光', 'Bloom') }}
           </button>
           <button :class="{ active: showGrid }" :aria-pressed="showGrid" @click="toggleGrid">
-            <StudioIcon name="grid" />网格
+            <StudioIcon name="grid" />{{ t('网格', 'Grid') }}
           </button>
           <button :class="{ active: showCharRef }" :aria-pressed="showCharRef" @click="toggleCharRef">
-            <StudioIcon name="wirecylinder" />角色比例
+            <StudioIcon name="wirecylinder" />{{ t('角色比例', 'Char Scale') }}
           </button>
-          <button :class="{ active: !!savedCamera }" @click="toggleCameraBookmark" @contextmenu.prevent="clearCameraBookmark" title="左键保存/恢复对比机位，右键清除">
-            <StudioIcon name="focus" />{{ savedCamera ? '恢复机位' : '锁定机位' }}
+          <button
+            :class="{ active: !!savedCamera }"
+            @click="toggleCameraBookmark"
+            @contextmenu.prevent="clearCameraBookmark"
+            :title="t('左键保存/恢复对比机位，右键清除', 'Click to save/restore comparison camera; right-click to clear')"
+          >
+            <StudioIcon name="focus" />{{ savedCamera ? t('恢复机位', 'Restore Cam') : t('锁定机位', 'Save Cam') }}
           </button>
         </div>
-        <span class="group-label">视口辅助</span>
+        <span class="group-label">{{ t('视口辅助', 'Viewport') }}</span>
       </div>
 
       <div class="ribbon-group">
         <div class="commands">
           <button :disabled="!selectedMeta" @click="selectedMeta && addToQueue(selectedMeta)">
-            <StudioIcon name="plusCircle" />加入队列
+            <StudioIcon name="plusCircle" />{{ t('加入队列', 'Add Queue') }}
           </button>
-          <button :class="{ active: previewMode === 'queue' }" :disabled="!queue.length" @click="togglePreviewMode" title="在 3D 视口中同时叠加预览队列里的所有特效">
-            <StudioIcon name="layers" />合景预览
+          <button
+            :class="{ active: previewMode === 'queue' }"
+            :disabled="!queue.length"
+            @click="togglePreviewMode"
+            :title="t('在 3D 视口中同时叠加预览队列里的所有特效', 'Preview all queued effects together in 3D')"
+          >
+            <StudioIcon name="layers" />{{ t('合景预览', 'Composite') }}
           </button>
-          <button :disabled="!activePkg" @click="capturePng(true)" title="导出透明背景 PNG">
-            <StudioIcon name="sparkles" />透明 PNG
+          <button :disabled="!activePkg" @click="capturePng(true)" :title="t('导出透明背景 PNG', 'Export transparent PNG')">
+            <StudioIcon name="sparkles" />{{ t('透明 PNG', 'Alpha PNG') }}
           </button>
-          <button :class="{ active: recording }" :disabled="!canToggleRecording" @click="startOrStopRecordWebm(true)" title="从 t=0 自动录满 1 个完整周期并停止">
-            <StudioIcon name="clock" />{{ recording ? '停止录制' : '录 1 周期' }}
+          <button
+            :class="{ active: recording }"
+            :disabled="!canToggleRecording"
+            @click="startOrStopRecordWebm(true)"
+            :title="t('从 t=0 自动录满 1 个完整周期并停止', 'Auto-record 1 full cycle from t=0 and stop')"
+          >
+            <StudioIcon name="clock" />{{ recording ? t('停止录制', 'Stop Rec') : t('录 1 周期', 'Rec 1 Cycle') }}
           </button>
         </div>
-        <span class="group-label">编排与采集</span>
+        <span class="group-label">{{ t('编排与采集', 'Stage & Capture') }}</span>
       </div>
 
       <div class="ribbon-group">
         <div class="commands">
           <button :class="{ active: docks.toolbox }" :aria-pressed="docks.toolbox" @click="docks.toolbox = !docks.toolbox">
-            <StudioIcon name="toolbox" />特效库
+            <StudioIcon name="toolbox" />{{ t('特效库', 'Library') }}
           </button>
           <button :class="{ active: docks.explorer }" :aria-pressed="docks.explorer" @click="docks.explorer = !docks.explorer">
-            <StudioIcon name="explorer" />层级树
+            <StudioIcon name="explorer" />{{ t('层级树', 'Hierarchy') }}
           </button>
           <button :class="{ active: docks.properties }" :aria-pressed="docks.properties" @click="docks.properties = !docks.properties">
-            <StudioIcon name="sliders" />属性
+            <StudioIcon name="sliders" />{{ t('属性', 'Properties') }}
           </button>
         </div>
-        <span class="group-label">面板</span>
+        <span class="group-label">{{ t('面板', 'Panels') }}</span>
       </div>
     </section>
 
@@ -1232,7 +1297,7 @@ onUnmounted(() => {
             <StudioIcon name="clock" />{{ s }}x
           </button>
         </div>
-        <span class="group-label">播放倍速</span>
+        <span class="group-label">{{ t('播放倍速', 'Speed') }}</span>
       </div>
       <div class="ribbon-group">
         <div class="commands">
@@ -1240,45 +1305,45 @@ onUnmounted(() => {
             <StudioIcon name="scale" />{{ sc }}x
           </button>
         </div>
-        <span class="group-label">预览尺寸</span>
+        <span class="group-label">{{ t('预览尺寸', 'Scale') }}</span>
       </div>
       <div class="ribbon-group">
         <div class="commands">
-          <button :disabled="!activePkg" @click="capturePng(false)"><StudioIcon name="export" />带底 PNG</button>
-          <button :disabled="!activePkg" @click="capturePng(true)"><StudioIcon name="sparkles" />透明 PNG</button>
-          <button :disabled="!activePkg" @click="exportSpriteSheet"><StudioIcon name="grid" />4×4 雪碧图</button>
+          <button :disabled="!activePkg" @click="capturePng(false)"><StudioIcon name="export" />{{ t('带底 PNG', 'Frame PNG') }}</button>
+          <button :disabled="!activePkg" @click="capturePng(true)"><StudioIcon name="sparkles" />{{ t('透明 PNG', 'Alpha PNG') }}</button>
+          <button :disabled="!activePkg" @click="exportSpriteSheet"><StudioIcon name="grid" />{{ t('4×4 雪碧图', '4x4 Sheet') }}</button>
           <button :class="{ active: recording && recordingOneCycle }" :disabled="!canToggleRecording" @click="startOrStopRecordWebm(true)">
-            <StudioIcon name="clock" />{{ recording ? '停止录制' : '录 1 周期' }}
+            <StudioIcon name="clock" />{{ recording ? t('停止录制', 'Stop Rec') : t('录 1 周期', 'Rec 1 Cycle') }}
           </button>
           <button :class="{ active: recording && !recordingOneCycle }" :disabled="!canToggleRecording" @click="startOrStopRecordWebm(false)">
-            <StudioIcon name="clock" />自由录制
+            <StudioIcon name="clock" />{{ t('自由录制', 'Free Rec') }}
           </button>
         </div>
-        <span class="group-label">导出素材</span>
+        <span class="group-label">{{ t('导出素材', 'Capture') }}</span>
       </div>
     </section>
 
     <section :hidden="ribbonTab !== 'view'" role="tabpanel">
       <div class="ribbon-group">
         <div class="commands">
-          <button :class="{ active: docks.toolbox }" @click="docks.toolbox = !docks.toolbox"><StudioIcon name="toolbox" />特效库</button>
-          <button :class="{ active: docks.explorer }" @click="docks.explorer = !docks.explorer"><StudioIcon name="explorer" />层级树</button>
-          <button :class="{ active: docks.properties }" @click="docks.properties = !docks.properties"><StudioIcon name="sliders" />属性</button>
-          <button @click="resetLayout"><StudioIcon name="layout" />重置布局</button>
+          <button :class="{ active: docks.toolbox }" @click="docks.toolbox = !docks.toolbox"><StudioIcon name="toolbox" />{{ t('特效库', 'Library') }}</button>
+          <button :class="{ active: docks.explorer }" @click="docks.explorer = !docks.explorer"><StudioIcon name="explorer" />{{ t('层级树', 'Hierarchy') }}</button>
+          <button :class="{ active: docks.properties }" @click="docks.properties = !docks.properties"><StudioIcon name="sliders" />{{ t('属性', 'Properties') }}</button>
+          <button @click="resetLayout"><StudioIcon name="layout" />{{ t('重置布局', 'Reset Layout') }}</button>
         </div>
-        <span class="group-label">窗口</span>
+        <span class="group-label">{{ t('窗口', 'Panels') }}</span>
       </div>
       <div class="ribbon-group">
         <div class="commands">
-          <button @click="engine?.snapView('iso')"><StudioIcon name="cube" />总览</button>
-          <button @click="engine?.snapView('top')"><StudioIcon name="layers" />俯视</button>
-          <button @click="engine?.snapView('front')"><StudioIcon name="front" />正视</button>
-          <button @click="engine?.snapView('right')"><StudioIcon name="right" />右视</button>
+          <button @click="engine?.snapView('iso')"><StudioIcon name="cube" />{{ t('总览', 'Overview') }}</button>
+          <button @click="engine?.snapView('top')"><StudioIcon name="layers" />{{ t('俯视', 'Top') }}</button>
+          <button @click="engine?.snapView('front')"><StudioIcon name="front" />{{ t('正视', 'Front') }}</button>
+          <button @click="engine?.snapView('right')"><StudioIcon name="right" />{{ t('右视', 'Right') }}</button>
           <button :class="{ active: !!savedCamera }" @click="toggleCameraBookmark" @contextmenu.prevent="clearCameraBookmark">
-            <StudioIcon name="focus" />{{ savedCamera ? '恢复机位' : '保存机位' }}
+            <StudioIcon name="focus" />{{ savedCamera ? t('恢复机位', 'Restore Cam') : t('保存机位', 'Save Cam') }}
           </button>
         </div>
-        <span class="group-label">视角与对比</span>
+        <span class="group-label">{{ t('视角与对比', 'Camera') }}</span>
       </div>
     </section>
   </div>
@@ -1292,7 +1357,7 @@ onUnmounted(() => {
           <div class="document-tabs" role="tablist">
             <div class="document-tab" role="tab" aria-selected="true" v-if="previewMode === 'queue'">
               <StudioIcon name="layers" />
-              <span class="tab-name">合景队列预览（{{ queue.length }} 项）</span>
+              <span class="tab-name">{{ t(`合景队列预览（${queue.length} 项）`, `Composite Queue (${queue.length})`) }}</span>
             </div>
             <div class="document-tab" role="tab" aria-selected="true" v-else-if="selectedMeta">
               <StudioIcon name="sun" />
@@ -1300,17 +1365,17 @@ onUnmounted(() => {
             </div>
             <div class="document-tab" role="tab" aria-selected="true" v-else>
               <StudioIcon name="workspace" />
-              <span class="tab-name">未选择特效</span>
+              <span class="tab-name">{{ t('未选择特效', 'No Effect Selected') }}</span>
             </div>
           </div>
           <span id="viewport-tool" style="margin-left:auto;display:flex;align-items:center;gap:4px;" v-if="selectedMeta">
-            <button style="height:22px;padding:0 6px;font-size:11px;color:var(--studio-secondary)" title="点击复制官方数字 ID" @click="copyText(String(selectedMeta.id), '特效 ID')">
+            <button style="height:22px;padding:0 6px;font-size:11px;color:var(--studio-secondary)" :title="t('点击复制官方数字 ID', 'Click to copy official ID')" @click="copyText(String(selectedMeta.id), t('特效 ID', 'VFX ID'))">
               #{{ selectedMeta.id }}
             </button>
-            <button style="height:22px;padding:0 6px;font-size:11px;color:var(--studio-secondary)" title="点击复制内部名" @click="copyText(selectedMeta.effectName, '内部名')">
+            <button style="height:22px;padding:0 6px;font-size:11px;color:var(--studio-secondary)" :title="t('点击复制内部名', 'Click to copy internal name')" @click="copyText(selectedMeta.effectName, t('内部名', 'Internal Name'))">
               {{ selectedMeta.effectName }}
             </button>
-            <button style="height:22px;padding:0 6px;font-size:11px;color:var(--studio-accent)" title="复制 Lua 代码片段" @click="copyLuaSnippet">
+            <button style="height:22px;padding:0 6px;font-size:11px;color:var(--studio-accent)" :title="t('复制 Lua 代码片段', 'Copy Lua snippet')" @click="copyLuaSnippet">
               Lua
             </button>
           </span>
@@ -1322,46 +1387,46 @@ onUnmounted(() => {
           <div id="selection-toolbar" v-if="previewMode === 'queue'">
             <span data-icon="layers"><StudioIcon name="layers" /></span>
             <span id="selection-label">
-              队列合景 ({{ queue.length }}) | 总负荷 {{ queueStats.load }} | {{ queueStats.memKb }} KB
+              {{ t(`队列合景 (${queue.length}) | 总负荷 ${queueStats.load} | ${queueStats.memKb} KB`, `Composite (${queue.length}) | Load ${queueStats.load} | ${queueStats.memKb} KB`) }}
             </span>
           </div>
           <div id="selection-toolbar" v-else-if="selectedMeta">
             <span data-icon="sun"><StudioIcon name="sun" /></span>
             <span id="selection-label">
-              {{ selectedMeta.name }} #{{ selectedMeta.id }} | {{ selectedMeta.isLoop ? '循环' : durationLabel(selectedMeta.duration) }}
+              {{ selectedMeta.name }} #{{ selectedMeta.id }} | {{ selectedMeta.isLoop ? t('循环', 'Loop') : durationLabel(selectedMeta.duration) }}
             </span>
           </div>
 
-          <div id="viewport-shading" aria-label="快捷环境切换">
-            <button :class="{ active: envPreset === 'studio-dark' }" title="暗影工作室" @click="setEnv('studio-dark')"><StudioIcon name="shadeSolid" /></button>
-            <button :class="{ active: envPreset === 'studio-gray' }" title="中性灰" @click="setEnv('studio-gray')"><StudioIcon name="shadeMaterial" /></button>
-            <button :class="{ active: envPreset === 'teyvat-day' }" title="提瓦特昼景" @click="setEnv('teyvat-day')"><StudioIcon name="shadeRendered" /></button>
-            <button :class="{ active: envPreset === 'teyvat-night' }" title="星夜蓝幕" @click="setEnv('teyvat-night')"><StudioIcon name="shadeToon" /></button>
+          <div id="viewport-shading" :aria-label="t('快捷环境切换', 'Quick backdrop switch')">
+            <button :class="{ active: envPreset === 'studio-dark' }" :title="t('暗影工作室', 'Dark Studio')" @click="setEnv('studio-dark')"><StudioIcon name="shadeSolid" /></button>
+            <button :class="{ active: envPreset === 'studio-gray' }" :title="t('中性灰', 'Neutral Gray')" @click="setEnv('studio-gray')"><StudioIcon name="shadeMaterial" /></button>
+            <button :class="{ active: envPreset === 'teyvat-day' }" :title="t('提瓦特昼景', 'Teyvat Day')" @click="setEnv('teyvat-day')"><StudioIcon name="shadeRendered" /></button>
+            <button :class="{ active: envPreset === 'teyvat-night' }" :title="t('星夜蓝幕', 'Starry Night')" @click="setEnv('teyvat-night')"><StudioIcon name="shadeToon" /></button>
           </div>
 
           <div id="viewport-help">
-            <span>左键 旋转</span>
-            <span>右键/Shift 平移</span>
-            <span>滚轮 缩放</span>
-            <span>Space 播放</span>
-            <span>↑↓←→ 切特效</span>
-            <span>R 重播</span>
-            <span>F 聚焦</span>
+            <span>{{ t('左键 旋转', 'LMB Orbit') }}</span>
+            <span>{{ t('右键/Shift 平移', 'RMB/Shift Pan') }}</span>
+            <span>{{ t('滚轮 缩放', 'Wheel Zoom') }}</span>
+            <span>{{ t('Space 播放', 'Space Play') }}</span>
+            <span>{{ t('↑↓←→ 切特效', 'Arrows Switch') }}</span>
+            <span>{{ t('R 重播', 'R Replay') }}</span>
+            <span>{{ t('F 聚焦', 'F Focus') }}</span>
           </div>
 
           <div class="loading-overlay" v-if="loadingVfx">
             <div class="loader"></div>
-            <span>正在加载实时特效资源...</span>
+            <span>{{ t('正在加载实时特效资源...', 'Loading real-time VFX assets...') }}</span>
           </div>
         </div>
 
         <!-- Compact Studio Playback Timeline Bar -->
         <div class="vfx-timeline">
           <button :class="{ active: telemetry.playing }" @click="togglePlay" title="Space">
-            {{ telemetry.playing ? '暂停' : '播放' }}
+            {{ telemetry.playing ? t('暂停', 'Pause') : t('播放', 'Play') }}
           </button>
-          <button @click="restartPlay" title="R">重播</button>
-          <button @click="stepFrame">+1帧</button>
+          <button @click="restartPlay" title="R">{{ t('重播', 'Replay') }}</button>
+          <button @click="stepFrame">{{ t('+1帧', '+1f') }}</button>
 
           <input
             type="range"
@@ -1374,25 +1439,25 @@ onUnmounted(() => {
           />
           <span class="vfx-time">{{ telemetry.time.toFixed(2) }}s / {{ telemetry.duration.toFixed(2) }}s</span>
 
-          <div class="vfx-speed-group" title="播放倍速">
+          <div class="vfx-speed-group" :title="t('播放倍速', 'Playback speed')">
             <button v-for="s in [0.25, 0.5, 1, 1.5, 2]" :key="s" :class="{ active: telemetry.speed === s }" @click="setSpeed(s)">
               {{ s }}x
             </button>
           </div>
 
-          <div class="vfx-speed-group" v-if="previewMode === 'single'" title="临时预览缩放比例">
+          <div class="vfx-speed-group" v-if="previewMode === 'single'" :title="t('临时预览缩放比例', 'Preview scale multiplier')">
             <button v-for="sc in [0.5, 1, 2, 3]" :key="sc" :class="{ active: previewScale === sc }" @click="setPreviewScale(sc)">
               {{ sc }}×
             </button>
           </div>
-          <span v-if="previewMode === 'single' && previewScale !== 1 && selectedMeta?.notRecommendedScale" class="vfx-scale-warn" title="官方标记此特效不建议缩放">
-            不建议缩放
+          <span v-if="previewMode === 'single' && previewScale !== 1 && selectedMeta?.notRecommendedScale" class="vfx-scale-warn" :title="t('官方标记此特效不建议缩放', 'Officially marked as not recommended for scaling')">
+            {{ t('不建议缩放', 'Avoid scaling') }}
           </span>
 
-          <button :class="{ active: telemetry.loopOverride }" @click="toggleLoop">循环</button>
+          <button :class="{ active: telemetry.loopOverride }" @click="toggleLoop">{{ t('循环', 'Loop') }}</button>
 
           <label class="vfx-bloom-slider" v-if="bloomEnabled">
-            泛光
+            {{ t('泛光', 'Bloom') }}
             <input type="range" min="0" max="1.6" step="0.05" :value="bloomStrength" @input="onBloomStrength" />
           </label>
         </div>
@@ -1404,27 +1469,27 @@ onUnmounted(() => {
         class="pane-splitter horizontal"
         :class="{ dragging: draggingSplitter === 'toolbox' }"
         @pointerdown="startSplit('toolbox', $event)"
-        title="拖拽调整特效库高度"
+        :title="t('拖拽调整特效库高度', 'Drag to resize VFX library height')"
       ></div>
 
       <!-- Bottom: Sleek Visual-First VFX Toolbox -->
-      <section id="toolbox-panel" class="panel library" :hidden="!docks.toolbox" aria-label="特效工具箱">
+      <section id="toolbox-panel" class="panel library" :hidden="!docks.toolbox" :aria-label="t('特效工具箱', 'VFX Toolbox')">
         <header class="dock-title vfx-tb-bar">
           <span data-icon="toolbox"><StudioIcon name="toolbox" /></span>
-          <h2>特效库</h2>
+          <h2>{{ t('特效库', 'VFX Library') }}</h2>
 
           <div class="library-tabs vfx-tb-tabs" role="tablist">
-            <button :class="{ active: filterTab === 'all' }" @click="filterTab = 'all'">全部</button>
-            <button :class="{ active: filterTab === 'loop' }" @click="filterTab = 'loop'">循环</button>
-            <button :class="{ active: filterTab === 'once' }" @click="filterTab = 'once'">单次</button>
-            <button :class="{ active: filterTab === 'fav' }" @click="filterTab = 'fav'">收藏</button>
-            <button :class="{ active: filterTab === 'recent' }" @click="filterTab = 'recent'">最近</button>
+            <button :class="{ active: filterTab === 'all' }" @click="filterTab = 'all'">{{ t('全部', 'All') }}</button>
+            <button :class="{ active: filterTab === 'loop' }" @click="filterTab = 'loop'">{{ t('循环', 'Loop') }}</button>
+            <button :class="{ active: filterTab === 'once' }" @click="filterTab = 'once'">{{ t('单次', 'One-Shot') }}</button>
+            <button :class="{ active: filterTab === 'fav' }" @click="filterTab = 'fav'">{{ t('收藏', 'Fav') }}</button>
+            <button :class="{ active: filterTab === 'recent' }" @click="filterTab = 'recent'">{{ t('最近', 'Recent') }}</button>
           </div>
 
-          <select v-model="selectedGroup" class="vfx-tb-select" aria-label="特效来源">
-            <option value="">全部来源</option>
+          <select v-model="selectedGroup" class="vfx-tb-select" :aria-label="t('特效来源', 'VFX source')">
+            <option value="">{{ t('全部来源', 'All Sources') }}</option>
             <option v-for="g in boot?.sourceGroups || []" :key="g.name" :value="g.name">
-              {{ g.name }} ({{ g.count }})
+              {{ displayVfxGroup(g.name) }} ({{ g.count }})
             </option>
           </select>
 
@@ -1432,19 +1497,19 @@ onUnmounted(() => {
             v-if="selectedTags.length"
             type="button"
             class="vfx-tb-pill"
-            title="点击清除已选标签"
+            :title="t('点击清除已选标签', 'Click to clear selected tags')"
             @click="selectedTags = []; void fetchCatalog()"
           >
-            {{ selectedTags.length }} 标签 <StudioIcon name="close" />
+            {{ t(`${selectedTags.length} 标签`, `${selectedTags.length} tag(s)`) }} <StudioIcon name="close" />
           </button>
           <button
             v-if="maxLoadCost != null"
             type="button"
             class="vfx-tb-pill"
-            title="点击取消负荷上限"
+            :title="t('点击取消负荷上限', 'Click to clear load limit')"
             @click="maxLoadCost = null"
           >
-            负荷≤{{ maxLoadCost }} <StudioIcon name="close" />
+            {{ t(`负荷≤${maxLoadCost}`, `Load≤${maxLoadCost}`) }} <StudioIcon name="close" />
           </button>
 
           <div class="vfx-tb-right">
@@ -1453,12 +1518,12 @@ onUnmounted(() => {
               <input
                 id="asset-search"
                 v-model="query"
-                placeholder="搜索..."
+                :placeholder="t('搜索...', 'Search...')"
                 autocomplete="off"
-                aria-label="搜索特效"
+                :aria-label="t('搜索特效', 'Search effects')"
                 @keydown="onSearchKeydown"
               />
-              <button v-if="query" type="button" class="search-clear" title="清空 (Esc)" @click="query = ''">
+              <button v-if="query" type="button" class="search-clear" :title="t('清空 (Esc)', 'Clear (Esc)')" @click="query = ''">
                 <StudioIcon name="close" />
               </button>
               <kbd v-else>/</kbd>
@@ -1471,32 +1536,32 @@ onUnmounted(() => {
               :class="{ 'has-dot': hasExtraFilters }"
               popovertarget="vfx-filter-menu"
               aria-haspopup="true"
-              title="标签、负荷上限与排序"
-              aria-label="筛选与标签"
+              :title="t('标签、负荷上限与排序', 'Tags, load budget, and sort')"
+              :aria-label="t('筛选与标签', 'Filter and tags')"
             >
               <StudioIcon name="sliders" />
             </button>
 
-            <span id="result-count" class="vfx-tb-count" :title="boot ? `${boot.stats.readyEffects}/${boot.stats.totalEffects} 可实时预览` : ''">
+            <span id="result-count" class="vfx-tb-count" :title="boot ? t(`${boot.stats.readyEffects}/${boot.stats.totalEffects} 可实时预览`, `${boot.stats.readyEffects}/${boot.stats.totalEffects} playable in 3D`) : ''">
               {{ totalCount.toLocaleString() }}
             </span>
 
-            <div class="library-view-switch" role="group" aria-label="显示方式">
-              <button :aria-pressed="viewMode === 'grid'" title="网格视图" @click="viewMode = 'grid'">
+            <div class="library-view-switch" role="group" :aria-label="t('显示方式', 'View mode')">
+              <button :aria-pressed="viewMode === 'grid'" :title="t('网格视图', 'Grid view')" @click="viewMode = 'grid'">
                 <StudioIcon name="grid" />
               </button>
-              <button :aria-pressed="viewMode === 'list'" title="列表视图" @click="viewMode = 'list'">
+              <button :aria-pressed="viewMode === 'list'" :title="t('列表视图', 'List view')" @click="viewMode = 'list'">
                 <StudioIcon name="list" />
               </button>
-              <button :aria-pressed="showDetail" title="切换详情栏" @click="showDetail = !showDetail">
+              <button :aria-pressed="showDetail" :title="t('切换详情栏', 'Toggle detail drawer')" @click="showDetail = !showDetail">
                 <StudioIcon name="sidebarRight" />
               </button>
-              <button :aria-pressed="toolboxExpanded" :title="toolboxExpanded ? '还原高度' : '展开特效库'" @click="toggleToolboxExpanded">
+              <button :aria-pressed="toolboxExpanded" :title="toolboxExpanded ? t('还原高度', 'Restore height') : t('展开特效库', 'Expand library')" @click="toggleToolboxExpanded">
                 <StudioIcon :name="toolboxExpanded ? 'shrink' : 'expand'" />
               </button>
             </div>
 
-            <button class="dock-close" title="关闭特效库" @click="docks.toolbox = false">
+            <button class="dock-close" :title="t('关闭特效库', 'Close VFX Library')" @click="docks.toolbox = false">
               <StudioIcon name="close" />
             </button>
           </div>
@@ -1508,13 +1573,13 @@ onUnmounted(() => {
           ref="filterPopover"
           class="studio-menu vfx-filter-popover"
           popover
-          aria-label="特效筛选与标签"
+          :aria-label="t('特效筛选与标签', 'VFX filters and tags')"
           @beforetoggle="positionFilterPopover"
         >
           <div class="vfx-pop-section">
-            <div class="vfx-pop-title">负荷上限</div>
+            <div class="vfx-pop-title">{{ t('负荷上限', 'Load Budget') }}</div>
             <div class="vfx-pop-grid-4">
-              <button type="button" class="vfx-pop-seg" :class="{ active: maxLoadCost === null }" @click="maxLoadCost = null">不限</button>
+              <button type="button" class="vfx-pop-seg" :class="{ active: maxLoadCost === null }" @click="maxLoadCost = null">{{ t('不限', 'Any') }}</button>
               <button type="button" class="vfx-pop-seg" :class="{ active: maxLoadCost === 100 }" @click="maxLoadCost = 100">≤100</button>
               <button type="button" class="vfx-pop-seg" :class="{ active: maxLoadCost === 300 }" @click="maxLoadCost = 300">≤300</button>
               <button type="button" class="vfx-pop-seg" :class="{ active: maxLoadCost === 600 }" @click="maxLoadCost = 600">≤600</button>
@@ -1522,29 +1587,29 @@ onUnmounted(() => {
           </div>
 
           <div class="vfx-pop-section">
-            <div class="vfx-pop-title">排序</div>
+            <div class="vfx-pop-title">{{ t('排序', 'Sort') }}</div>
             <div class="vfx-pop-grid-3">
-              <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'ready_id' }" @click="sortBy = 'ready_id'">默认</button>
+              <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'ready_id' }" @click="sortBy = 'ready_id'">{{ t('默认', 'Default') }}</button>
               <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'id' }" @click="sortBy = 'id'">ID</button>
-              <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'name' }" @click="sortBy = 'name'">名称</button>
-              <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'duration' }" @click="sortBy = 'duration'">时长</button>
-              <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'loadCost' }" @click="sortBy = 'loadCost'">负荷高→低</button>
-              <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'loadCostAsc' }" @click="sortBy = 'loadCostAsc'">负荷低→高</button>
+              <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'name' }" @click="sortBy = 'name'">{{ t('名称', 'Name') }}</button>
+              <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'duration' }" @click="sortBy = 'duration'">{{ t('时长', 'Duration') }}</button>
+              <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'loadCost' }" @click="sortBy = 'loadCost'">{{ t('负荷高→低', 'Load High→Low') }}</button>
+              <button type="button" class="vfx-pop-seg" :class="{ active: sortBy === 'loadCostAsc' }" @click="sortBy = 'loadCostAsc'">{{ t('负荷低→高', 'Load Low→High') }}</button>
             </div>
           </div>
 
           <div class="vfx-pop-section" v-if="quickElementTags.length || groupedTags.length">
             <div class="vfx-pop-head">
-              <span class="vfx-pop-title">标签{{ selectedTags.length ? ` (${selectedTags.length})` : '' }}</span>
+              <span class="vfx-pop-title">{{ t('标签', 'Tags') }}{{ selectedTags.length ? ` (${selectedTags.length})` : '' }}</span>
               <div style="display:flex;gap:4px;">
                 <button
                   type="button"
                   class="vfx-pop-inline-btn"
                   :class="{ active: tagMode === 'any' }"
-                  title="切换多标签匹配为交集(AND)或并集(OR)"
+                  :title="t('切换多标签匹配为交集(AND)或并集(OR)', 'Switch multi-tag matching between AND and OR')"
                   @click="tagMode = tagMode === 'all' ? 'any' : 'all'"
                 >
-                  {{ tagMode === 'all' ? '交集 AND' : '并集 OR' }}
+                  {{ tagMode === 'all' ? t('交集 AND', 'Match ALL') : t('并集 OR', 'Match ANY') }}
                 </button>
                 <button
                   type="button"
@@ -1552,21 +1617,21 @@ onUnmounted(() => {
                   :class="{ active: showAllTags }"
                   @click="showAllTags = !showAllTags"
                 >
-                  {{ showAllTags ? '收起全部' : '全部标签' }}
+                  {{ showAllTags ? t('收起全部', 'Collapse') : t('全部标签', 'All Tags') }}
                 </button>
               </div>
             </div>
 
             <div class="vfx-pop-chips" v-if="!showAllTags">
               <button
-                v-for="t in quickElementTags"
-                :key="t.id"
+                v-for="tag in quickElementTags"
+                :key="tag.id"
                 type="button"
                 class="vfx-pop-chip"
-                :class="{ active: selectedTags.includes(t.id) }"
-                @click="toggleTag(t.id)"
+                :class="{ active: selectedTags.includes(tag.id) }"
+                @click="toggleTag(tag.id)"
               >
-                {{ t.name }}
+                {{ tag.name }}
               </button>
             </div>
 
@@ -1574,14 +1639,14 @@ onUnmounted(() => {
               <div v-for="[gName, tags] in groupedTags" :key="gName" class="vfx-tag-row">
                 <span class="vfx-tag-group-label">{{ gName }}</span>
                 <button
-                  v-for="t in tags"
-                  :key="t.id"
+                  v-for="tag in tags"
+                  :key="tag.id"
                   type="button"
                   class="vfx-pop-chip"
-                  :class="{ active: selectedTags.includes(t.id) }"
-                  @click="toggleTag(t.id)"
+                  :class="{ active: selectedTags.includes(tag.id) }"
+                  @click="toggleTag(tag.id)"
                 >
-                  {{ t.name }}
+                  {{ tag.name }}
                 </button>
               </div>
             </div>
@@ -1589,9 +1654,9 @@ onUnmounted(() => {
 
           <div class="vfx-pop-footer">
             <label class="vfx-pop-check">
-              <input type="checkbox" v-model="readyOnly" />仅实时 3D
+              <input type="checkbox" v-model="readyOnly" />{{ t('仅实时 3D', 'Live 3D Only') }}
             </label>
-            <button v-if="hasAnyFilter" type="button" class="vfx-pop-reset" @click="clearFilters">重置</button>
+            <button v-if="hasAnyFilter" type="button" class="vfx-pop-reset" @click="clearFilters">{{ t('重置', 'Reset') }}</button>
           </div>
         </div>
 
@@ -1605,7 +1670,7 @@ onUnmounted(() => {
                   :key="item.effectName"
                   class="vfx-tb-card"
                   :class="{ selected: previewMode === 'single' && selectedMeta?.effectName === item.effectName }"
-                  :title="[item.name, `#${item.id}`, item.effectName, item.isLoop ? '循环' : durationLabel(item.duration), `负荷 ${costLabel(item, 0)}`].join('\n')"
+                  :title="[item.name, `#${item.id}`, item.effectName, item.isLoop ? t('循环', 'Loop') : durationLabel(item.duration), t(`负荷 ${costLabel(item, 0)}`, `Load ${costLabel(item, 0)}`)].join('\n')"
                   @click="selectEffect(item)"
                 >
                   <div class="vfx-tb-thumb">
@@ -1613,8 +1678,8 @@ onUnmounted(() => {
                     <StudioIcon v-else name="sun" />
                   </div>
 
-                  <span v-if="!item.hasVfx" class="vfx-tb-dot icon-only" title="仅图标" />
-                  <span v-else-if="item.isLoop" class="vfx-tb-dot loop" title="循环特效" />
+                  <span v-if="!item.hasVfx" class="vfx-tb-dot icon-only" :title="t('仅图标', 'Icon only')" />
+                  <span v-else-if="item.isLoop" class="vfx-tb-dot loop" :title="t('循环特效', 'Looping VFX')" />
 
                   <div v-if="viewMode === 'grid'" class="vfx-tb-caption">
                     <span>{{ item.name }}</span>
@@ -1623,7 +1688,7 @@ onUnmounted(() => {
                     <span class="vfx-tb-list-name">{{ item.name }}</span>
                     <span class="vfx-tb-list-desc">{{ item.effectName }}</span>
                     <span class="vfx-tb-list-meta">
-                      <span class="card-size">{{ item.isLoop ? '循环' : durationLabel(item.duration, true) }}</span>
+                      <span class="card-size">{{ item.isLoop ? t('循环', 'Loop') : durationLabel(item.duration, true) }}</span>
                       <span class="card-size" v-if="item.loadCost != null">{{ item.loadCost }}</span>
                       <span class="card-id">#{{ item.id }}</span>
                     </span>
@@ -1634,12 +1699,12 @@ onUnmounted(() => {
                       type="button"
                       class="card-act-btn"
                       :class="{ favorited: favorites.includes(item.effectName) }"
-                      title="收藏"
+                      :title="t('收藏', 'Favorite')"
                       @click="toggleFav(item)"
                     >
                       <StudioIcon :name="favorites.includes(item.effectName) ? 'starFilled' : 'star'" />
                     </button>
-                    <button type="button" class="card-act-btn add-btn" title="加入 GIA 队列" @click="addToQueue(item)">
+                    <button type="button" class="card-act-btn add-btn" :title="t('加入 GIA 队列', 'Add to GIA queue')" @click="addToQueue(item)">
                       <StudioIcon name="plus" />
                     </button>
                   </div>
@@ -1649,34 +1714,43 @@ onUnmounted(() => {
 
             <div v-else-if="!loadingList" class="toolbox-empty">
               <template v-if="catalogError">
-                <p role="alert">特效列表加载失败，{{ catalogError }}</p>
+                <p role="alert">{{ t('特效列表加载失败，', 'Failed to load VFX list: ') }}{{ catalogError }}</p>
                 <div class="empty-actions">
-                  <button @click="fetchCatalog()">重新加载</button>
+                  <button @click="fetchCatalog()">{{ t('重新加载', 'Reload') }}</button>
                 </div>
               </template>
               <template v-else-if="boot && !boot.stats.available">
-                <p>未检测到本地 VFX 特效库</p>
-                <small style="max-width:420px;text-align:center;line-height:1.6;">
+                <p>{{ t('未检测到本地 VFX 特效库', 'Local VFX Library Not Found') }}</p>
+                <small v-if="isZh" style="max-width:420px;text-align:center;line-height:1.6;">
                   请将 VFX 素材目录放置于工作区 <code>vfx_library/</code>，或在 <code>config.local.json</code> 中设置 <code>vfxRoot</code> 后刷新。
+                </small>
+                <small v-else style="max-width:420px;text-align:center;line-height:1.6;">
+                  Place the VFX library folder in <code>vfx_library/</code> or configure <code>vfxRoot</code> in <code>config.local.json</code>, then reload.
                 </small>
                 <div class="empty-actions">
                   <button class="primary" :disabled="recording || giaBusy" @click="emit('request-install')">
-                    <StudioIcon name="download" />下载并安装特效库 (65.5 MB)
+                    <StudioIcon name="download" />{{ t('下载并安装特效库 (65.5 MB)', 'Download & Install VFX Library (65.5 MB)') }}
                   </button>
-                  <button @click="reloadLibrary">刷新特效库</button>
+                  <button @click="reloadLibrary">{{ t('刷新特效库', 'Reload Library') }}</button>
                 </div>
               </template>
               <template v-else>
-                <p>{{ filterTab === 'recent' ? '还没有最近浏览记录' : filterTab === 'fav' ? '还没有收藏的特效' : '当前筛选条件下没有匹配的特效' }}</p>
+                <p>{{
+                  filterTab === 'recent'
+                    ? t('还没有最近浏览记录', 'No recently viewed effects')
+                    : filterTab === 'fav'
+                      ? t('还没有收藏的特效', 'No favorite effects yet')
+                      : t('当前筛选条件下没有匹配的特效', 'No effects match current filters')
+                }}</p>
                 <div class="empty-actions" v-if="hasAnyFilter">
-                  <button @click="clearFilters">重置筛选</button>
+                  <button @click="clearFilters">{{ t('重置筛选', 'Reset Filters') }}</button>
                 </div>
               </template>
             </div>
           </div>
 
           <!-- Optional Right Compact Detail Drawer (OFF by default) -->
-          <aside class="vfx-tb-detail" v-if="showDetail && selectedMeta" aria-label="选中特效详情">
+          <aside class="vfx-tb-detail" v-if="showDetail && selectedMeta" :aria-label="t('选中特效详情', 'Selected VFX details')">
             <div class="vfx-tb-detail-top">
               <div class="vfx-tb-detail-preview">
                 <img v-if="selectedMeta.thumbUrl" :src="selectedMeta.thumbUrl + libraryQuery" :alt="selectedMeta.name" />
@@ -1685,31 +1759,31 @@ onUnmounted(() => {
               <div class="vfx-tb-detail-info">
                 <div class="vfx-tb-detail-head">
                   <h3 :title="selectedMeta.name">{{ selectedMeta.name }}</h3>
-                  <button class="detail-fav" :class="{ favorited: isCurrentFav }" title="收藏" @click="toggleFav(selectedMeta)">
+                  <button class="detail-fav" :class="{ favorited: isCurrentFav }" :title="t('收藏', 'Favorite')" @click="toggleFav(selectedMeta)">
                     <StudioIcon :name="isCurrentFav ? 'starFilled' : 'star'" />
                   </button>
                 </div>
                 <div class="vfx-tb-detail-meta">
                   <span>#{{ selectedMeta.id }}</span>
-                  <span>{{ selectedMeta.isLoop ? '循环' : durationLabel(selectedMeta.duration) }}</span>
-                  <span>负荷 {{ costLabel(selectedMeta, 0) }}</span>
+                  <span>{{ selectedMeta.isLoop ? t('循环', 'Loop') : durationLabel(selectedMeta.duration) }}</span>
+                  <span>{{ t('负荷 ', 'Load ') }}{{ costLabel(selectedMeta, 0) }}</span>
                 </div>
                 <div class="vfx-tb-detail-btns">
                   <button class="primary" @click="addToQueue(selectedMeta)">
-                    <StudioIcon name="plus" />加入队列
+                    <StudioIcon name="plus" />{{ t('加入队列', 'Add Queue') }}
                   </button>
-                  <button class="secondary" title="复制 Lua 片段" @click="copyLuaSnippet">Lua</button>
+                  <button class="secondary" :title="t('复制 Lua 片段', 'Copy Lua snippet')" @click="copyLuaSnippet">Lua</button>
                 </div>
               </div>
             </div>
             <div class="detail-tags" v-if="selectedMeta.tags?.length">
               <button
-                v-for="(t, ti) in selectedMeta.tags.slice(0, 8)"
-                :key="t"
+                v-for="(tag, ti) in selectedMeta.tags.slice(0, 8)"
+                :key="tag"
                 class="detail-tag"
                 @click="selectedMeta.tagIds[ti] && toggleTag(selectedMeta.tagIds[ti])"
               >
-                {{ t }}
+                {{ tag }}
               </button>
             </div>
           </aside>
@@ -1723,30 +1797,30 @@ onUnmounted(() => {
       class="pane-splitter vertical"
       :class="{ dragging: draggingSplitter === 'scene' }"
       @pointerdown="startSplit('scene', $event)"
-      title="拖拽调整右侧面板宽度"
+      :title="t('拖拽调整右侧面板宽度', 'Drag to resize right panel width')"
     ></div>
 
     <!-- Right Docked Panel: Explorer + Properties -->
-    <aside id="scene-panel" :hidden="!docks.explorer && !docks.properties" aria-label="层级与属性">
+    <aside id="scene-panel" :hidden="!docks.explorer && !docks.properties" :aria-label="t('层级与属性', 'Hierarchy and Properties')">
       <section id="explorer-panel" class="panel" :hidden="!docks.explorer">
         <div class="dock-title">
           <span data-icon="explorer"><StudioIcon name="explorer" /></span>
-          <h2>层级树</h2>
-          <span id="node-count">{{ hierarchy.length }} 节点</span>
-          <span class="vfx-panel-badge" v-if="telemetry.emitterCount">{{ telemetry.emitterCount }} 发射器</span>
-          <button class="dock-close" title="关闭层级树" @click="docks.explorer = false"><StudioIcon name="close" /></button>
+          <h2>{{ t('层级树', 'Hierarchy') }}</h2>
+          <span id="node-count">{{ t(`${hierarchy.length} 节点`, `${hierarchy.length} nodes`) }}</span>
+          <span class="vfx-panel-badge" v-if="telemetry.emitterCount">{{ t(`${telemetry.emitterCount} 发射器`, `${telemetry.emitterCount} emitters`) }}</span>
+          <button class="dock-close" :title="t('关闭层级树', 'Close Hierarchy')" @click="docks.explorer = false"><StudioIcon name="close" /></button>
         </div>
 
         <div class="search vfx-tree-search">
           <StudioIcon name="search" />
-          <input v-model="nodeFilter" placeholder="筛选节点..." />
+          <input v-model="nodeFilter" :placeholder="t('筛选节点...', 'Filter nodes...')" />
           <button v-if="nodeFilter" class="search-clear" @click="nodeFilter = ''"><StudioIcon name="close" /></button>
         </div>
 
         <div class="outliner vfx-tree-list">
           <div class="vfx-tree-banner" v-if="previewMode === 'queue' && activePkg">
             <StudioIcon name="layers" />
-            <span>合景队列（{{ queue.length }} 项）</span>
+            <span>{{ t(`合景队列（${queue.length} 项）`, `Composite Queue (${queue.length})`) }}</span>
           </div>
 
           <div
@@ -1777,7 +1851,7 @@ onUnmounted(() => {
             </span>
             <button
               class="vfx-tree-eye"
-              :title="h.visible ? '隐藏该层' : '显示该层'"
+              :title="h.visible ? t('隐藏该层', 'Hide layer') : t('显示该层', 'Show layer')"
               @click.stop="toggleNodeVis(h)"
             >
               <StudioIcon :name="h.visible ? 'eye' : 'eyeOff'" />
@@ -1791,19 +1865,19 @@ onUnmounted(() => {
         class="pane-splitter horizontal"
         :class="{ dragging: draggingSplitter === 'explorer' }"
         @pointerdown="startSplit('explorer', $event)"
-        title="拖拽调整层级树高度"
+        :title="t('拖拽调整层级树高度', 'Drag to resize hierarchy height')"
       ></div>
 
       <section id="properties-panel" class="panel" :hidden="!docks.properties">
         <div class="dock-title">
           <span data-icon="sliders"><StudioIcon name="sliders" /></span>
-          <h2 id="properties-title">属性</h2>
+          <h2 id="properties-title">{{ t('属性', 'Properties') }}</h2>
           <div class="prop-tabs">
-            <button :class="{ active: propTab === 'params' }" @click="propTab = 'params'">参数</button>
-            <button :class="{ active: propTab === 'materials' }" @click="propTab = 'materials'">材质({{ materialEntries.length }})</button>
-            <button :class="{ active: propTab === 'queue' }" @click="propTab = 'queue'">队列({{ queue.length }})</button>
+            <button :class="{ active: propTab === 'params' }" @click="propTab = 'params'">{{ t('参数', 'Params') }}</button>
+            <button :class="{ active: propTab === 'materials' }" @click="propTab = 'materials'">{{ t('材质', 'Mats') }}({{ materialEntries.length }})</button>
+            <button :class="{ active: propTab === 'queue' }" @click="propTab = 'queue'">{{ t('队列', 'Queue') }}({{ queue.length }})</button>
           </div>
-          <button class="dock-close" title="关闭属性" @click="docks.properties = false"><StudioIcon name="close" /></button>
+          <button class="dock-close" :title="t('关闭属性', 'Close Properties')" @click="docks.properties = false"><StudioIcon name="close" /></button>
         </div>
 
         <!-- Tab 1: ParticleSystem & Node Parameters -->
@@ -1811,32 +1885,32 @@ onUnmounted(() => {
           <div class="vfx-meta-card" v-if="selectedMeta">
             <div class="vfx-meta-head">
               <strong class="vfx-meta-name" :title="selectedMeta.name">{{ selectedMeta.name }}</strong>
-              <button class="vfx-id-pill" title="点击复制官方 ID" @click="copyText(String(selectedMeta.id), '特效 ID')">
+              <button class="vfx-id-pill" :title="t('点击复制官方 ID', 'Click to copy official ID')" @click="copyText(String(selectedMeta.id), t('特效 ID', 'VFX ID'))">
                 #{{ selectedMeta.id }}
               </button>
             </div>
             <div class="vfx-meta-code-row">
-              <button class="vfx-code-btn" :title="`点击复制内部名：${selectedMeta.effectName}`" @click="copyText(selectedMeta.effectName, '内部名')">
+              <button class="vfx-code-btn" :title="t(`点击复制内部名：${selectedMeta.effectName}`, `Click to copy internal name: ${selectedMeta.effectName}`)" @click="copyText(selectedMeta.effectName, t('内部名', 'Internal Name'))">
                 {{ selectedMeta.effectName }}
               </button>
-              <button class="vfx-lua-btn" title="复制 Lua 代码片段" @click="copyLuaSnippet">Lua</button>
+              <button class="vfx-lua-btn" :title="t('复制 Lua 代码片段', 'Copy Lua snippet')" @click="copyLuaSnippet">Lua</button>
             </div>
             <div class="vfx-stat-grid">
               <div class="vfx-stat-cell">
-                <span>类型</span>
-                <strong>{{ selectedMeta.isLoop ? '循环常驻' : `单次 ${durationLabel(selectedMeta.duration)}` }}</strong>
+                <span>{{ t('类型', 'Type') }}</span>
+                <strong>{{ selectedMeta.isLoop ? t('循环常驻', 'Looping') : t(`单次 ${durationLabel(selectedMeta.duration)}`, `One-Shot ${durationLabel(selectedMeta.duration)}`) }}</strong>
               </div>
               <div class="vfx-stat-cell">
-                <span>负荷</span>
+                <span>{{ t('负荷', 'Load') }}</span>
                 <strong>{{ selectedMeta.loadCost ?? '—' }}</strong>
               </div>
               <div class="vfx-stat-cell">
-                <span>内存</span>
+                <span>{{ t('内存', 'Memory') }}</span>
                 <strong>{{ selectedMeta.memoryCost == null ? '—' : `${(selectedMeta.memoryCost / 1024).toFixed(1)} KB` }}</strong>
               </div>
               <div class="vfx-stat-cell" :class="{ warn: selectedMeta.notRecommendedScale }">
-                <span>缩放</span>
-                <strong>{{ selectedMeta.notRecommendedScale ? '不建议' : '支持' }}</strong>
+                <span>{{ t('缩放', 'Scaling') }}</span>
+                <strong>{{ selectedMeta.notRecommendedScale ? t('不建议', 'Avoid') : t('支持', 'Supported') }}</strong>
               </div>
             </div>
           </div>
@@ -1844,11 +1918,11 @@ onUnmounted(() => {
           <details open v-if="selectedNodeData" class="vfx-prop-section">
             <summary class="vfx-prop-summary">
               <StudioIcon name="chevronRight" />
-              <span>节点变换</span>
+              <span>{{ t('节点变换', 'Node Transform') }}</span>
               <span class="vfx-summary-sub" :title="selectedNodeData.name">{{ selectedNodeData.name }}</span>
             </summary>
             <div class="vfx-vec-row">
-              <span class="vfx-vec-label">位置</span>
+              <span class="vfx-vec-label">{{ t('位置', 'Position') }}</span>
               <div class="vfx-vec-chips">
                 <span class="vfx-vec-chip" data-axis="X"><i>X</i>{{ selectedNodeData.pos[0] }}</span>
                 <span class="vfx-vec-chip" data-axis="Y"><i>Y</i>{{ selectedNodeData.pos[1] }}</span>
@@ -1856,7 +1930,7 @@ onUnmounted(() => {
               </div>
             </div>
             <div class="vfx-vec-row">
-              <span class="vfx-vec-label">缩放</span>
+              <span class="vfx-vec-label">{{ t('缩放', 'Scale') }}</span>
               <div class="vfx-vec-chips">
                 <span class="vfx-vec-chip" data-axis="X"><i>X</i>{{ selectedNodeData.scale[0] }}</span>
                 <span class="vfx-vec-chip" data-axis="Y"><i>Y</i>{{ selectedNodeData.scale[1] }}</span>
@@ -1868,38 +1942,38 @@ onUnmounted(() => {
           <details open v-if="selectedNodeData?.particleSystem" class="vfx-prop-section">
             <summary class="vfx-prop-summary">
               <StudioIcon name="chevronRight" />
-              <span>发射器参数</span>
+              <span>{{ t('发射器参数', 'Emitter Parameters') }}</span>
               <span class="vfx-summary-sub">{{ renderModeLabel(selectedNodeData.particleRenderer?.renderMode) }}</span>
             </summary>
             <div class="vfx-kv-grid">
-              <div class="vfx-kv-cell"><span>模拟空间</span><strong>{{ selectedNodeData.particleSystem.worldSpace ? 'World' : 'Local' }}</strong></div>
-              <div class="vfx-kv-cell"><span>最大粒子</span><strong>{{ selectedNodeData.particleSystem.maxParticles }}</strong></div>
-              <div class="vfx-kv-cell"><span>时长</span><strong>{{ selectedNodeData.particleSystem.duration }}s</strong></div>
-              <div class="vfx-kv-cell"><span>生命周期</span><strong>{{ selectedNodeData.particleSystem.startLifetime?.scalar ?? '—' }}s</strong></div>
-              <div class="vfx-kv-cell"><span>初始速度</span><strong>{{ selectedNodeData.particleSystem.startSpeed?.scalar ?? '—' }}</strong></div>
-              <div class="vfx-kv-cell"><span>初始尺寸</span><strong>{{ selectedNodeData.particleSystem.startSize?.scalar ?? '—' }}</strong></div>
-              <div class="vfx-kv-cell"><span>发射速率</span><strong>{{ selectedNodeData.particleSystem.emission?.rateOverTime?.scalar ?? 0 }}/s</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('模拟空间', 'Sim Space') }}</span><strong>{{ selectedNodeData.particleSystem.worldSpace ? 'World' : 'Local' }}</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('最大粒子', 'Max Particles') }}</span><strong>{{ selectedNodeData.particleSystem.maxParticles }}</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('时长', 'Duration') }}</span><strong>{{ selectedNodeData.particleSystem.duration }}s</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('生命周期', 'Lifetime') }}</span><strong>{{ selectedNodeData.particleSystem.startLifetime?.scalar ?? '—' }}s</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('初始速度', 'Start Speed') }}</span><strong>{{ selectedNodeData.particleSystem.startSpeed?.scalar ?? '—' }}</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('初始尺寸', 'Start Size') }}</span><strong>{{ selectedNodeData.particleSystem.startSize?.scalar ?? '—' }}</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('发射速率', 'Rate/Time') }}</span><strong>{{ selectedNodeData.particleSystem.emission?.rateOverTime?.scalar ?? 0 }}/s</strong></div>
               <div class="vfx-kv-cell"><span>Burst</span><strong>{{ selectedNodeData.particleSystem.emission?.bursts?.length ?? 0 }}</strong></div>
-              <div class="vfx-kv-cell"><span>循环</span><strong>{{ selectedNodeData.particleSystem.looping ? '是' : '否' }}</strong></div>
-              <div class="vfx-kv-cell"><span>预热</span><strong>{{ selectedNodeData.particleSystem.prewarm ? '是' : '否' }}</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('循环', 'Looping') }}</span><strong>{{ selectedNodeData.particleSystem.looping ? t('是', 'Yes') : t('否', 'No') }}</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('预热', 'Prewarm') }}</span><strong>{{ selectedNodeData.particleSystem.prewarm ? t('是', 'Yes') : t('否', 'No') }}</strong></div>
             </div>
           </details>
         </div>
 
         <!-- Tab 2: Materials & Textures -->
         <div class="object-inspector vfx-inspector" v-if="propTab === 'materials'">
-          <p class="inspector-hint" v-if="!materialEntries.length">当前特效没有可检视的材质</p>
+          <p class="inspector-hint" v-if="!materialEntries.length">{{ t('当前特效没有可检视的材质', 'No inspectable materials for this effect') }}</p>
           <details open v-for="[mid, mat] in materialEntries" :key="mid" class="vfx-prop-section">
             <summary class="vfx-prop-summary">
               <StudioIcon name="chevronRight" />
               <span class="vfx-mat-title" :title="mat.name">{{ mat.name }}</span>
             </summary>
             <div class="vfx-kv-grid">
-              <div class="vfx-kv-cell"><span>混合模式</span><strong>{{ blendLabel(mat.floats) }}</strong></div>
-              <div class="vfx-kv-cell"><span>亮度倍率</span><strong>{{ mat.floats._ColorBrightness ?? 1 }}</strong></div>
-              <div class="vfx-kv-cell"><span>UV 滚动</span><strong>{{ mat.floats._BaseTex_Uspeed ?? 0 }}, {{ mat.floats._BaseTex_Vspeed ?? 0 }}</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('混合模式', 'Blend Mode') }}</span><strong>{{ blendLabel(mat.floats) }}</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('亮度倍率', 'Brightness') }}</span><strong>{{ mat.floats._ColorBrightness ?? 1 }}</strong></div>
+              <div class="vfx-kv-cell"><span>{{ t('UV 滚动', 'UV Scroll') }}</span><strong>{{ mat.floats._BaseTex_Uspeed ?? 0 }}, {{ mat.floats._BaseTex_Vspeed ?? 0 }}</strong></div>
               <div class="vfx-kv-cell">
-                <span>主色调</span>
+                <span>{{ t('主色调', 'Tint') }}</span>
                 <strong>
                   <span class="vfx-color-swatch" :style="{ background: colorCss(mat.colors._MainColor || mat.colors._BaseColor) }"></span>
                   {{ (mat.colors._MainColor || mat.colors._BaseColor || [1, 1, 1, 1]).slice(0, 3).map((v) => v.toFixed(2)).join(', ') }}
@@ -1918,8 +1992,8 @@ onUnmounted(() => {
         <!-- Tab 3: GIA Export Queue & Composite Staging -->
         <div class="object-inspector" v-if="propTab === 'queue'">
           <div class="vfx-budget-bar" :class="{ warn: queueStats.highLoad }">
-            <span>总负荷 <strong>{{ queueStats.load }}</strong></span>
-            <span>内存 <strong>{{ queueStats.memKb }} KB</strong></span>
+            <span>{{ t('总负荷 ', 'Total Load ') }}<strong>{{ queueStats.load }}</strong></span>
+            <span>{{ t('内存 ', 'Memory ') }}<strong>{{ queueStats.memKb }} KB</strong></span>
           </div>
 
           <div class="vfx-queue-toolbar">
@@ -1929,20 +2003,20 @@ onUnmounted(() => {
               :disabled="!queue.length"
               @click="togglePreviewMode"
             >
-              <StudioIcon name="layers" />{{ previewMode === 'queue' ? '退出合景' : '合景预览' }}
+              <StudioIcon name="layers" />{{ previewMode === 'queue' ? t('退出合景', 'Exit Composite') : t('合景预览', 'Composite Preview') }}
             </button>
             <button
               class="secondary"
               :disabled="!queue.length || sendingToScene"
               @click="sendToEditorScene(false)"
             >
-              <StudioIcon name="place" />发至场景
+              <StudioIcon name="place" />{{ t('发至场景', 'Send to Scene') }}
             </button>
           </div>
 
           <div v-if="queueError" class="binding-box" role="alert">
-            <p>队列修改暂存在当前窗口。{{ queueError }}</p>
-            <button :disabled="retryingQueue" @click="retryQueueSave">重试保存队列</button>
+            <p>{{ t('队列修改暂存在当前窗口。', 'Queue edits are kept locally in this window. ') }}{{ queueError }}</p>
+            <button :disabled="retryingQueue" @click="retryQueueSave">{{ t('重试保存队列', 'Retry Save Queue') }}</button>
           </div>
 
           <div
@@ -1954,19 +2028,19 @@ onUnmounted(() => {
             <div class="vfx-queue-head">
               <span :title="`${q.name} (#${q.id})`"><strong>{{ q.name }}</strong> <small>#{{ q.id }}</small></span>
               <div class="vfx-queue-head-btns">
-                <button :title="hiddenQueueUids.has(q.uid) ? '显示' : '隐藏'" @click="toggleQueueItemVis(q.uid)">
+                <button :title="hiddenQueueUids.has(q.uid) ? t('显示', 'Show') : t('隐藏', 'Hide')" @click="toggleQueueItemVis(q.uid)">
                   <StudioIcon :name="hiddenQueueUids.has(q.uid) ? 'eyeOff' : 'eye'" />
                 </button>
-                <button title="复制一份" @click="duplicateQueueItem(q)">
+                <button :title="t('复制一份', 'Duplicate')" @click="duplicateQueueItem(q)">
                   <StudioIcon name="copy" />
                 </button>
-                <button title="移除" @click="removeQueueItem(q.uid)">
+                <button :title="t('移除', 'Remove')" @click="removeQueueItem(q.uid)">
                   <StudioIcon name="trash" />
                 </button>
               </div>
             </div>
             <div v-for="key in (['position', 'rotation', 'scale'] as const)" :key="key" class="vector-row">
-              <span class="prop-label">{{ key === 'position' ? '位置' : key === 'rotation' ? '旋转' : '缩放' }}</span>
+              <span class="prop-label">{{ key === 'position' ? t('位置', 'Position') : key === 'rotation' ? t('旋转', 'Rotation') : t('缩放', 'Scale') }}</span>
               <div class="vector-fields">
                 <label v-for="(axis, i) in ['X', 'Y', 'Z']" :key="axis" class="axis-field" :data-axis="axis">
                   <span>{{ axis }}</span>
@@ -1982,12 +2056,12 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <p class="inspector-hint" v-if="!queue.length">队列为空，点击特效卡片上的「+」即可批量编排、合景预览并导出 GIA。</p>
+          <p class="inspector-hint" v-if="!queue.length">{{ t('队列为空，点击特效卡片上的「+」即可批量编排、合景预览并导出 GIA。', 'Queue is empty. Click "+" on any VFX card to stage, preview together, and export GIA.') }}</p>
 
           <div style="display:flex;gap:6px;margin-top:8px;">
-            <button class="secondary" :disabled="!queue.length" @click="copyLuaSnippet">复制 Lua</button>
+            <button class="secondary" :disabled="!queue.length" @click="copyLuaSnippet">{{ t('复制 Lua', 'Copy Lua') }}</button>
             <button class="primary" style="flex:1;" :disabled="!queue.length || exportingGia" @click="openExportDialog">
-              <StudioIcon name="download" />导出 GIA
+              <StudioIcon name="download" />{{ t('导出 GIA', 'Export GIA') }}
             </button>
           </div>
         </div>
@@ -1998,79 +2072,79 @@ onUnmounted(() => {
   <!-- Row 4: Studio StatusBar (24px) -->
   <footer class="statusbar">
     <div>
-      <span id="tool-status">{{ telemetry.playing ? '实时播放中' : '已暂停' }} ({{ telemetry.speed }}x)</span>
-      <span id="load-status" v-if="boot">特效库 {{ boot.stats.readyEffects }}/{{ boot.stats.totalEffects }} 就绪</span>
+      <span id="tool-status">{{ telemetry.playing ? t('实时播放中', 'Playing') : t('已暂停', 'Paused') }} ({{ telemetry.speed }}x)</span>
+      <span id="load-status" v-if="boot">{{ t(`特效库 ${boot.stats.readyEffects}/${boot.stats.totalEffects} 就绪`, `VFX Library ${boot.stats.readyEffects}/${boot.stats.totalEffects} Ready`) }}</span>
       <span id="render-stats">FPS {{ telemetry.fps }}</span>
-      <span>粒子 {{ telemetry.totalParticles }}</span>
-      <span>发射器 {{ telemetry.emitterCount }}</span>
+      <span>{{ t(`粒子 ${telemetry.totalParticles}`, `Particles ${telemetry.totalParticles}`) }}</span>
+      <span>{{ t(`发射器 ${telemetry.emitterCount}`, `Emitters ${telemetry.emitterCount}`) }}</span>
       <span v-if="recording" style="color:var(--studio-error);display:inline-flex;align-items:center;gap:4px;">
-        <span class="vfx-rec-dot"></span>{{ finishingRecording ? '正在保存视频' : recordingOneCycle ? '正在录制 1 周期' : '正在录制 WebM' }}
+        <span class="vfx-rec-dot"></span>{{ finishingRecording ? t('正在保存视频', 'Saving video') : recordingOneCycle ? t('正在录制 1 周期', 'Recording 1 cycle') : t('正在录制 WebM', 'Recording WebM') }}
       </span>
     </div>
     <div>
       <span>NahidaGIAStudio</span>
-      <span id="camera-status">千星奇域实时特效预览</span>
+      <span id="camera-status">{{ t('千星奇域实时特效预览', 'Miliastra Real-Time VFX Preview') }}</span>
     </div>
   </footer>
 
   <!-- Export GIA Modal -->
-  <dialog ref="exportDialog" class="modal export-modal" aria-label="导出千星 GIA">
-    <h2>导出千星 GIA</h2>
-    <button class="close" aria-label="关闭" @click="closeExportDialog">×</button>
+  <dialog ref="exportDialog" class="modal export-modal" :aria-label="t('导出千星 GIA', 'Export Miliastra GIA')">
+    <h2>{{ t('导出千星 GIA', 'Export Miliastra GIA') }}</h2>
+    <button class="close" :aria-label="t('关闭', 'Close')" @click="closeExportDialog">×</button>
 
     <dl class="export-counts">
-      <div><dt>队列特效数</dt><dd>{{ queue.length }}</dd></div>
-      <div><dt>队列总负荷</dt><dd>{{ queueStats.load }}</dd></div>
-      <div><dt>组件模式</dt><dd style="font-size:14px;padding-top:6px;">{{ giaStatus?.calibrated ? '原生组件' : '静态锚点' }}</dd></div>
+      <div><dt>{{ t('队列特效数', 'Queued VFX') }}</dt><dd>{{ queue.length }}</dd></div>
+      <div><dt>{{ t('队列总负荷', 'Total Load') }}</dt><dd>{{ queueStats.load }}</dd></div>
+      <div><dt>{{ t('组件模式', 'Component Mode') }}</dt><dd style="font-size:14px;padding-top:6px;">{{ giaStatus?.calibrated ? t('原生组件', 'Native VFX') : t('静态锚点', 'Static Anchor') }}</dd></div>
     </dl>
 
     <label class="export-option">
       <span>
-        导出可见占位方块
-        <small>关闭时将导出隐藏锚点实体（不遮挡特效画面），并在同目录 ZIP 内附带完整特效 ID 清单</small>
+        {{ t('导出可见占位方块', 'Export Visible Placeholder Cubes') }}
+        <small>{{ t('关闭时将导出隐藏锚点实体（不遮挡特效画面），并在同目录 ZIP 内附带完整特效 ID 清单', 'When off, exports hidden anchor entities and includes the full VFX ID manifest in the accompanying ZIP.') }}</small>
       </span>
       <input type="checkbox" role="switch" v-model="giaShowMarker" :disabled="exportingGia" />
     </label>
 
     <div class="export-file">
       <span data-icon="meshpart"><StudioIcon name="meshpart" /></span>
-      <span class="export-name">{{ selectedMeta ? `单特效：${selectedMeta.name} (#${selectedMeta.id})` : '未选中特效' }}</span>
-      <button class="secondary" :disabled="!selectedMeta || giaBusy" @click="exportCurrentOrQueue(true)">导出当前</button>
+      <span class="export-name">{{ selectedMeta ? t(`单特效：${selectedMeta.name} (#${selectedMeta.id})`, `Single: ${selectedMeta.name} (#${selectedMeta.id})`) : t('未选中特效', 'No effect selected') }}</span>
+      <button class="secondary" :disabled="!selectedMeta || giaBusy" @click="exportCurrentOrQueue(true)">{{ t('导出当前', 'Export Current') }}</button>
     </div>
 
     <div class="export-file">
       <span data-icon="meshpart"><StudioIcon name="meshpart" /></span>
-      <span class="export-name">队列包：{{ queuePackageName }}.gia（{{ queue.length }} 项，{{ queueStats.memKb }} KB）</span>
-      <button class="primary" :disabled="!queue.length || giaBusy || !!queueError" @click="exportCurrentOrQueue(false)">保存 GIA</button>
+      <span class="export-name">{{ t(`队列包：${queuePackageName}.gia（${queue.length} 项，${queueStats.memKb} KB）`, `Queue: ${queuePackageName}.gia (${queue.length} items, ${queueStats.memKb} KB)`) }}</span>
+      <button class="primary" :disabled="!queue.length || giaBusy || !!queueError" @click="exportCurrentOrQueue(false)">{{ t('保存 GIA', 'Save GIA') }}</button>
     </div>
 
     <div v-if="queueError" class="export-file" role="alert">
-      <span class="export-warning">队列尚未保存，重试成功后即可导出。{{ queueError }}</span>
-      <button class="secondary" :disabled="retryingQueue" @click="retryQueueSave">重试保存队列</button>
+      <span class="export-warning">{{ t('队列尚未保存，重试成功后即可导出。', 'Queue is unsaved. Retry saving before exporting. ') }}{{ queueError }}</span>
+      <button class="secondary" :disabled="retryingQueue" @click="retryQueueSave">{{ t('重试保存队列', 'Retry Save Queue') }}</button>
     </div>
 
     <div class="export-file" v-if="lastExport">
       <span data-icon="download"><StudioIcon name="download" /></span>
       <span class="export-name">{{ lastExport.giaFile }} ({{ (lastExport.fileSize / 1024).toFixed(1) }} KB)</span>
-      <a class="download-button" :href="lastExport.zipUrl" :download="lastExport.zipFile">下载 ZIP</a>
+      <a class="download-button" :href="lastExport.zipUrl" :download="lastExport.zipFile">{{ t('下载 ZIP', 'Download ZIP') }}</a>
     </div>
 
     <hr />
-    <h3>原生特效组件自动校准</h3>
+    <h3>{{ t('原生特效组件自动校准', 'Native VFX Component Auto-Calibration') }}</h3>
     <p style="margin-top:6px;color:var(--studio-secondary);line-height:1.5;">
-      在千星编辑器中给空实体挂接 1 个已知 ID 的特效并导出 <code>.gia</code>。输入该 ID 并选择样本后，请在千星编辑器中验证导出效果。
+      {{ t('在千星编辑器中给空实体挂接 1 个已知 ID 的特效并导出 ', 'In the Miliastra Editor, attach 1 effect with a known ID to an empty entity and export a ') }}<code>.gia</code>{{ t('。输入该 ID 并选择样本后，请在千星编辑器中验证导出效果。', '. Enter that ID and load the sample file, then verify exports in Miliastra.') }}
     </p>
     <div style="display:flex;gap:6px;margin-top:8px;align-items:center;">
-      <input v-model="calEffectId" :disabled="giaBusy" placeholder="样本特效 ID（如 6）" style="width:140px;height:28px;padding:4px 8px;" />
+      <input v-model="calEffectId" :disabled="giaBusy" :placeholder="t('样本特效 ID（如 6）', 'Sample VFX ID (e.g. 6)')" style="width:140px;height:28px;padding:4px 8px;" />
       <label class="vfx-cal-btn">
         <span data-icon="import"><StudioIcon name="import" /></span>
-        <span>{{ calibrating ? '正在校准...' : '选择千星样本 .gia 自动校准' }}</span>
+        <span>{{ calibrating ? t('正在校准...', 'Calibrating...') : t('选择千星样本 .gia 自动校准', 'Select Sample .gia to Calibrate') }}</span>
         <input type="file" accept=".gia" hidden :disabled="giaBusy" @change="onCalibrateFile" />
       </label>
     </div>
 
     <div class="modal-actions">
-      <button class="secondary" @click="closeExportDialog">关闭</button>
+      <button class="secondary" @click="closeExportDialog">{{ t('关闭', 'Close') }}</button>
     </div>
   </dialog>
 

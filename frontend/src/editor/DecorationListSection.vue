@@ -4,6 +4,7 @@ import { childTransform } from '../three/modelLibrary'
 import { messageOf } from '../api/client'
 import StudioIcon from '../components/StudioIcon.vue'
 import { assets, catalog, edit, MAX_DECORATIONS, MAX_NODES, notify, project, uid } from './useEditorStore'
+import { t } from '../i18n'
 import type { ColorBlendMode, DecorationNode, FinishApplyMode, SceneNode, Vec3 } from '../types'
 
 const props = defineProps<{
@@ -21,8 +22,8 @@ const decorations = computed(() => {
 })
 
 const fillMaterialOptions = [
-  { value: 6710, label: '冰材质' },
-  { value: 6711, label: '石化材质' },
+  { value: 6710, label: t('冰材质', 'Ice') },
+  { value: 6711, label: t('石化材质', 'Petrified Stone') },
 ]
 
 const pickerResults = computed(() => {
@@ -56,14 +57,15 @@ function decHex(d: DecorationNode) {
 function addDecoration(assetId: string) {
   const a = assets.get(assetId)
   if (!a) return
-  if (decorations.value.length >= MAX_DECORATIONS) return notify('单个实体最多挂接 999 个装饰物', true)
+  if (decorations.value.length >= MAX_DECORATIONS)
+    return notify(t('单个实体最多挂接 999 个装饰物', 'A single entity can hold at most 999 decorations'), true)
   const id = uid('dec')
   edit(() => {
     const list = props.node.decorations ?? (props.node.decorations = [])
     const item: DecorationNode = {
       id,
       assetId: a.id,
-      name: `装饰物_${list.length + 1}`,
+      name: t(`装饰物_${list.length + 1}`, `Decoration_${list.length + 1}`),
       position: [0, 0, 0],
       rotation: [0, 0, 0],
       scale: [1, 1, 1],
@@ -79,13 +81,14 @@ function addDecoration(assetId: string) {
 }
 
 function duplicateDecoration(d: DecorationNode) {
-  if (decorations.value.length >= MAX_DECORATIONS) return notify('单个实体最多挂接 999 个装饰物', true)
+  if (decorations.value.length >= MAX_DECORATIONS)
+    return notify(t('单个实体最多挂接 999 个装饰物', 'A single entity can hold at most 999 decorations'), true)
   const id = uid('dec')
   edit(() => {
     const list = props.node.decorations ?? (props.node.decorations = [])
     const copy: DecorationNode = structuredClone(d)
     copy.id = id
-    copy.name = `${d.name}_复制`
+    copy.name = t(`${d.name}_复制`, `${d.name}_Copy`)
     copy.position = [d.position[0] + (d.position[0] > 1e6 - 0.5 ? -0.5 : 0.5), d.position[1], d.position[2]]
     list.push(copy)
   })
@@ -103,8 +106,8 @@ function removeDecoration(id: string) {
 
 function detachDecoration(d: DecorationNode) {
   const p = props.node
-  if (p.locked) return notify('请先解锁父物件', true)
-  if (project.value.nodes.length >= MAX_NODES) return notify('已达到场景物件上限', true)
+  if (p.locked) return notify(t('请先解锁父物件', 'Unlock the parent object first'), true)
+  if (project.value.nodes.length >= MAX_NODES) return notify(t('已达到场景物件上限', 'Scene object limit reached'), true)
   let newNode: SceneNode
   try {
     newNode = {
@@ -125,7 +128,7 @@ function detachDecoration(d: DecorationNode) {
       if (!props.node.decorations.length) delete props.node.decorations
     }
   })
-  notify(`已将装饰物 ${d.name} 拆出为独立物件`)
+  notify(t(`已将装饰物 ${d.name} 拆出为独立物件`, `Detached decoration ${d.name} into a standalone object`))
 }
 
 function readNumber(input: HTMLInputElement, previous: number) {
@@ -231,12 +234,12 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
   <details class="deco-section" data-section="decorations" open>
     <summary>
       <StudioIcon name="chevronRight" />
-      <span>装饰物列表 ({{ decorations.length }})</span>
+      <span>{{ t(`装饰物列表 (${decorations.length})`, `Decorations (${decorations.length})`) }}</span>
     </summary>
 
     <div class="deco-body">
       <div v-if="!decorations.length && !adding" class="deco-empty">
-        暂无挂接装饰物，可添加子装饰物或多选物件合并挂接。
+        {{ t('暂无挂接装饰物，可添加子装饰物或多选物件合并挂接。', 'No attached decorations. Add child decorations or multi-select objects to attach them.') }}
       </div>
 
       <div v-for="d in decorations" :key="d.id" class="deco-card" :class="{ open: expandedId === d.id }">
@@ -254,18 +257,18 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
             <button
               type="button"
               class="mini-btn"
-              :title="d.visible ? '隐藏装饰物' : '显示装饰物'"
+              :title="d.visible ? t('隐藏装饰物', 'Hide Decoration') : t('显示装饰物', 'Show Decoration')"
               @click="edit(() => (d.visible = !d.visible))"
             >
               <StudioIcon :name="d.visible ? 'eye' : 'eyeOff'" />
             </button>
-            <button type="button" class="mini-btn" title="复制装饰物" @click="duplicateDecoration(d)">
+            <button type="button" class="mini-btn" :title="t('复制装饰物', 'Duplicate Decoration')" @click="duplicateDecoration(d)">
               <StudioIcon name="copy" />
             </button>
-            <button type="button" class="mini-btn" title="拆出为独立物件" @click="detachDecoration(d)">
+            <button type="button" class="mini-btn" :title="t('拆出为独立物件', 'Detach as Object')" @click="detachDecoration(d)">
               <StudioIcon name="ungroup" />
             </button>
-            <button type="button" class="mini-btn danger" title="移除装饰物" @click="removeDecoration(d.id)">
+            <button type="button" class="mini-btn danger" :title="t('移除装饰物', 'Remove Decoration')" @click="removeDecoration(d.id)">
               <StudioIcon name="trash" />
             </button>
           </div>
@@ -273,18 +276,22 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
 
         <div v-if="expandedId === d.id" class="deco-editor">
           <label class="prop-row">
-            <span class="prop-label">名称</span>
+            <span class="prop-label">{{ t('名称', 'Name') }}</span>
             <span class="prop-value">
               <input
                 type="text"
                 :value="d.name"
-                @change="edit(() => (d.name = (($event.target as HTMLInputElement).value || '装饰物').slice(0, 160)))"
+                @change="edit(() => (d.name = (($event.target as HTMLInputElement).value || t('装饰物', 'Decoration')).slice(0, 160)))"
               />
             </span>
           </label>
 
           <div
-            v-for="[key, label] in ([['position', '局部位置'], ['rotation', '局部旋转'], ['scale', '局部缩放']] as const)"
+            v-for="[key, label] in ([
+              ['position', t('局部位置', 'Local Position')],
+              ['rotation', t('局部旋转', 'Local Rotation')],
+              ['scale', t('局部缩放', 'Local Scale')],
+            ] as const)"
             :key="key"
             class="vector-row"
           >
@@ -305,7 +312,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
           </div>
 
           <label class="prop-row">
-            <span class="prop-label">碰撞</span>
+            <span class="prop-label">{{ t('碰撞', 'Collision') }}</span>
             <span class="prop-value">
               <input
                 type="checkbox"
@@ -315,7 +322,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
             </span>
           </label>
           <label class="prop-row">
-            <span class="prop-label">攀爬</span>
+            <span class="prop-label">{{ t('攀爬', 'Climbable') }}</span>
             <span class="prop-value">
               <input
                 type="checkbox"
@@ -326,7 +333,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
           </label>
 
           <label class="prop-row">
-            <span class="prop-label">自定义颜色</span>
+            <span class="prop-label">{{ t('自定义颜色', 'Custom Color') }}</span>
             <span class="prop-value">
               <input
                 type="checkbox"
@@ -337,7 +344,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
           </label>
           <template v-if="decHasColor(d)">
             <label class="prop-row">
-              <span class="prop-label">颜色</span>
+              <span class="prop-label">{{ t('颜色', 'Color') }}</span>
               <span class="prop-value">
                 <input
                   type="color"
@@ -347,7 +354,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
               </span>
             </label>
             <label class="prop-row">
-              <span class="prop-label">不透明度 %</span>
+              <span class="prop-label">{{ t('不透明度 %', 'Opacity %') }}</span>
               <span class="prop-value">
                 <input
                   type="number"
@@ -360,21 +367,21 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
               </span>
             </label>
             <label class="prop-row">
-              <span class="prop-label">颜色叠加</span>
+              <span class="prop-label">{{ t('颜色叠加', 'Color Blend') }}</span>
               <span class="prop-value">
                 <select
                   :value="d.colorMode || 'override'"
                   @change="setColorMode(d, ($event.target as HTMLSelectElement).value as ColorBlendMode)"
                 >
-                  <option value="override">覆盖</option>
-                  <option value="multiply">正片叠底</option>
+                  <option value="override">{{ t('覆盖', 'Override') }}</option>
+                  <option value="multiply">{{ t('正片叠底', 'Multiply') }}</option>
                 </select>
               </span>
             </label>
           </template>
 
           <label class="prop-row">
-            <span class="prop-label">自定义材质</span>
+            <span class="prop-label">{{ t('自定义材质', 'Custom Material') }}</span>
             <span class="prop-value">
               <input
                 type="checkbox"
@@ -384,7 +391,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
             </span>
           </label>
           <label v-if="d.customMaterialEnabled" class="prop-row">
-            <span class="prop-label">填充材质</span>
+            <span class="prop-label">{{ t('填充材质', 'Fill Material') }}</span>
             <span class="prop-value">
               <select
                 :value="d.fillMaterial ?? 6710"
@@ -397,14 +404,14 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
                   v-if="d.fillMaterial && !fillMaterialOptions.some((o) => o.value === d.fillMaterial)"
                   :value="d.fillMaterial"
                 >
-                  材质 #{{ d.fillMaterial }}
+                  {{ t(`材质 #${d.fillMaterial}`, `Material #${d.fillMaterial}`) }}
                 </option>
               </select>
             </span>
           </label>
 
           <label class="prop-row">
-            <span class="prop-label">材质质感</span>
+            <span class="prop-label">{{ t('材质质感', 'Surface Finish') }}</span>
             <span class="prop-value">
               <input
                 type="checkbox"
@@ -415,19 +422,19 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
           </label>
           <template v-if="d.customFinishEnabled">
             <label class="prop-row">
-              <span class="prop-label">生效类型</span>
+              <span class="prop-label">{{ t('生效类型', 'Apply Mode') }}</span>
               <span class="prop-value">
                 <select
                   :value="d.finishMode || 'override'"
                   @change="setFinishMode(d, ($event.target as HTMLSelectElement).value as FinishApplyMode)"
                 >
-                  <option value="override">覆盖</option>
-                  <option value="add">叠加</option>
+                  <option value="override">{{ t('覆盖', 'Override') }}</option>
+                  <option value="add">{{ t('叠加', 'Add') }}</option>
                 </select>
               </span>
             </label>
             <label class="prop-row">
-              <span class="prop-label">金属度</span>
+              <span class="prop-label">{{ t('金属度', 'Metallic') }}</span>
               <span class="prop-value">
                 <input
                   type="number"
@@ -440,7 +447,7 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
               </span>
             </label>
             <label class="prop-row">
-              <span class="prop-label">平滑度</span>
+              <span class="prop-label">{{ t('平滑度', 'Smoothness') }}</span>
               <span class="prop-value">
                 <input
                   type="number"
@@ -460,8 +467,8 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
         <input
           v-model="pickerQuery"
           type="search"
-          placeholder="搜索可导出的模型或基元..."
-          aria-label="搜索装饰物模型"
+          :placeholder="t('搜索可导出的模型或基元...', 'Search exportable models or primitives...')"
+          :aria-label="t('搜索装饰物模型', 'Search decoration model')"
         />
         <div class="deco-picker-list">
           <button
@@ -475,10 +482,10 @@ function setFinishMode(d: DecorationNode, mode: FinishApplyMode) {
             <small>#{{ a.templateId || a.id }}</small>
           </button>
         </div>
-        <button type="button" class="secondary wide" @click="adding = false">取消</button>
+        <button type="button" class="secondary wide" @click="adding = false">{{ t('取消', 'Cancel') }}</button>
       </div>
       <button v-else type="button" class="secondary wide deco-add-btn" @click="adding = true">
-        + 添加装饰物
+        {{ t('+ 添加装饰物', '+ Add Decoration') }}
       </button>
     </div>
   </details>

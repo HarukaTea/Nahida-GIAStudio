@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { command } from './commands'
 import { ui, project, selected, toolLabel, composition, telemetry } from './useEditorStore'
+import { t } from '../i18n'
 const port = location.port
 const counts = computed(() => {
   let native = 0,
@@ -15,14 +16,15 @@ const counts = computed(() => {
       primitive += p.primitive
       unbound += p.unbound
     }
-  return (
+  return t(
     '可见展开组件：' +
-    native +
-    ' 个完整原生模型，' +
-    primitive +
-    ' 个基元，' +
-    unbound +
-    ' 个待绑定模型。组件数不是游戏官方负载值。'
+      native +
+      ' 个完整原生模型，' +
+      primitive +
+      ' 个基元，' +
+      unbound +
+      ' 个待绑定模型。组件数不是游戏官方负载值。',
+    `Visible expanded components: ${native} native models, ${primitive} primitives, ${unbound} unbound. Component count is not the official in-game load.`,
   )
 })
 </script>
@@ -30,18 +32,22 @@ const counts = computed(() => {
   <footer class="statusbar">
     <div>
       <span id="tool-status">{{ toolLabel }}</span
-      ><span id="object-stats" :title="counts"
-        >{{ project.nodes.length }} 个物件 | {{ selected.size }} 个已选</span
+      ><span id="object-stats" :title="counts">{{
+        t(
+          `${project.nodes.length} 个物件 | ${selected.size} 个已选`,
+          `${project.nodes.length} objects | ${selected.size} selected`,
+        )
+      }}</span
       ><span id="render-stats">{{ ui.renderStats }}</span>
     </div>
     <div id="load-status" :title="ui.loadErrors">{{ ui.loadStatus }}</div>
     <button id="mcp-status" data-command="mcp-help" @click="command('mcp-help')">
       {{
         ui.offline
-          ? 'MCP 等待服务'
+          ? t('MCP 等待服务', 'MCP Offline')
           : telemetry?.lastTool
-            ? 'MCP 已同步 | ' + telemetry.lastTool
-            : 'MCP 就绪 | ' + port
+            ? t('MCP 已同步 | ' + telemetry.lastTool, 'MCP Synced | ' + telemetry.lastTool)
+            : t('MCP 就绪 | ' + port, 'MCP Ready | ' + port)
       }}
     </button>
     <div>

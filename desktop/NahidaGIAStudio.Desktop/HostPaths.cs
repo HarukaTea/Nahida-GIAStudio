@@ -19,7 +19,9 @@ internal sealed record HostPaths(string EngineDir, string DataDir)
         var engine = ancestors
             .SelectMany(dir => new[] { dir, Path.Combine(dir, "backend") })
             .FirstOrDefault(dir => File.Exists(Path.Combine(dir, "server.py")))
-            ?? throw new FileNotFoundException("找不到 NahidaGIAStudio 后端 server.py。请完整解压发行包。");
+            ?? throw new FileNotFoundException(Locale.Pick(
+                "找不到 NahidaGIAStudio 后端 server.py。请完整解压发行包。",
+                "Could not find NahidaGIAStudio backend server.py. Please extract the full release archive."));
         var data = root;
         if (data == null)
         {

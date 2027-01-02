@@ -2,26 +2,27 @@
 import { vMenu } from './menu'
 import { engine, shadingOptions, project, setAtmosphere } from './useEditorStore'
 import { atmosphereNames, usesSceneLighting } from '../three/scene-effects'
+import { t } from '../i18n'
 import type { AtmosphereMode } from '../types'
 </script>
 <template>
-  <div id="shading-menu" class="studio-menu" v-menu popover aria-label="视图着色选项">
+  <div id="shading-menu" class="studio-menu" v-menu popover :aria-label="t('视图着色选项', 'Viewport shading options')">
     <label data-for="wireframe" :hidden="shadingOptions.mode !== 'wireframe'"
       ><input
         type="checkbox"
         data-option="xray"
         v-model="shadingOptions.xray"
         @change="engine?.refreshShading(['solid', 'wireframe'].includes(shadingOptions.mode))"
-      />透视线框</label
+      />{{ t('透视线框', 'X-Ray Wireframe') }}</label
     >
     <label data-for="solid" :hidden="shadingOptions.mode !== 'solid'"
-      >颜色<select
+      >{{ t('颜色', 'Color') }}<select
         data-option="color"
         v-model="shadingOptions.color"
         @change="engine?.refreshShading(['solid', 'wireframe'].includes(shadingOptions.mode))"
       >
-        <option value="studio">工作室单色</option>
-        <option value="object">物件颜色</option>
+        <option value="studio">{{ t('工作室单色', 'Studio Clay') }}</option>
+        <option value="object">{{ t('物件颜色', 'Object Color') }}</option>
       </select></label
     >
     <label data-for="solid" :hidden="shadingOptions.mode !== 'solid'"
@@ -30,17 +31,17 @@ import type { AtmosphereMode } from '../types'
         data-option="cavity"
         v-model="shadingOptions.cavity"
         @change="engine?.refreshShading(['solid', 'wireframe'].includes(shadingOptions.mode))"
-      />轮廓增强</label
+      />{{ t('轮廓增强', 'Cavity') }}</label
     >
     <label data-for="material" :hidden="shadingOptions.mode !== 'material'"
-      >材质预览环境<select
+      >{{ t('材质预览环境', 'LookDev Environment') }}<select
         data-option="lookdev"
         v-model="shadingOptions.lookdev"
         @change="engine?.refreshShading(['solid', 'wireframe'].includes(shadingOptions.mode))"
       >
-        <option value="studio">标准工作室</option>
-        <option value="bright">明亮户外</option>
-        <option value="contrast">高对比度</option>
+        <option value="studio">{{ t('标准工作室', 'Standard Studio') }}</option>
+        <option value="bright">{{ t('明亮户外', 'Bright Outdoor') }}</option>
+        <option value="contrast">{{ t('高对比度', 'High Contrast') }}</option>
       </select></label
     >
     <label data-for="toon" :hidden="shadingOptions.mode !== 'toon'"
@@ -49,7 +50,7 @@ import type { AtmosphereMode } from '../types'
         data-option="outline"
         v-model="shadingOptions.outline"
         @change="engine?.refreshShading(false)"
-      />轮廓线</label
+      />{{ t('轮廓线', 'Outlines') }}</label
     >
     <label data-for="toon" :hidden="shadingOptions.mode !== 'toon'"
       ><input
@@ -57,7 +58,7 @@ import type { AtmosphereMode } from '../types'
         data-option="bloom"
         :checked="shadingOptions.bloom !== false"
         @change="shadingOptions.bloom = ($event.target as HTMLInputElement).checked; engine?.refreshShading(false)"
-      />泛光与光束</label
+      />{{ t('泛光与光束', 'Bloom & Rays') }}</label
     >
     <label data-for="toon" :hidden="shadingOptions.mode !== 'toon'"
       ><input
@@ -65,7 +66,7 @@ import type { AtmosphereMode } from '../types'
         data-option="wind"
         :checked="shadingOptions.wind !== false"
         @change="shadingOptions.wind = ($event.target as HTMLInputElement).checked; engine?.refreshShading(false)"
-      />植被风动</label
+      />{{ t('植被风动', 'Foliage Wind') }}</label
     >
     <label data-for="rendered" :hidden="!usesSceneLighting(shadingOptions.mode)"
       ><input
@@ -73,10 +74,10 @@ import type { AtmosphereMode } from '../types'
         data-option="shadows"
         v-model="shadingOptions.shadows"
         @change="engine?.refreshShading(false)"
-      />阴影</label
+      />{{ t('阴影', 'Shadows') }}</label
     >
     <label
-      >场景光照预设<select
+      >{{ t('场景光照预设', 'Lighting Preset') }}<select
         id="shading-atmosphere"
         :value="project.settings.atmosphere"
         @change="setAtmosphere(($event.target as HTMLSelectElement).value as AtmosphereMode)"

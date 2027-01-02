@@ -4,7 +4,13 @@ import { watch, ref, onMounted, onUnmounted } from 'vue'
 import { ui, project, saveText, tabs, telemetry, renameProject, registerNameCommit, notify } from './useEditorStore'
 import { command } from './commands'
 import { hasAvailableLibraryUpdate, hasAvailableUpdate, updateState } from './useUpdater'
-const ribbons = { home: '主页', model: '模型', view: '视图', mcp: 'MCP 协作' }
+import { t } from '../i18n'
+const ribbons = {
+  home: t('主页', 'Home'),
+  model: t('模型', 'Model'),
+  view: t('视图', 'View'),
+  mcp: t('MCP 协作', 'MCP'),
+}
 const nameField = ref<HTMLInputElement>()
 function commit() {
   if (nameField.value) {
@@ -45,51 +51,54 @@ async function goHome(e: MouseEvent) {
   commit()
   try {
     if ((await window.flushStudioForClose?.()) === false)
-      return notify('工程尚未保存，请处理保存错误或冲突后再返回首页', true)
+      return notify(
+        t('工程尚未保存，请处理保存错误或冲突后再返回首页', 'Project has unsaved changes. Resolve save errors or conflicts before returning home.'),
+        true,
+      )
   } catch {
-    return notify('工程保存失败，请稍后重试', true)
+    return notify(t('工程保存失败，请稍后重试', 'Failed to save project. Please try again.'), true)
   }
   window.location.assign('/')
 }
 </script>
 <template>
   <header class="topbar">
-    <a class="home-back-link" href="/" title="返回功能选择首页" @click="goHome">
-      <StudioIcon name="home" /><span>首页</span>
+    <a class="home-back-link" href="/" :title="t('返回功能选择首页', 'Back to Home')" @click="goHome">
+      <StudioIcon name="home" /><span>{{ t('首页', 'Home') }}</span>
     </a>
     <button class="file-button" popovertarget="file-menu" aria-haspopup="menu">
-      文件<span data-icon="chevronDown"><StudioIcon name="chevronDown" /></span>
+      {{ t('文件', 'File') }}<span data-icon="chevronDown"><StudioIcon name="chevronDown" /></span>
     </button>
     <div class="quick-access">
       <button
         id="save-project"
         @click="command('save-project')"
-        aria-label="保存工程"
+        :aria-label="t('保存工程', 'Save project')"
         data-icon="save"
-        title="保存工程 Ctrl+S"
+        :title="t('保存工程 Ctrl+S', 'Save Project Ctrl+S')"
       >
         <StudioIcon name="save" /></button
       ><button
         id="undo"
         :disabled="!tabs.get(ui.activeId)?.history.length"
         @click="command('undo')"
-        aria-label="撤销"
+        :aria-label="t('撤销', 'Undo')"
         data-icon="undo"
-        title="撤销 Ctrl+Z"
+        :title="t('撤销 Ctrl+Z', 'Undo Ctrl+Z')"
       >
         <StudioIcon name="undo" /></button
       ><button
         id="redo"
         :disabled="!tabs.get(ui.activeId)?.future.length"
         @click="command('redo')"
-        aria-label="重做"
+        :aria-label="t('重做', 'Redo')"
         data-icon="redo"
-        title="重做 Ctrl+Shift+Z"
+        :title="t('重做 Ctrl+Shift+Z', 'Redo Ctrl+Shift+Z')"
       >
         <StudioIcon name="redo" />
       </button>
     </div>
-    <div role="tablist" aria-label="功能区" class="ribbon-tabs">
+    <div role="tablist" :aria-label="t('功能区', 'Ribbon')" class="ribbon-tabs">
       <button
         v-for="(label, key) in ribbons"
         :key="key"
@@ -109,7 +118,7 @@ async function goHome(e: MouseEvent) {
       <i id="save-dot" class="dot" :class="{ dirty: tabs.get(ui.activeId)?.dirty }"></i
       ><input
         id="project-name"
-        aria-label="工程名称"
+        :aria-label="t('工程名称', 'Project Name')"
         maxlength="120"
         ref="nameField"
         @focus="ui.projectNameEditing = true"
@@ -123,16 +132,22 @@ async function goHome(e: MouseEvent) {
         id="update-available"
         @click="command('check-update')"
         data-icon="download"
-        title="查看软件或素材库更新"
+        :title="t('查看软件或素材库更新', 'View app or library updates')"
       >
         <StudioIcon name="download" />{{
-          hasAvailableUpdate ? `新版本 ${updateState?.release?.version}` : '素材库热更新'
+          hasAvailableUpdate
+            ? t(`新版本 ${updateState?.release?.version}`, `Update ${updateState?.release?.version}`)
+            : t('素材库热更新', 'Library Update')
         }}
       </button>
       <button id="mcp-help" @click="command('mcp-help')" data-icon="link">
-        <StudioIcon name="link" />MCP 接入
+        <StudioIcon name="link" />{{ t('MCP 接入', 'MCP') }}
         <span id="mcp-pill">{{
-          ui.offline ? '连接中' : telemetry?.callCount ? telemetry.callCount + ' 次' : 'MCP 就绪'
+          ui.offline
+            ? t('连接中', 'Connecting')
+            : telemetry?.callCount
+              ? t(telemetry.callCount + ' 次', telemetry.callCount + ' calls')
+              : t('MCP 就绪', 'Ready')
         }}</span>
       </button>
       <button
@@ -142,7 +157,7 @@ async function goHome(e: MouseEvent) {
         class="primary"
         data-icon="download"
       >
-        <StudioIcon name="download" />导出 GIA
+        <StudioIcon name="download" />{{ t('导出 GIA', 'Export GIA') }}
       </button>
     </nav>
   </header>

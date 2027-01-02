@@ -3,6 +3,7 @@ import base64,json,math,os,re,shutil,threading,uuid
 from collections import Counter
 from pathlib import Path
 from .branding import environment
+from .i18n import is_en, tr
 from .workspace import client_data_dir
 
 ROOT=client_data_dir(Path(__file__).resolve().parents[1])
@@ -27,6 +28,32 @@ PRIMITIVE_DESCS = {
     10009009: '可调色的基础实心圆锥体，适合拼装圆锥屋顶，锥形路障，灯罩或尖塔顶。',
     10009010: '镂空线框长方体，仅显示边缘框架，适合作为范围示意框，辅助参考体或科幻线框装饰。',
     10009011: '镂空线框圆柱体，仅显示柱形边缘轮廓，适合作为触发范围参考或线框装饰结构。',
+}
+PRIMITIVE_DESCS_EN = {
+    10009001: 'Scalable, tintable solid box primitive for blockouts, platforms, or invisible walls (with Model Visible off).',
+    10009002: 'Tintable solid sphere primitive for domes, orbs, lanterns, or abstract shapes.',
+    10009003: 'Tintable single-sided plane primitive for floors, water proxies, posters, or thin dividers.',
+    10009004: 'Tintable triangular prism primitive for pitched roofs, ramps, wedges, or angled trim.',
+    10009005: 'Tintable pentagonal prism primitive for polygonal pillars, tower bases, or decorative columns.',
+    10009006: 'Tintable triangular pyramid primitive for spires, spikes, or angular caps.',
+    10009007: 'Tintable pentagonal pyramid primitive for faceted roofs, crystal tips, or ornamental spires.',
+    10009008: 'Tintable solid cylinder primitive for columns, pedestals, pipes, or round bases.',
+    10009009: 'Tintable solid cone primitive for conical roofs, bollards, lampshades, or spire caps.',
+    10009010: 'Hollow wireframe box showing edges only, useful as bounds guides or sci-fi frame accents.',
+    10009011: 'Hollow wireframe cylinder showing edges only, useful as trigger radius guides or wireframe props.',
+}
+PRIMITIVES_EN = {
+    10009001: 'Box',
+    10009002: 'Sphere',
+    10009003: 'Plane',
+    10009004: 'Triangular Prism',
+    10009005: 'Pentagonal Prism',
+    10009006: 'Triangular Pyramid',
+    10009007: 'Pentagonal Pyramid',
+    10009008: 'Cylinder',
+    10009009: 'Cone',
+    10009010: 'Wireframe Box',
+    10009011: 'Wireframe Cylinder',
 }
 PRIMITIVES={10009001:('长方体','box'),10009002:('球体','sphere'),10009003:('平面','plane'),10009004:('三棱柱','prism3'),10009005:('五棱柱','prism5'),10009006:('三棱锥','pyramid3'),10009007:('五棱锥','pyramid5'),10009008:('圆柱','cylinder'),10009009:('圆锥','cone'),10009010:('线框长方体','wirebox'),10009011:('线框圆柱','wirecylinder')}
 TAGS={'建筑':['House','Build','Minju','Huishi','ShenShe','房屋','建筑','塔楼','门楼'],'植被':['Tree','Grass','Flower','Plant','Lvy','灌木','乔木','花丛','树'],'岩石':['Rock','Stone','岩石','石块'],'道路':['Road','Path','道路','地板','楼梯'],'机关':['Prop','交互机关','挑战装置'],'地块':['Tile','地块'],'生物':['Monster','Animal','生物']}
@@ -265,7 +292,16 @@ class Catalog:
         result.pop('userBinding', None)
         return result
 
-    def public(self,a):return {k:v for k,v in a.items() if k not in ('glb','thumb')}
+    def public(self,a):
+        out = {k:v for k,v in a.items() if k not in ('glb','thumb')}
+        if is_en():
+            tid = out.get('templateId')
+            if tid in PRIMITIVES_EN:
+                out['name'] = PRIMITIVES_EN[tid]
+                out['desc'] = PRIMITIVE_DESCS_EN.get(tid, out.get('desc', ''))
+            if out.get('previewMaterial') == 'water':
+                out['previewNote'] = 'Native water mesh; external preview material is approximate — verify in-game.'
+        return out
     def all(self):return [self.public(a) for a in self.assets]
 
     def editor_assets(self):
@@ -364,19 +400,19 @@ class Catalog:
             return None
     def model_path(self,ident):
         a=self.by_id.get(str(ident))
-        if not a or not a.get('glb'):raise FileNotFoundError('模型文件不存在')
+        if not a or not a.get('glb'):raise FileNotFoundError(tr('模型文件不存在', 'Model file not found'))
         p=(self.root/a['glb']).resolve()
-        if not p.is_relative_to(self.root) or not p.is_file():raise FileNotFoundError('模型路径无效')
+        if not p.is_relative_to(self.root) or not p.is_file():raise FileNotFoundError(tr('模型路径无效', 'Invalid model path'))
         return p
     def thumb_path(self,ident):
         a=self.by_id.get(str(ident))
-        if not a or not a.get('thumb'):raise FileNotFoundError('缩略图文件不存在')
+        if not a or not a.get('thumb'):raise FileNotFoundError(tr('缩略图文件不存在', 'Thumbnail file not found'))
         p=(self.root/a['thumb']).resolve()
-        if not p.is_relative_to(self.root) or not p.is_file():raise FileNotFoundError('缩略图路径无效')
+        if not p.is_relative_to(self.root) or not p.is_file():raise FileNotFoundError(tr('缩略图路径无效', 'Invalid thumbnail path'))
         return p
     def bind(self,ident,tid):
-        if str(ident) not in self.by_id:raise ValueError('未找到这个模型')
-        if isinstance(tid,bool) or not isinstance(tid,int) or not 1<=tid<=0xffffffff:raise ValueError('模板编号必须是有效的整数')
+        if str(ident) not in self.by_id:raise ValueError(tr('未找到这个模型', 'Model not found'))
+        if isinstance(tid,bool) or not isinstance(tid,int) or not 1<=tid<=0xffffffff:raise ValueError(tr('模板编号必须是有效的整数', 'Template ID must be a valid positive integer'))
         with self.lock:
             a = self.by_id[str(ident)]
             bindings = {**self.bindings, a['id']: tid}

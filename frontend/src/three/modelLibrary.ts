@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { t } from '../i18n'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js'
 import { unknownProxy } from './scene-effects'
@@ -47,11 +48,11 @@ export function childTransform(parent: SceneNode, child: DecorationNode, space: 
   const matrix = base.matrix.multiply(part.matrix)
   const [x, y, z] = [0, 1, 2].map((i) => new THREE.Vector3().setFromMatrixColumn(matrix, i).normalize())
   if (Math.max(Math.abs(x.dot(y)), Math.abs(x.dot(z)), Math.abs(y.dot(z))) > 1e-5)
-    throw new Error('该操作会产生剪切变形，请先改为等比缩放')
+    throw new Error(t('该操作会产生剪切变形，请先改为等比缩放', 'This operation would introduce shear. Switch to uniform scaling first.'))
   matrix.decompose(part.position, part.quaternion, part.scale)
   if (part.position.toArray().some((v) => !Number.isFinite(v) || Math.abs(v) > 1e6) ||
       part.scale.toArray().some((v) => !Number.isFinite(v) || v < 0.001 - 1e-12 || v > 1e4 + 1e-8))
-    throw new Error('转换后的位置或缩放超出工程范围，请先调整物件变换')
+    throw new Error(t('转换后的位置或缩放超出工程范围，请先调整物件变换', 'Resulting position or scale is out of project bounds. Adjust object transforms first.'))
   part.scale.clampScalar(0.001, 1e4)
   return readTransform(part)
 }
@@ -172,7 +173,7 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
           .then((g) => (pending.base = prepareModelPreview(g.scene, a)))
           .catch((e) => {
             assetCache.delete(key)
-            throw new Error(`无法载入 ${a.name}（${a.id}）：${e.message}`)
+            throw new Error(t(`无法载入 ${a.name}（${a.id}）：${e.message}`, `Failed to load ${a.name} (${a.id}): ${e.message}`))
           }),
       }
       entry = pending
@@ -239,7 +240,7 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
         applyTransform(wrapper, d)
         group.add(wrapper)
         const eff = resolveDecorationAppearance(appearance, d)
-        if (eff.decorations?.length) throw new Error('装饰物不能嵌套挂接其他装饰物')
+        if (eff.decorations?.length) throw new Error(t('装饰物不能嵌套挂接其他装饰物', 'Decorations cannot have nested child decorations'))
         // Decorations attach to an entity without adding another group level.
         wrapper.add(await visual(d.assetId, eff.color, defs, depth, eff))
       }),
@@ -259,7 +260,7 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
     appearance: Appearance = {},
     target: 'preview' | 'glb' = 'preview',
   ): Promise<THREE.Object3D> {
-    if (depth > MAX_GROUP_DEPTH) throw new Error('组合层级过深')
+    if (depth > MAX_GROUP_DEPTH) throw new Error(t('组合层级过深', 'Group nesting is too deep'))
     const d = defs[assetId]
     if (d) {
       const group = new THREE.Group()
@@ -296,7 +297,7 @@ export function createModelLibrary(assets: Map<string, CatalogAsset>, definition
       customizeMaterials(proxy, appearance, false, false)
       return attachDecorations(proxy, appearance, defs, depth)
     }
-    if (!a) throw new Error('未找到资产 ' + assetId)
+    if (!a) throw new Error(t('未找到资产 ' + assetId, 'Asset not found: ' + assetId))
     if (a.primitive || !a.modelUrl) {
       const v = primitive(a.primitive, color || appearance.tint)
       v.userData.ownedGeometry = true

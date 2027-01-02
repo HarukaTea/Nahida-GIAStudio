@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import StudioIcon from '../components/StudioIcon.vue'
+import { locale, t } from '../i18n'
 
 interface HomeStatus {
   tool: string
@@ -29,18 +30,22 @@ const versionText = computed(() => {
 const modelStat = computed(() => {
   const s = status.value?.catalogStatus
   if (!s) return '3D'
-  return s.libraryAvailable ? `${s.total.toLocaleString()} 模型` : '待安装'
+  return s.libraryAvailable
+    ? t(`${s.total.toLocaleString()} 模型`, `${s.total.toLocaleString()} ${s.total === 1 ? 'Model' : 'Models'}`)
+    : t('待安装', 'Not Installed')
 })
 
 const vfxStat = computed(() => {
   const s = status.value?.vfxStats
   if (!s) return '3D'
-  return s.available ? `${s.readyEffects.toLocaleString()} 特效` : '待安装'
+  return s.available
+    ? t(`${s.readyEffects.toLocaleString()} 特效`, `${s.readyEffects.toLocaleString()} ${s.readyEffects === 1 ? 'Effect' : 'Effects'}`)
+    : t('待安装', 'Not Installed')
 })
 
 onMounted(async () => {
   try {
-    const res = await fetch('/api/home', { headers: { 'X-NahidaGIAStudio': '1' } })
+    const res = await fetch('/api/home', { headers: { 'X-NahidaGIAStudio': '1', 'X-NahidaGIAStudio-Lang': locale } })
     if (res.ok) status.value = (await res.json()) as HomeStatus
   } catch {
     // Allow entry cards when offline or initializing.
@@ -65,7 +70,7 @@ onMounted(async () => {
       </div>
     </header>
 
-    <nav class="home-stage" aria-label="选择你要进入的功能">
+    <nav class="home-stage" :aria-label="t('选择你要进入的功能', 'Choose a workspace')">
       <!-- Card 1: Scene Editor -->
       <a href="/editor" class="studio-portal portal-scene home-anim home-anim-2">
         <div class="portal-visual" aria-hidden="true">
@@ -110,7 +115,7 @@ onMounted(async () => {
         <div class="portal-bar">
           <div class="portal-ident">
             <span class="portal-icon"><StudioIcon name="meshpart" /></span>
-            <span class="portal-name">场景编辑器</span>
+            <span class="portal-name">{{ t('场景编辑器', 'Scene Editor') }}</span>
           </div>
           <div class="portal-tail">
             <span class="portal-stat">{{ modelStat }}</span>
@@ -161,7 +166,7 @@ onMounted(async () => {
         <div class="portal-bar">
           <div class="portal-ident">
             <span class="portal-icon"><StudioIcon name="sparkles" /></span>
-            <span class="portal-name">VFX 特效预览</span>
+            <span class="portal-name">{{ t('VFX 特效预览', 'VFX Preview') }}</span>
           </div>
           <div class="portal-tail">
             <span class="portal-stat">{{ vfxStat }}</span>

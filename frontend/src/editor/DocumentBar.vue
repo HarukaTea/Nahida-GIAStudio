@@ -13,6 +13,7 @@ import {
   toolLabel,
 } from './useEditorStore'
 import { vMenu } from './menu'
+import { t } from '../i18n'
 const strip = ref<HTMLElement>()
 const rows = computed(() =>
   scenes.value.map((meta) => {
@@ -23,12 +24,12 @@ const rows = computed(() =>
       count = local?.nodes.length ?? meta.nodeCount,
       terrain = local ? !!local.terrain : meta.hasTerrain
     const status = cached?.conflict
-      ? '保存冲突'
+      ? t('保存冲突', 'Save conflict')
       : cached?.saving
-        ? '保存中'
+        ? t('保存中', 'Saving')
         : cached?.dirty
-          ? '待保存'
-          : '已保存本机'
+          ? t('待保存', 'Unsaved')
+          : t('已保存本机', 'Saved locally')
     return {
       id: meta.id,
       name,
@@ -36,7 +37,12 @@ const rows = computed(() =>
       active,
       dirty: cached?.dirty,
       status,
-      title: [name, count + ' 个物件', terrain ? '含地形' : '无地形', status].join(' | '),
+      title: [
+        name,
+        t(count + ' 个物件', `${count} object${count === 1 ? '' : 's'}`),
+        terrain ? t('含地形', 'With terrain') : t('无地形', 'No terrain'),
+        status,
+      ].join(' | '),
     }
   }),
 )
@@ -80,7 +86,7 @@ function key(e: KeyboardEvent, id: string) {
 </script>
 <template>
   <header class="document-bar">
-    <div ref="strip" class="document-tabs" role="tablist" aria-label="场景窗口">
+    <div ref="strip" class="document-tabs" role="tablist" :aria-label="t('场景窗口', 'Scene tabs')">
       <div
         v-for="tab in rows"
         :key="tab.id"
@@ -102,7 +108,7 @@ function key(e: KeyboardEvent, id: string) {
         ><i v-if="tab.dirty" class="tab-dirty" />
         <button
           class="tab-close"
-          :aria-label="'关闭场景 ' + tab.name"
+          :aria-label="t('关闭场景 ' + tab.name, 'Close scene ' + tab.name)"
           :tabindex="tab.active ? 0 : -1"
           @click.stop="closeScene(tab.id)"
         >
@@ -113,8 +119,8 @@ function key(e: KeyboardEvent, id: string) {
     <button
       id="new-scene-tab"
       data-icon="plus"
-      aria-label="新建场景标签"
-      title="新建场景标签"
+      :aria-label="t('新建场景标签', 'New scene tab')"
+      :title="t('新建场景标签', 'New scene tab')"
       @click="newScene"
     >
       <StudioIcon name="plus" />
@@ -123,13 +129,13 @@ function key(e: KeyboardEvent, id: string) {
       id="window-switcher"
       popovertarget="window-menu"
       aria-haspopup="menu"
-      :title="'切换场景窗口 | ' + rows.length + ' 个已打开'"
-      :aria-label="'切换场景窗口 | ' + rows.length + ' 个已打开'"
+      :title="t('切换场景窗口 | ' + rows.length + ' 个已打开', `Switch scene tab | ${rows.length} open`)"
+      :aria-label="t('切换场景窗口 | ' + rows.length + ' 个已打开', `Switch scene tab | ${rows.length} open`)"
     >
       <span id="open-scene-count">{{ rows.length }}</span
       ><span data-icon="chevronDown"><StudioIcon name="chevronDown" /></span>
     </button>
-    <div id="window-menu" class="studio-menu" role="menu" v-menu popover aria-label="打开的场景">
+    <div id="window-menu" class="studio-menu" role="menu" v-menu popover :aria-label="t('打开的场景', 'Open scenes')">
       <button
         v-for="tab in rows"
         :key="tab.id"
@@ -137,7 +143,7 @@ function key(e: KeyboardEvent, id: string) {
         :title="tab.title"
         @click="activateScene(tab.id)"
       >
-        {{ tab.name }} | {{ tab.count }} 个物件{{ tab.dirty ? ' | ' + tab.status : '' }}
+        {{ tab.name }} | {{ t(tab.count + ' 个物件', `${tab.count} object${tab.count === 1 ? '' : 's'}`) }}{{ tab.dirty ? ' | ' + tab.status : '' }}
       </button>
     </div>
     <span id="viewport-tool">{{ toolLabel }}</span>

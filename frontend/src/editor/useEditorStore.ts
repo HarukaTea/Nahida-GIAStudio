@@ -3,6 +3,7 @@ import { Vector3 } from 'three'
 import type { StudioViewportEngine } from '../three/StudioViewportEngine'
 import { childTransform, MAX_GROUP_DEPTH, modelVisualKey } from '../three/modelLibrary'
 import { api, ApiError, download, safeName, messageOf } from '../api/client'
+import { t } from '../i18n'
 import type {
   ProjectDocument,
   SceneNode,
@@ -42,15 +43,15 @@ export const defaultShading: ShadingOptions = {
   wind: true,
 }
 export const shadingNames = {
-  wireframe: '线框',
-  solid: '实体',
-  material: '材质预览',
-  rendered: '渲染',
-  toon: '原神风格',
+  wireframe: t('线框', 'Wireframe'),
+  solid: t('实体', 'Solid'),
+  material: t('材质预览', 'Material'),
+  rendered: t('渲染', 'Rendered'),
+  toon: t('原神风格', 'Cel-Shaded'),
 }
 export const project = shallowRef<ProjectDocument>({
   schema: 'nahidagia/1',
-  name: '载入场景...',
+  name: t('载入场景...', 'Loading scene...'),
   settings: { snap: 1, rotateSnap: 15, atmosphere: 'studio' },
   nodes: [],
   definitions: {},
@@ -80,8 +81,8 @@ export const ui = shallowReactive({
   exportingGlb: false,
   exportingGia: false,
   loading: true,
-  loadingTitle: '正在打开本机工作室',
-  loadingDetail: '读取模型目录与上次工程',
+  loadingTitle: t('正在打开本机工作室', 'Opening Local Studio'),
+  loadingDetail: t('读取模型目录与上次工程', 'Loading model catalog and recent project'),
   offline: false,
   dialog: '' as '' | 'mcp' | 'export' | 'help' | 'update',
   mcpTest: 0,
@@ -89,9 +90,16 @@ export const ui = shallowReactive({
 })
 export const toolLabel = computed(
   () =>
-    ({ select: '选择', translate: '移动', rotate: '旋转', scale: '缩放' })[ui.tool] +
+    ({
+      select: t('选择', 'Select'),
+      translate: t('移动', 'Move'),
+      rotate: t('旋转', 'Rotate'),
+      scale: t('缩放', 'Scale'),
+    })[ui.tool] +
     ' | ' +
-    (project.value.settings.snap ? '吸附 ' + project.value.settings.snap + ' m' : '自由移动'),
+    (project.value.settings.snap
+      ? t('吸附 ' + project.value.settings.snap + ' m', `Snap ${project.value.settings.snap} m`)
+      : t('自由移动', 'Free Move')),
 )
 export const telemetry = shallowRef<McpTelemetry>(),
   toasts = ref<{ id: number; text: string; error: boolean }[]>([])
@@ -153,8 +161,16 @@ const current = () => tabs.get(ui.activeId)
 export const closedFolders = shallowRef(new Set<string>()),
   rootExpanded = ref(true)
 export const saveText = computed(() => {
-  const t = current()
-  return !t ? '正在连接' : t.failed ? '保存失败' : t.conflict ? '保存冲突' : t.dirty ? '待保存' : '已保存本机'
+  const t_ = current()
+  return !t_
+    ? t('正在连接', 'Connecting')
+    : t_.failed
+      ? t('保存失败', 'Save failed')
+      : t_.conflict
+        ? t('保存冲突', 'Conflict')
+        : t_.dirty
+          ? t('待保存', 'Unsaved')
+          : t('已保存本机', 'Saved')
 })
 export function invalidateProject() {
   triggerRef(project)
@@ -209,7 +225,7 @@ export function edit(change: () => void) {
   markDirty()
 }
 export function renameProject(value: string) {
-  const name = value.trim().slice(0, 120) || '未命名场景'
+  const name = value.trim().slice(0, 120) || t('未命名场景', 'Untitled Scene')
   if (name !== project.value.name && current()) {
     remember()
     project.value.name = name
@@ -221,11 +237,11 @@ export function setGround(value: number) {
     edit(() => {
       project.value.settings.groundHeight = value
     })
-  else notify('地面高度超出允许范围', true)
+  else notify(t('地面高度超出允许范围', 'Ground height is out of range'), true)
 }
 export function setTool(mode: ToolMode) {
   if (selected.value.size > 1 && (mode === 'rotate' || mode === 'scale'))
-    return notify('先保存为组合，再整体旋转或缩放')
+    return notify(t('先保存为组合，再整体旋转或缩放', 'Group the selection first to rotate or scale together'))
   ui.tool = mode
   engine.value?.updateGizmo()
 }
@@ -273,14 +289,14 @@ export async function placeAsset(
     a = assets.get(id),
     custom = doc.definitions[id]
   if (!a && !custom) return
-  if (doc.nodes.length >= MAX_NODES) return notify('已达到场景物件上限', true)
+  if (doc.nodes.length >= MAX_NODES) return notify(t('已达到场景物件上限', 'Scene object limit reached'), true)
   const snap = doc.settings.snap,
     target: Vec3 = [position.x, position.y, position.z]
   if (snap) {
     target[0] = Math.round(target[0] / snap) * snap
     target[2] = Math.round(target[2] / snap) * snap
   }
-  if (!target.every((v) => Math.abs(v) <= 1_000_000)) return notify('位置超出允许范围', true)
+  if (!target.every((v) => Math.abs(v) <= 1_000_000)) return notify(t('位置超出允许范围', 'Position is out of bounds'), true)
   const n: SceneNode = {
     id: uid(),
     assetId: id,
@@ -314,13 +330,13 @@ export function duplicate() {
   if (!ns.length || doc.nodes.length + ns.length > MAX_NODES) return
   const offset = doc.settings.snap || 2
   if (ns.some((n) => n.position[0] + offset > 1e6 || n.position[2] + offset > 1e6))
-    return notify('复制后的位置超出允许范围，请先移动选中的物件', true)
+    return notify(t('复制后的位置超出允许范围，请先移动选中的物件', 'Duplicated position would exceed bounds. Move selected objects first.'), true)
   edit(() => {
     const ids = new Set<string>()
     for (const n of ns) {
       const copy = structuredClone(n)
       copy.id = uid()
-      copy.name += ' 副本'
+      copy.name += t(' 副本', ' Copy')
       copy.position[0] += offset
       copy.position[2] += offset
       copy.locked = false
@@ -341,8 +357,9 @@ export function groupSelection() {
   const ns = selectedNodes.value,
     doc = project.value
   if (ns.length < 2 || ns.some((n) => n.locked)) return
-  if (ns.length > 999) return notify('单个组合最多 999 个直接组件', true)
-  if (Object.keys(doc.definitions).length >= 300) return notify('自定义资产已达到 300 个上限', true)
+  if (ns.length > 999) return notify(t('单个组合最多 999 个直接组件', 'A group can contain at most 999 direct components'), true)
+  if (Object.keys(doc.definitions).length >= 300)
+    return notify(t('自定义资产已达到 300 个上限', 'Custom asset limit (300) reached'), true)
   // Project validation counts all nested definitions, including hidden branches.
   const depths = new Map<string, number>()
   function groupDepth(id: string): number {
@@ -355,16 +372,22 @@ export function groupSelection() {
     return depth
   }
   if (ns.some((n) => groupDepth(n.assetId) >= MAX_GROUP_DEPTH))
-    return notify(`组合最多嵌套 ${MAX_GROUP_DEPTH} 层，请先拆分已有组合`, true)
+    return notify(
+      t(
+        `组合最多嵌套 ${MAX_GROUP_DEPTH} 层，请先拆分已有组合`,
+        `Groups can be nested up to ${MAX_GROUP_DEPTH} levels. Ungroup existing groups first.`,
+      ),
+      true,
+    )
   const center = new Vector3()
   ns.forEach((n) => center.add(new Vector3(...n.position)))
   center.divideScalar(ns.length)
   const positions = ns.map((n) => new Vector3(...n.position).sub(center).toArray())
   if (positions.some((p) => p.some((v) => Math.abs(v) > 1e6)))
-    return notify('组合后的局部位置超出允许范围，请缩小物件间距', true)
+    return notify(t('组合后的局部位置超出允许范围，请缩小物件间距', 'Grouped local positions exceed bounds. Move objects closer together.'), true)
   edit(() => {
     const id = uid('custom'),
-      name = '自建组合 ' + (Object.keys(doc.definitions).length + 1)
+      name = t('自建组合 ', 'Custom Group ') + (Object.keys(doc.definitions).length + 1)
     doc.definitions[id] = {
       id,
       name,
@@ -396,8 +419,10 @@ export function ungroup() {
     doc = project.value,
     def = n && doc.definitions[n.assetId]
   if (!def || n.locked) return
-  if (doc.nodes.length + def.components.length - 1 > MAX_NODES) return notify('拆分后将超过场景物件上限', true)
-  if (n.decorations?.length) return notify('请先移除直接挂接在组合上的装饰物', true)
+  if (doc.nodes.length + def.components.length - 1 > MAX_NODES)
+    return notify(t('拆分后将超过场景物件上限', 'Ungrouping would exceed the scene object limit'), true)
+  if (n.decorations?.length)
+    return notify(t('请先移除直接挂接在组合上的装饰物', 'Remove decorations attached directly to the group first'), true)
   const parts: SceneNode[] = []
   try {
     for (const c of def.components)
@@ -430,11 +455,11 @@ const primitives: Record<string, IconName> = {
   wirecylinder: 'wirecylinder',
 }
 export function classFor(id: string): [string, IconName] {
-  if (project.value.definitions[id]) return ['组合模型', 'model']
+  if (project.value.definitions[id]) return [t('组合模型', 'Group'), 'model']
   const p = assets.get(id)?.primitive
   return p
-    ? [p.startsWith('pyramid') ? '棱锥部件' : '基础部件', primitives[p] || 'part']
-    : ['网格模型', 'meshpart']
+    ? [p.startsWith('pyramid') ? t('棱锥部件', 'Pyramid') : t('基础部件', 'Primitive'), primitives[p] || 'part']
+    : [t('网格模型', 'Mesh'), 'meshpart']
 }
 type Counts = { native: number; primitive: number; unbound: number }
 export function composition(id: string, memo = new Map<string, Counts>()): Counts {
@@ -458,20 +483,24 @@ export function composition(id: string, memo = new Map<string, Counts>()): Count
   return result
 }
 export function assetSource(id: string) {
-  if (id === 'template:10005018') return '原生空模型'
-  if (id.startsWith('template:')) return '原生模板（代理预览）'
+  if (id === 'template:10005018') return t('原生空模型', 'Native Empty Entity')
+  if (id.startsWith('template:')) return t('原生模板（代理预览）', 'Native Template (Proxy)')
   if (!project.value.definitions[id]) {
     const a = assets.get(id)
-    return a?.primitive ? '原生基元' : a?.exportable ? '原生模型' : '待绑定模型'
+    return a?.primitive
+      ? t('原生基元', 'Native Primitive')
+      : a?.exportable
+        ? t('原生模型', 'Native Model')
+        : t('待绑定模型', 'Unbound Model')
   }
   const c = composition(id)
   return c.primitive
     ? c.native || c.unbound
-      ? '混合组合'
-      : '基元组合'
+      ? t('混合组合', 'Mixed Group')
+      : t('基元组合', 'Primitive Group')
     : c.unbound
-      ? '模型组合'
-      : '原生资产组合'
+      ? t('模型组合', 'Model Group')
+      : t('原生资产组合', 'Native Asset Group')
 }
 function projectFileData(doc: ProjectDocument) {
   const pretty = new Blob([JSON.stringify(doc, null, 2)])
@@ -479,7 +508,7 @@ function projectFileData(doc: ProjectDocument) {
 }
 export function saveFile(doc = project.value) {
   download(projectFileData(doc), safeName(doc.name) + '.nahidagia.json')
-  notify('工程文件已保存')
+  notify(t('工程文件已保存', 'Project file saved'))
 }
 let workspaceSeq = -1,
   pending = 0,
@@ -538,7 +567,7 @@ async function saveTab(id: string, leaving = false): Promise<void> {
       if (tabs.get(id) === tab) {
         tab.conflict = e instanceof ApiError && e.status === 409
         tab.failed = !tab.conflict
-        notify('自动保存：' + messageOf(e), true)
+        notify(t('自动保存：', 'Auto-save: ') + messageOf(e), true)
       }
     } finally {
       tab.saving = null
@@ -618,12 +647,12 @@ function syncTabList(state: WorkspaceSummary) {
   workspaceSeq = state.workspaceSeq
   scenes.value = state.scenes
   const open = new Set(state.scenes.map((t) => t.id))
-  for (const [id, t] of tabs)
+  for (const [id, t_] of tabs)
     if (!open.has(id)) {
-      clearTimeout(t.timer)
-      if (t.dirty) {
-        download(projectFileData(t.doc), safeName(t.doc.name) + '-恢复.nahidagia.json')
-        notify('场景已被另一端关闭，未保存的修改已送至浏览器下载')
+      clearTimeout(t_.timer)
+      if (t_.dirty) {
+        download(projectFileData(t_.doc), safeName(t_.doc.name) + t('-恢复.nahidagia.json', '-recovered.nahidagia.json'))
+        notify(t('场景已被另一端关闭，未保存的修改已送至浏览器下载', 'Scene was closed externally; unsaved edits have been downloaded.'))
       }
       tabs.delete(id)
     }
@@ -660,11 +689,11 @@ export const newScene = () => enqueue(async () => receive(await api('/api/scenes
 export const closeScene = (id: string) =>
   enqueue(async () => {
     if (id === ui.activeId) finishActiveEdit()
-    const t = tabs.get(id)
-    if (t?.saving) await t.saving
-    if (t?.dirty) {
+    const t_ = tabs.get(id)
+    if (t_?.saving) await t_.saving
+    if (t_?.dirty) {
       await saveTab(id)
-      if (t.dirty) throw Error('请先保存或处理场景的修改')
+      if (t_.dirty) throw Error(t('请先保存或处理场景的修改', 'Save or resolve pending scene edits first'))
     }
     receive(await api('/api/scenes/close', { sceneId: id }))
   })
@@ -672,7 +701,7 @@ export function openFiles(files: Iterable<File>) {
   for (const file of files)
     enqueue(async () => {
       if (/\.(gia|zip)$/i.test(file.name)) {
-        if (file.size > 24 * 1024 ** 2 - 256) throw Error('GIA 导入请求超过 32 MB')
+        if (file.size > 24 * 1024 ** 2 - 256) throw Error(t('GIA 导入请求超过 32 MB', 'GIA import request exceeds 32 MB'))
         const dataBase64 = await new Promise<string>((resolve, reject) => {
           const r = new FileReader()
           r.onload = () => resolve(String(r.result).split(',')[1])
@@ -681,12 +710,12 @@ export function openFiles(files: Iterable<File>) {
         })
         receive(await api('/api/import/gia', { filename: file.name, dataBase64 }))
       } else if (/\.(json|nahidagia|maplemw)$/i.test(file.name)) {
-        if (file.size > MAX_PROJECT_FILE_BYTES) throw Error('工程文件超过 32 MiB')
+        if (file.size > MAX_PROJECT_FILE_BYTES) throw Error(t('工程文件超过 32 MiB', 'Project file exceeds 32 MiB'))
         const payload = { project: JSON.parse(await file.text()), source: 'web-open' }
         if (new Blob([JSON.stringify(payload)]).size > MAX_PROJECT_REQUEST_BYTES)
-          throw Error('去除缩进后，打开工程的请求仍超过 12 MB')
+          throw Error(t('去除缩进后，打开工程的请求仍超过 12 MB', 'Project payload exceeds 12 MB even after minification'))
         receive(await api('/api/scenes/open', payload))
-      } else throw Error('不支持的场景文件：' + file.name)
+      } else throw Error(t('不支持的场景文件：', 'Unsupported scene file: ') + file.name)
     })
 }
 export function reloadRemote() {
@@ -702,7 +731,7 @@ export function reloadRemote() {
       engine.value?.busy() || ui.projectNameEditing || hasNameDraft?.() ||
       document.activeElement?.matches('#object-inspector :is(input,textarea,select)')
     )
-      throw Error('场景或本地编辑状态已变化，已取消载入远端版本，请重新确认')
+      throw Error(t('场景或本地编辑状态已变化，已取消载入远端版本，请重新确认', 'Scene or edit state changed; loading remote version was cancelled. Please confirm again.'))
   }
   return enqueue(async () => {
     checkTarget(id)
@@ -732,10 +761,10 @@ const beforeUnload = (e: BeforeUnloadEvent) => {
 export async function reloadCatalog() {
   const data = await api<{ catalog: BootPayload['catalog']; catalogStatus: BootPayload['catalogStatus'] }>('/api/catalog/full')
   if (!Array.isArray(data?.catalog) || !data.catalog.length || !Number.isInteger(data.catalogStatus?.ready))
-    throw Error('素材索引数据不完整')
+    throw Error(t('素材索引数据不完整', 'Catalog index data is incomplete'))
   const next = new Map<string, CatalogAsset>()
   for (const a of data.catalog) {
-    if (!a?.id || !Array.isArray(a.aliases)) throw Error('素材条目不完整')
+    if (!a?.id || !Array.isArray(a.aliases)) throw Error(t('素材条目不完整', 'Catalog entry is incomplete'))
     next.set(a.id, a)
     for (const alias of a.aliases) next.set(alias.id, a)
   }
@@ -768,9 +797,16 @@ export async function boot() {
     ui.loading = false
     if (data.catalogStatus.bindingWarning) notify(data.catalogStatus.bindingWarning, true)
     if (!data.catalogStatus.libraryAvailable)
-      notify(window.chrome?.webview
-        ? '当前可使用内置基元。下次启动时可选择下载并安装获取模型资源包。'
-        : '未找到素材库，请检查素材库目录 ' + data.catalogStatus.assetRoot, true)
+      notify(
+        window.chrome?.webview
+          ? t(
+              '当前可使用内置基元。下次启动时可选择下载并安装获取模型资源包。',
+              'Built-in primitives are available. You can download and install the model library on next launch.',
+            )
+          : t('未找到素材库，请检查素材库目录 ', 'Asset library not found. Check library directory: ') +
+              data.catalogStatus.assetRoot,
+        true,
+      )
     let eventSeq = 0,
       polling = false
     syncStopped = false
@@ -807,7 +843,10 @@ export async function boot() {
             if (document.hidden) {
               await api('/api/viewport/reject', {
                 id: request,
-                error: '编辑器窗口当前处于隐藏或最小化状态，请切回前台后重试',
+                error: t(
+                  '编辑器窗口当前处于隐藏或最小化状态，请切回前台后重试',
+                  'Editor window is hidden or minimized. Bring it to the foreground and retry.',
+                ),
               })
               return
             }
@@ -816,7 +855,10 @@ export async function boot() {
               if (current()?.dirty || current()?.conflict) {
                 await api('/api/viewport/reject', {
                   id: request,
-                  error: '编辑器存在未保存的本地修改，请等待保存完成后重试',
+                  error: t(
+                    '编辑器存在未保存的本地修改，请等待保存完成后重试',
+                    'Editor has unsaved local changes. Wait for save to finish and retry.',
+                  ),
                 })
                 return
               }
@@ -842,9 +884,9 @@ export async function boot() {
               if (command) {
                 let result
                 try {
-                  if (!ready() || Date.now() >= command.expiresAt) throw new Error('视口已变化，请重试')
+                  if (!ready() || Date.now() >= command.expiresAt) throw new Error(t('视口已变化，请重试', 'Viewport changed, please retry'))
                   result = view.viewportCommand(command)
-                  if (busy() || current()?.dirty) throw new Error('视口已变化，请重试')
+                  if (busy() || current()?.dirty) throw new Error(t('视口已变化，请重试', 'Viewport changed, please retry'))
                 } catch (e) {
                   result = { error: messageOf(e) }
                 }
@@ -859,7 +901,8 @@ export async function boot() {
         const r = await api<WorkspacePayload>('/api/project')
         if (!busy()) {
           receive(r)
-          if (r.source === 'mcp') notify('外部 MCP 的工程修改已同步（可 Ctrl+Z 撤销）')
+          if (r.source === 'mcp')
+            notify(t('外部 MCP 的工程修改已同步（可 Ctrl+Z 撤销）', 'External MCP edits synced (Ctrl+Z to undo)'))
         }
       } catch {
         ui.offline = true
@@ -894,7 +937,7 @@ export async function boot() {
       return true
     }
   } catch (e) {
-    ui.loadingTitle = '本机服务连接失败'
+    ui.loadingTitle = t('本机服务连接失败', 'Local Server Connection Failed')
     ui.loadingDetail = messageOf(e)
     notify(ui.loadingDetail, true)
   }

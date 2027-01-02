@@ -15,6 +15,7 @@ import {
   saveFile,
   timeTravel,
 } from './useEditorStore'
+import { t } from '../i18n'
 
 export const commands = {
   'new-project': newScene,
@@ -43,7 +44,7 @@ export const commands = {
     ui.mcpTest++
   },
   export: () => {
-    if (ui.exportingGia) return notify('上一次 GIA 导出仍在进行，请稍后重试')
+    if (ui.exportingGia) return notify(t('上一次 GIA 导出仍在进行，请稍后重试', 'A GIA export is already in progress. Please wait.'))
     ui.dialog = 'export'
   },
   'export-glb': () => engine.value?.exportGLB(),

@@ -20,6 +20,7 @@ from core.gia_vfx import calibrate_vfx_template, export_vfx_gia, gia_vfx_status
 from core.vfx_library import VfxLibrary
 from core.vfx_pack import VfxPack
 from core.branding import TOOL,DISPLAY_NAME,VERSION
+from core.i18n import is_en, lang_context, resolve_request_lang, tr
 from core.workspace import client_data_dir, active_record, bundle_root
 from core.workflow import guide as workflow_guide, review as workflow_review, read_doc as workflow_read_doc
 
@@ -109,19 +110,19 @@ class App:
         with self.store.lock:
             target = dict(sceneId=self.store.active_id,revision=self.store.rev)
             if any(args.get(k,v)!=v for k,v in target.items()):
-                raise RuntimeError('活动场景或版本已变化，请重新获取视口')
+                raise RuntimeError(tr('活动场景或版本已变化，请重新获取视口', 'Active scene or revision changed; capture the viewport again'))
             if self.pending_view:
-                raise RuntimeError('另一个视口请求正在执行，请稍后重试')
+                raise RuntimeError(tr('另一个视口请求正在执行，请稍后重试', 'Another viewport request is already running; please retry shortly'))
             job = self.pending_view = dict(id=secrets.token_hex(12),target=target,claimed=False,
                                            command=dict(tool=tool,args=args,expiresAt=int(time.time()*1000)+12000),
                                            done=threading.Event())
             self._sync_cond().notify_all()
         try:
             if not job['done'].wait(12):
-                raise ValueError('视口未响应，请保持编辑器可见，等待模型加载和工程保存完成后重试')
+                raise ValueError(tr('视口未响应，请保持编辑器可见，等待模型加载和工程保存完成后重试', 'Viewport timed out. Keep the editor visible and wait for models and saves to finish before retrying.'))
             with self.store.lock:
                 if target['sceneId']!=self.store.active_id or target['revision']!=self.store.rev:
-                    raise RuntimeError('场景已切换或更新，请重新获取视口')
+                    raise RuntimeError(tr('场景已切换或更新，请重新获取视口', 'Scene switched or updated; capture the viewport again'))
             result = job['result']
             if 'error' in result:
                 raise ValueError(result['error'])
@@ -136,14 +137,14 @@ class App:
             if not job or job['id']!=data.get('id') or job['done'].is_set():
                 return {}
             if action=='reject' and not job['claimed']:
-                job['result'] = dict(error=str(data.get('error') or '编辑器视口当前不可用'))
+                job['result'] = dict(error=str(data.get('error') or tr('编辑器视口当前不可用', 'Editor viewport is currently unavailable')))
                 job['done'].set()
                 return {}
             if action=='claim' and not job['claimed']:
                 if data.get('sceneId')!=self.store.active_id or data.get('revision')!=self.store.rev:
                     return {}
                 if any(data[k]!=v for k,v in job['target'].items()):
-                    job['result'] = dict(error='活动场景或版本已变化')
+                    job['result'] = dict(error=tr('活动场景或版本已变化', 'Active scene or revision changed'))
                     job['done'].set()
                     return {}
                 job['claimed']=True
@@ -218,9 +219,9 @@ class Handler(BaseHTTPRequestHandler):
         host=self.headers.get('Host','');u=urllib.parse.urlsplit('http://'+host)
         try:valid=u.hostname in ('localhost','127.0.0.1') and u.port==self.server.server_port
         except ValueError:valid=False
-        if not valid:raise PermissionError('仅允许本机访问')
+        if not valid:raise PermissionError(tr('仅允许本机访问', 'Localhost access only'))
         origin=self.headers.get('Origin')
-        if origin and origin not in ('http://'+host,'http://127.0.0.1:'+str(self.server.server_port),'http://localhost:'+str(self.server.server_port)):raise PermissionError('不允许跨站请求')
+        if origin and origin not in ('http://'+host,'http://127.0.0.1:'+str(self.server.server_port),'http://localhost:'+str(self.server.server_port)):raise PermissionError(tr('不允许跨站请求', 'Cross-origin requests are not allowed'))
     def headers_out(self,status,mime,length,extra=None):
         self.send_response(status);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(length));self.send_header('X-Content-Type-Options','nosniff');self.send_header('Referrer-Policy','no-referrer')
         for k,v in (extra or {}).items():self.send_header(k,v)
@@ -232,15 +233,21 @@ class Handler(BaseHTTPRequestHandler):
             summary = value.get('error') or f'{self.command} {self.path.split("?")[0]} | {status}'
             node_ids = []
             if 'addedIds' in value:
-                summary = f'添加 {len(value["addedIds"])} | 更新 {len(value["updatedIds"])} | 移除 {len(value["removedIds"])}'
+                summary = tr(
+                    f'添加 {len(value["addedIds"])} | 更新 {len(value["updatedIds"])} | 移除 {len(value["removedIds"])}',
+                    f'Added {len(value["addedIds"])} | Updated {len(value["updatedIds"])} | Removed {len(value["removedIds"])}',
+                )
                 node_ids = [*(value.get('addedIds') or []), *(value.get('updatedIds') or [])][:200]
             elif 'restoredFromRevision' in value:
-                summary = f'回退至版本 {value["restoredFromRevision"]}'
+                summary = tr(
+                    f'回退至版本 {value["restoredFromRevision"]}',
+                    f'Rolled back to revision {value["restoredFromRevision"]}',
+                )
             self.server.app.telemetry(event=(tool,summary,value.get('revision'),status<400,node_ids))
         b=json.dumps(value,ensure_ascii=False,allow_nan=False).encode();self.headers_out(status,'application/json; charset=utf-8',len(b),{'Cache-Control':'no-store'})
         if self.command!='HEAD':self.wfile.write(b)
     def file(self,path,download=False,immutable=False):
-        if not path.is_file():raise FileNotFoundError('文件不存在')
+        if not path.is_file():raise FileNotFoundError(tr('文件不存在', 'File not found'))
         st=path.stat();size=st.st_size;start=0;end=size-1;status=200
         etag=f'"{size:x}-{st.st_mtime_ns:x}"'
         versioned='?v=' in self.path or '&v=' in self.path
@@ -279,15 +286,15 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 since = int(qs.get('since',[0])[0])
             except ValueError:
-                raise ValueError('since 必须是非负整数') from None
-            if since < 0:raise ValueError('since 必须是非负整数')
+                raise ValueError(tr('since 必须是非负整数', 'since must be a non-negative integer')) from None
+            if since < 0:raise ValueError(tr('since 必须是非负整数', 'since must be a non-negative integer'))
             try:
                 wait = float(qs.get('wait',[0])[0])
                 c_seq = int(qs['workspaceSeq'][0]) if 'workspaceSeq' in qs else None
                 c_rev = int(qs['revision'][0]) if 'revision' in qs else None
             except ValueError:
-                raise ValueError('wait 参数无效') from None
-            if wait < 0 or wait > 10:raise ValueError('wait 须在 0-10 之间')
+                raise ValueError(tr('wait 参数无效', 'Invalid wait parameter')) from None
+            if wait < 0 or wait > 10:raise ValueError(tr('wait 须在 0-10 之间', 'wait must be between 0 and 10'))
             return self.json(app.sync(since,wait=wait,client_seq=c_seq,client_rev=c_rev))
         if path=='/api/mcp/status':return self.json(app.mcp_status(url))
         if path=='/api/editor/status':return self.json(app.editor_status(url))
@@ -325,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
             with lib.lock:
                 meta = lib.by_name.get(en)
                 if not meta:
-                    raise FileNotFoundError(f'未找到特效: {en}')
+                    raise FileNotFoundError(tr(f'未找到特效: {en}', f'Effect not found: {en}'))
                 vfx_file = lib.resolve_asset_file('effects', f'{en}.vfx.json')
             pkg = json.loads(vfx_file.read_text('utf-8'))
             return self.json({'meta': {k: v for k, v in meta.items() if not k.startswith('_')}, 'package': pkg})
@@ -367,7 +374,12 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/workflow':return self.json(workflow_guide())
         if path.startswith('/tutorial/'):
             name=path[len('/tutorial/'):]
-            if name not in ('MCP接入教程.md','使用教程.md','AI地编协作规范.md','四合院示例.md','images/courtyard-plan.svg'):raise FileNotFoundError('教程文件不存在')
+            if name not in ('MCP接入教程.md','使用教程.md','AI地编协作规范.md','四合院示例.md','images/courtyard-plan.svg'):raise FileNotFoundError(tr('教程文件不存在', 'Tutorial file not found'))
+            if name.endswith('.md') and is_en():
+                body = workflow_read_doc(name).encode('utf-8')
+                self.headers_out(200,'text/plain; charset=utf-8',len(body),{'Cache-Control':'no-cache'})
+                if self.command!='HEAD':self.wfile.write(body)
+                return
             disk = BUNDLE/'docs'/name
             if disk.is_file():
                 return self.file(disk)
@@ -376,38 +388,38 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers_out(200,'text/plain; charset=utf-8',len(body),{'Cache-Control':'no-cache'})
                 if self.command!='HEAD':self.wfile.write(body)
                 return
-            raise FileNotFoundError('教程文件不存在')
+            raise FileNotFoundError(tr('教程文件不存在', 'Tutorial file not found'))
         if path.startswith('/models/') and re.fullmatch(r'/models/[\w-]+\.glb',path):return self.file(app.catalog.model_path(path[8:-4]))
         if path.startswith('/thumbs/') and re.fullmatch(r'/thumbs/[\w-]+\.webp',path):return self.file(app.catalog.thumb_path(path[8:-5]))
         if path.startswith('/vfx-lib/'):
             parts = path[len('/vfx-lib/'):].split('/', 1)
             if len(parts) != 2:
-                raise FileNotFoundError('资源路径无效')
+                raise FileNotFoundError(tr('资源路径无效', 'Invalid resource path'))
             subdir, fname = parts
             f = app.vfx_library.resolve_asset_file(subdir, fname)
             return self.file(f, immutable=(subdir in ('textures', 'meshes', 'thumbs')))
         if path.startswith('/download/'):
             file=(app.exports/path[10:]).resolve()
-            if not file.is_relative_to(app.exports.resolve()):raise PermissionError('路径无效')
+            if not file.is_relative_to(app.exports.resolve()):raise PermissionError(tr('路径无效', 'Invalid path'))
             return self.file(file,True)
-        if path.startswith('/api/'):raise FileNotFoundError('接口不存在')
+        if path.startswith('/api/'):raise FileNotFoundError(tr('接口不存在', 'Endpoint not found'))
         page_map = {'/': 'index.html', '/editor': 'editor.html', '/vfx': 'vfx.html', '/guide': 'guide.html'}
         file=(BUNDLE/'web'/page_map.get(path, path.lstrip('/'))).resolve()
-        if not file.is_relative_to((BUNDLE/'web').resolve()):raise PermissionError('路径无效')
+        if not file.is_relative_to((BUNDLE/'web').resolve()):raise PermissionError(tr('路径无效', 'Invalid path'))
         self.file(file)
     def do_GET(self):self.guard(self.get)
     def do_HEAD(self):self.guard(self.get)
     def do_POST(self):self.guard(self.post)
-    def do_OPTIONS(self):self.guard(lambda:(_ for _ in ()).throw(PermissionError('不开放跨站接口')))
+    def do_OPTIONS(self):self.guard(lambda:(_ for _ in ()).throw(PermissionError(tr('不开放跨站接口', 'Cross-origin requests are not allowed'))))
     def post(self):
         self.same_origin()
         path=urllib.parse.urlsplit(self.path).path
         if path=='/mcp':
             if self.headers.get_content_type()!='application/json':
-                raise ValueError('MCP HTTP 请求必须使用 application/json')
+                raise ValueError(tr('MCP HTTP 请求必须使用 application/json', 'MCP HTTP requests must use application/json'))
             try:length=int(self.headers.get('Content-Length','0'))
-            except ValueError:raise ValueError('请求长度错误')
-            if not 0<length<=16_000_000:raise ValueError('请求内容超过限制')
+            except ValueError:raise ValueError(tr('请求长度错误', 'Invalid Content-Length'))
+            if not 0<length<=16_000_000:raise ValueError(tr('请求内容超过限制', 'Request body exceeds limit'))
             try:
                 payload=json.loads(self.rfile.read(length))
             except (ValueError,RecursionError) as exc:
@@ -423,17 +435,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
             return self.json(out,200)
         client=self.headers.get('X-NahidaGIAStudio')=='1'
-        if not client or self.headers.get_content_type()!='application/json':raise PermissionError('请求须来自 NahidaGIAStudio 编辑器或其 MCP 客户端')
+        if not client or self.headers.get_content_type()!='application/json':raise PermissionError(tr('请求须来自 NahidaGIAStudio 编辑器或其 MCP 客户端', 'Requests must originate from NahidaGIAStudio or its MCP client'))
         try:length=int(self.headers.get('Content-Length','0'))
-        except ValueError:raise ValueError('请求长度错误')
+        except ValueError:raise ValueError(tr('请求长度错误', 'Invalid Content-Length'))
         limit = 32*1024**2 if path in ('/api/import/gia', '/api/gia/calibrate') else 12_000_000
-        if not 0<length<=limit:raise ValueError('请求内容超过接口大小限制')
+        if not 0<length<=limit:raise ValueError(tr('请求内容超过接口大小限制', 'Request exceeds endpoint size limit'))
         try:
             data=json.loads(self.rfile.read(length))
         except (ValueError, RecursionError) as exc:
-            raise ValueError('请求的 JSON 格式或编码无效') from exc
+            raise ValueError(tr('请求的 JSON 格式或编码无效', 'Invalid JSON syntax or encoding')) from exc
         app=self.server.app
-        if not isinstance(data,dict):raise ValueError('请求必须为 JSON 对象')
+        if not isinstance(data,dict):raise ValueError(tr('请求必须为 JSON 对象', 'Request body must be a JSON object'))
         if path=='/api/model-pack':return self.json(app.model_pack.start())
         if path=='/api/vfx-pack':return self.json(app.vfx_pack.start())
         if path=='/api/model-pack/check':
@@ -445,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
             force = bool(data.get('force', False))
             include_preview = data.get('includePreview')
             if include_preview is not None and not isinstance(include_preview, bool):
-                raise ValueError('includePreview 必须为布尔值')
+                raise ValueError(tr('includePreview 必须为布尔值', 'includePreview must be a boolean'))
             return self.json(app.updater.check(force=force, include_preview=include_preview))
         if path=='/api/update/settings':
             return self.json(app.updater.update_settings(data))
@@ -455,14 +467,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(app.updater.apply(lambda: threading.Thread(target=self.server.shutdown,daemon=True).start()))
         if path=='/api/scenes/open':
             if 'project' in data and not isinstance(data['project'],dict):
-                raise ValueError('工程必须是 JSON 对象')
+                raise ValueError(tr('工程必须是 JSON 对象', 'Project must be a JSON object'))
             res = app.store.open_scene(data.get('project'),data.get('name'),data.get('activate',True),data.get('source','web-new'))
             app.notify_sync()
             return self.json(res)
         if path in ('/api/scenes/activate','/api/scenes/close'):
             scene_id = data.get('sceneId')
             if not isinstance(scene_id,str) or not scene_id:
-                raise ValueError('请提供有效的场景窗口编号 sceneId')
+                raise ValueError(tr('请提供有效的场景窗口编号 sceneId', 'Provide a valid sceneId'))
             action = app.store.activate_scene if path.endswith('/activate') else app.store.close_scene
             res = action(scene_id)
             app.notify_sync()
@@ -470,13 +482,13 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/import/gia':
             encoded = data.get('dataBase64')
             if not isinstance(encoded,str) or not encoded:
-                raise ValueError('请提供场景文件的 Base64 字符串')
+                raise ValueError(tr('请提供场景文件的 Base64 字符串', 'Provide a Base64-encoded scene file'))
             if 'filename' in data and not isinstance(data['filename'],str):
-                raise ValueError('场景文件名必须是字符串')
+                raise ValueError(tr('场景文件名必须是字符串', 'Scene filename must be a string'))
             try:
                 blob = base64.b64decode(encoded,validate=True)
             except ValueError as exc:
-                raise ValueError('场景文件的 Base64 编码无效') from exc
+                raise ValueError(tr('场景文件的 Base64 编码无效', 'Invalid Base64 encoding for scene file')) from exc
             project = import_gia(blob,app.catalog,data.get('filename'))
             state = app.store.open_scene(project,activate=data.get('activate',True),source='gia-import')
             app.notify_sync()
@@ -594,7 +606,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/vfx/inspect':
             ids = data.get('ids', [data.get('id')]) if ('ids' in data or 'id' in data) else []
             if not isinstance(ids, list) or not 1 <= len(ids) <= 20:
-                raise ValueError('请提供 1-20 个特效 ID 或内部名')
+                raise ValueError(tr('请提供 1-20 个特效 ID 或内部名', 'Provide 1-20 VFX IDs or internal names'))
             return self.json(app.vfx_library.inspect(ids, include_thumbnails=bool(data.get('includeThumbnails', False))))
         if path=='/api/vfx/queue':
             items = data.get('items')
@@ -603,7 +615,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/api/vfx/send-to-scene':
             raw_items = data.get('items') or []
             if not isinstance(raw_items, list) or not raw_items:
-                raise ValueError('请提供至少一个要发送到场景的特效')
+                raise ValueError(tr('请提供至少一个要发送到场景的特效', 'Provide at least one effect to send to the scene'))
             show_marker = bool(data.get('showMarker', True))
             layer = str(data.get('layer') or '特效').strip() or '特效'
             scene_id = data.get('sceneId')
@@ -637,28 +649,29 @@ class Handler(BaseHTTPRequestHandler):
             known_id = data.get('effectId')
             b64 = str(data.get('fileBase64') or '')
             if not b64:
-                raise ValueError('缺少样本 .gia 文件数据')
+                raise ValueError(tr('缺少样本 .gia 文件数据', 'Missing sample .gia file data'))
             try:
                 raw = base64.b64decode(b64, validate=True)
             except ValueError as exc:
-                raise ValueError('样本 .gia 的 Base64 编码无效') from exc
+                raise ValueError(tr('样本 .gia 的 Base64 编码无效', 'Invalid Base64 encoding for sample .gia')) from exc
             status = calibrate_vfx_template(app.data_dir, raw, known_id)
             return self.json({'ok': True, 'giaStatus': status})
         if path=='/api/shutdown':
             app.shutting_down=True
             app.notify_sync()
             self.json({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
-        raise FileNotFoundError('接口不存在')
+        raise FileNotFoundError(tr('接口不存在', 'Endpoint not found'))
     def guard(self,fn):
-        try:fn()
-        except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):pass
-        except ExportBlocked as e:self.json(dict(error=str(e),blocked=e.blocked),422)
-        except RuntimeError as e:self.json(dict(error=str(e),conflict=True),409)
-        except PermissionError as e:self.json(dict(error=str(e)),403)
-        except FileNotFoundError as e:self.json(dict(error=str(e)),404)
-        except (ValueError,KeyError,TypeError,OverflowError) as e:self.json(dict(error=str(e)),400)
-        except Exception:
-            traceback.print_exc();self.json(dict(error='服务处理失败，详细记录见本机 .runtime/server.log'),500)
+        with lang_context(resolve_request_lang(self.headers)):
+            try:fn()
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):pass
+            except ExportBlocked as e:self.json(dict(error=str(e),blocked=e.blocked),422)
+            except RuntimeError as e:self.json(dict(error=str(e),conflict=True),409)
+            except PermissionError as e:self.json(dict(error=str(e)),403)
+            except FileNotFoundError as e:self.json(dict(error=str(e)),404)
+            except (ValueError,KeyError,TypeError,OverflowError) as e:self.json(dict(error=str(e)),400)
+            except Exception:
+                traceback.print_exc();self.json(dict(error=tr('服务处理失败，详细记录见本机 .runtime/server.log', 'Server error; check local .runtime/server.log for details')),500)
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8770)

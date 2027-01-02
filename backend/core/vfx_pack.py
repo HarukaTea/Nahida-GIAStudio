@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .branding import TOOL, VERSION, environment
+from .i18n import current_lang, lang_context, tr
 from .library_files import publish_library
 from .vfx_library import VfxLibrary
 
@@ -109,7 +110,7 @@ class VfxPack:
     def _activate(self):
         updated = self.activate(self.root)
         if not vfx_library_ready(updated if updated is not None else self.library):
-            raise ValueError('特效库激活失败，请检查安装目录。')
+            raise ValueError(tr('特效库激活失败，请检查安装目录。', 'Failed to activate VFX library. Check the install folder.'))
         if updated is not None:
             self.library = updated
 
@@ -150,8 +151,13 @@ class VfxPack:
             if current['phase'] in ('missing', 'error'):
                 self.root = (self.data_dir / 'vfx_library').resolve()
                 self.report('download', done=0, total=self.size)
-                threading.Thread(target=self.install, daemon=True).start()
+                lang = current_lang()
+                threading.Thread(target=self._install_lang, args=(lang,), daemon=True).start()
             return self.status()
+
+    def _install_lang(self, lang: str):
+        with lang_context(lang):
+            self.install()
 
     def _download(self):
         self.cache.parent.mkdir(parents=True, exist_ok=True)
@@ -168,17 +174,17 @@ class VfxPack:
             if resp.status == 200:
                 offset = 0
             elif resp.status != 206 or resp.headers.get('Content-Range') != f'bytes {offset}-{self.size - 1}/{self.size}':
-                raise ValueError('VFX 资源包下载服务返回了错误的文件范围，请重试。')
+                raise ValueError(tr('VFX 资源包下载服务返回了错误的文件范围，请重试。', 'VFX download server returned an invalid byte range. Please retry.'))
             with self.cache.open('ab' if offset else 'wb') as out:
                 self.report('download', offset, self.size)
                 while block := resp.read(CHUNK):
                     if offset + len(block) > self.size:
-                        raise ValueError('VFX 资源包大小与预期不符。')
+                        raise ValueError(tr('VFX 资源包大小与预期不符。', 'VFX resource pack size mismatch.'))
                     out.write(block)
                     offset += len(block)
                     self.report('download', offset, self.size)
         if offset != self.size:
-            raise ValueError('VFX 资源包下载中断，重试将从断点继续。')
+            raise ValueError(tr('VFX 资源包下载中断，重试将从断点继续。', 'VFX resource pack download interrupted. Retry to resume.'))
 
     def _verify(self):
         digest = hashlib.sha256()
@@ -188,7 +194,7 @@ class VfxPack:
                 self.report('verify', stream.tell(), self.size)
         if self.digest and digest.hexdigest() != self.digest:
             self.cache.unlink(missing_ok=True)
-            raise ValueError('VFX 资源包 SHA-256 校验失败，请重新下载。')
+            raise ValueError(tr('VFX 资源包 SHA-256 校验失败，请重新下载。', 'VFX resource pack SHA-256 verification failed. Please re-download.'))
 
     def _unpack(self):
         self.root.mkdir(parents=True, exist_ok=True)

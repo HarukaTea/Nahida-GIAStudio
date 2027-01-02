@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, messageOf } from '../api/client'
 import StudioIcon from '../components/StudioIcon.vue'
 import VfxApp from './VfxApp.vue'
+import { t } from '../i18n'
 
 type Phase = 'missing' | 'download' | 'verify' | 'extract' | 'ready' | 'error'
 
@@ -33,9 +34,9 @@ const stepLabel = computed(() => {
   const phase = activeStep.value
   if (!phase) return ''
   return {
-    download: '下载 VFX 特效资源包',
-    verify: '校验 VFX 特效资源包',
-    extract: '解压 VFX 特效资源包',
+    download: t('下载 VFX 特效资源包', 'Downloading VFX resource pack'),
+    verify: t('校验 VFX 特效资源包', 'Verifying VFX resource pack'),
+    extract: t('解压 VFX 特效资源包', 'Extracting VFX resource pack'),
   }[phase]
 })
 
@@ -56,7 +57,7 @@ async function refresh(start = false) {
     status.value = await api<VfxPackStatus>('/api/vfx-pack', start ? {} : undefined)
     if (activeStep.value && !disposed) timer = setTimeout(refresh, 500)
   } catch (e) {
-    requestError.value = '无法连接本机资源服务。' + messageOf(e)
+    requestError.value = t('无法连接本机资源服务。', 'Cannot connect to local asset service. ') + messageOf(e)
   } finally {
     pending.value = false
   }
@@ -78,26 +79,35 @@ onUnmounted(() => {
   <VfxApp v-if="skipped || status?.phase === 'ready'" @request-install="reopenInstaller" />
   <main v-else class="pack-setup">
     <header>
-      <a class="home-back-link" href="/" title="返回功能选择首页"><StudioIcon name="home" /><span>首页</span></a>
+      <a class="home-back-link" href="/" :title="t('返回功能选择首页', 'Back to Home')"><StudioIcon name="home" /><span>{{ t('首页', 'Home') }}</span></a>
       <img src="/favicon.png" alt="" />NahidaGIAStudio
     </header>
     <section aria-labelledby="vfx-pack-title" class="pack-content">
       <StudioIcon name="sparkles" class="pack-icon" />
-      <h1 id="vfx-pack-title">安装 VFX 特效资源包</h1>
+      <h1 id="vfx-pack-title">{{ t('安装 VFX 特效资源包', 'Install VFX Resource Pack') }}</h1>
       <p>
-        安装千星奇域 VFX 特效资源包后，即可在 3D 视口中实时预览全部原生粒子与材质特效，支持参数检视、录制导出与千星 GIA 导出。
+        {{
+          t(
+            '安装千星奇域 VFX 特效资源包后，即可在 3D 视口中实时预览全部原生粒子与材质特效，支持参数检视、录制导出与千星 GIA 导出。',
+            'Install the Miliastra VFX resource pack to preview native particle and shader effects in real-time 3D, inspect parameters, record videos, and export GIA packages.',
+          )
+        }}
       </p>
       <div class="pack-file">
         <StudioIcon name="folder" />
         <div>
-          <strong>NahidaGIAStudio VFX 特效库 {{ status?.packVersion || '7.3.0-261228' }}</strong>
+          <strong>{{ t(`NahidaGIAStudio VFX 特效库 ${status?.packVersion || '7.3.0-261228'}`, `NahidaGIAStudio VFX Library ${status?.packVersion || '7.3.0-261228'}`) }}</strong>
           <small>
-            {{ (status?.expectedEffects || 3549).toLocaleString() }} 个实时特效 +
-            {{ (status?.expectedThumbs || 3569).toLocaleString() }} 张官方缩略图 | 下载约 {{ sizeMB }} MB
+            {{
+              t(
+                `${(status?.expectedEffects || 3549).toLocaleString()} 个实时特效 + ${(status?.expectedThumbs || 3569).toLocaleString()} 张官方缩略图 | 下载约 ${sizeMB} MB`,
+                `${(status?.expectedEffects || 3549).toLocaleString()} real-time effects + ${(status?.expectedThumbs || 3569).toLocaleString()} thumbnails | ~${sizeMB} MB download`,
+              )
+            }}
           </small>
         </div>
       </div>
-      <p v-if="status" class="pack-path">安装位置 <span>{{ status.directory }}</span></p>
+      <p v-if="status" class="pack-path">{{ t('安装位置', 'Install Path') }} <span>{{ status.directory }}</span></p>
       <div v-if="activeStep" class="pack-progress">
         <div>
           <b role="status">{{ stepLabel }}</b><span>{{ Math.floor(progress) }}%</span>
@@ -105,12 +115,14 @@ onUnmounted(() => {
         <progress :value="progress" max="100" :aria-label="stepLabel" />
       </div>
       <p v-if="error" class="pack-error" role="alert">{{ error }}</p>
-      <p v-else-if="!status" role="status">正在检查本机 VFX 特效库...</p>
+      <p v-else-if="!status" role="status">{{ t('正在检查本机 VFX 特效库...', 'Checking local VFX library...') }}</p>
       <div v-if="(!activeStep && status) || error" class="pack-actions">
         <button class="primary" :disabled="pending" @click="refresh(!requestError)">
-          <StudioIcon name="download" />{{ requestError ? '重新连接' : error ? '重试安装' : '下载并安装' }}
+          <StudioIcon name="download" />{{
+            requestError ? t('重新连接', 'Reconnect') : error ? t('重试安装', 'Retry Install') : t('下载并安装', 'Download & Install')
+          }}
         </button>
-        <button :disabled="pending" @click="skipped = true">暂时跳过</button>
+        <button :disabled="pending" @click="skipped = true">{{ t('暂时跳过', 'Skip for Now') }}</button>
       </div>
     </section>
   </main>

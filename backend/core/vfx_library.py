@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 from .branding import environment
+from .i18n import tr
 from .scene import vec
 from .workspace import bundle_root
 
@@ -23,14 +24,14 @@ def effect_id(value) -> int:
     if isinstance(value, str) and value.isdecimal():
         value = int(value)
     if type(value) is not int or not 0 < value <= 0xffffffff:
-        raise ValueError('请提供有效的特效 ID（正整数）')
+        raise ValueError(tr('请提供有效的特效 ID（正整数）', 'Provide a valid VFX ID (positive integer)'))
     return value
 
 
 def normalize_vfx_item(item: dict, meta: dict | None = None) -> dict:
     """Keep queue entries and exported anchor transforms in the same format."""
     if not isinstance(item, dict):
-        raise ValueError('特效条目必须为对象')
+        raise ValueError(tr('特效条目必须为对象', 'VFX entry must be a JSON object'))
     meta = meta or {}
     ident = effect_id(item.get('id', meta.get('id')))
     name = str(item.get('effectName') or '').strip() or f'Effect_{ident}'
@@ -512,17 +513,17 @@ class VfxLibrary:
     def set_queue(self, items: list[dict]) -> list[dict]:
         with self.lock:
             if not isinstance(items, list) or len(items) > MAX_QUEUE_ITEMS:
-                raise ValueError(f'特效队列必须为列表，最多 {MAX_QUEUE_ITEMS} 项')
+                raise ValueError(tr(f'特效队列必须为列表，最多 {MAX_QUEUE_ITEMS} 项', f'VFX queue must be a list of at most {MAX_QUEUE_ITEMS} items'))
             cleaned = []
             uids = set()
             for it in items:
                 en = it.get('effectName') if isinstance(it, dict) else None
                 en = en.strip() if isinstance(en, str) else ''
                 if not en:
-                    raise ValueError('特效队列条目缺少 effectName')
+                    raise ValueError(tr('特效队列条目缺少 effectName', 'VFX queue entry is missing effectName'))
                 uid = str(it.get('uid') or f'{en}_{len(cleaned)}')
                 if uid in uids:
-                    raise ValueError('特效队列条目标识重复')
+                    raise ValueError(tr('特效队列条目标识重复', 'Duplicate VFX queue entry UID'))
                 uids.add(uid)
                 cleaned.append({'uid': uid, **normalize_vfx_item(it, self.by_name.get(en))})
             self._save_state(queue=cleaned)
@@ -530,11 +531,11 @@ class VfxLibrary:
 
     def resolve_asset_file(self, subdir: str, filename: str) -> Path:
         if subdir not in ('effects', 'textures', 'meshes', 'thumbs'):
-            raise FileNotFoundError('不支持的资源目录')
+            raise FileNotFoundError(tr('不支持的资源目录', 'Unsupported asset directory'))
         if not filename or not SAFE_NAME_RE.fullmatch(filename) or '..' in filename:
-            raise FileNotFoundError('无效的文件名')
+            raise FileNotFoundError(tr('无效的文件名', 'Invalid filename'))
         base = (self.root / subdir).resolve()
         target = (base / filename).resolve()
         if not target.is_relative_to(base) or not target.is_file():
-            raise FileNotFoundError(f'资源不存在: {subdir}/{filename}')
+            raise FileNotFoundError(tr(f'资源不存在: {subdir}/{filename}', f'Asset not found: {subdir}/{filename}'))
         return target

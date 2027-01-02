@@ -1,4 +1,5 @@
 import type { ExportBlockedItem } from '../types'
+import { locale, t } from '../i18n'
 interface ApiErrorData {
   error?: string
   conflict?: boolean
@@ -9,13 +10,13 @@ export class ApiError extends Error {
     readonly status: number,
     readonly data: ApiErrorData,
   ) {
-    super(data.error || '请求失败')
+    super(data.error || t('请求失败', 'Request failed'))
     this.name = 'ApiError'
   }
 }
 let keepaliveBytes = 0
 export async function api<T>(path: string, data?: unknown, leaving = false): Promise<T> {
-  const headers: Record<string, string> = { 'X-NahidaGIAStudio': '1' }
+  const headers: Record<string, string> = { 'X-NahidaGIAStudio': '1', 'X-NahidaGIAStudio-Lang': locale }
   const options: RequestInit = { headers }
   let reserved = 0
   if (data !== undefined) {

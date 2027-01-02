@@ -1,4 +1,5 @@
 import type { VfxCatalogItem, VfxPackage, VfxTag } from './types'
+import { locale, t } from '../i18n'
 
 export interface VfxQueueItem {
   uid: string
@@ -68,14 +69,16 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: {
       'X-NahidaGIAStudio': '1',
+      'X-NahidaGIAStudio-Lang': locale,
       'Content-Type': 'application/json',
       ...(init?.headers || {}),
     },
   })
   const data = await res.json().catch(() => null)
-  if (!res.ok) throw new Error(data?.error || `请求失败 (${res.status})`)
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('特效服务返回的数据无效，请重试')
-  if (data.ok === false) throw new Error(data.error || '特效服务处理失败，请重试')
+  if (!res.ok) throw new Error(data?.error || t(`请求失败 (${res.status})`, `Request failed (${res.status})`))
+  if (!data || typeof data !== 'object' || Array.isArray(data))
+    throw new Error(t('特效服务返回的数据无效，请重试', 'Invalid response from VFX service. Please retry.'))
+  if (data.ok === false) throw new Error(data.error || t('特效服务处理失败，请重试', 'VFX service error. Please retry.'))
   return data as T
 }
 
@@ -118,7 +121,7 @@ export const vfxApi = {
     const page = await req<VfxCatalogPage>(`/api/vfx/catalog?${qs.toString()}`, { signal })
     if (!Array.isArray(page.items) || !Number.isSafeInteger(page.total) || page.total < 0 ||
         (page.offset ?? 0) !== (params.offset ?? 0) || page.items.some(item => !item?.effectName)) {
-      throw new Error('特效列表数据不完整，请重试')
+      throw new Error(t('特效列表数据不完整，请重试', 'Incomplete VFX catalog response. Please retry.'))
     }
     return page
   },
@@ -137,7 +140,7 @@ export const vfxApi = {
       body: JSON.stringify({ effectName, favorite }),
     })
     if (res.ok !== true || !Array.isArray(res.favorites) || res.favorites.includes(effectName) !== favorite) {
-      throw new Error('未能确认收藏状态，请重试')
+      throw new Error(t('未能确认收藏状态，请重试', 'Failed to confirm favorite state. Please retry.'))
     }
     return res
   },
@@ -153,7 +156,7 @@ export const vfxApi = {
     })
     if (res.ok !== true || !Array.isArray(res.queue) || res.queue.length !== items.length ||
         !res.queue.every((row, index) => matchesQueueItem(row, items[index]))) {
-      throw new Error('未能确认队列已完整保存，请重试')
+      throw new Error(t('未能确认队列已完整保存，请重试', 'Failed to confirm queue save. Please retry.'))
     }
     return res
   },

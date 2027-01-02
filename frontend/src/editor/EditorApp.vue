@@ -34,6 +34,7 @@ import {
 } from './useEditorStore'
 import type { ShadingMode, ToolMode } from '../types'
 import { command } from './commands'
+import { t } from '../i18n'
 function files(e: Event) {
   const input = e.target as HTMLInputElement
   if (input.files) openFiles(input.files)
@@ -123,17 +124,17 @@ onUnmounted(() => {
   <main class="workspace" :style="paneSizes">
     <div class="center-column">
       <ViewportPanel />
-      <PaneSplitter pane="toolbox" label="调整工具箱高度" />
+      <PaneSplitter pane="toolbox" :label="t('调整工具箱高度', 'Resize toolbox height')" />
       <ToolboxPanel />
     </div>
-    <PaneSplitter pane="scene" label="调整资源与属性宽度" />
+    <PaneSplitter pane="scene" :label="t('调整资源与属性宽度', 'Resize explorer and properties width')" />
     <aside
       id="scene-panel"
       :hidden="!docks.explorer && !docks.properties"
       tabindex="-1"
-      aria-label="资源与属性"
+      :aria-label="t('资源与属性', 'Explorer and Properties')"
     >
-      <ExplorerPanel /><PaneSplitter pane="explorer" label="调整资源管理器高度" /><PropertiesPanel />
+      <ExplorerPanel /><PaneSplitter pane="explorer" :label="t('调整资源管理器高度', 'Resize explorer height')" /><PropertiesPanel />
     </aside>
   </main>
   <StatusBar /><ToastStack /><input

@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .branding import TOOL, VERSION, environment
+from .i18n import current_lang, lang_context, tr
 from .library_files import publish_library
 from .updater import is_newer, update_source_key
 
@@ -457,14 +458,19 @@ class ModelPack:
                     thumbs_only=thumbs_only,
                     current_item='thumbs' if thumbs_only else 'models',
                 )
-                threading.Thread(target=self.install, daemon=True).start()
+                lang = current_lang()
+                threading.Thread(target=self._install_lang, args=(lang,), daemon=True).start()
             return self.status()
+
+    def _install_lang(self, lang: str):
+        with lang_context(lang):
+            self.install()
 
     # ── Route 1 Hot-Update Check & Atomic Apply ──────────────────────────
 
     def _fetch_manifest(self) -> dict:
         if not self.manifest_url:
-            raise ValueError('未配置素材库更新清单地址。')
+            raise ValueError(tr('未配置素材库更新清单地址。', 'Library update manifest URL is not configured.'))
         headers = {'Accept': 'application/json', 'User-Agent': USER_AGENT}
         etag = self._manifest_cache.get('etag')
         cached_manifest = self._manifest_cache.get('manifest')
@@ -560,11 +566,17 @@ class ModelPack:
                 if exc.code == 404 and not force:
                     self._update_hot_state(phase='up-to-date', hasUpdate=False, error='')
                 else:
-                    self._update_hot_state(phase='error', error=f'检查素材库更新失败（HTTP {exc.code}）。')
+                    self._update_hot_state(
+                        phase='error',
+                        error=tr(f'检查素材库更新失败（HTTP {exc.code}）。', f'Library update check failed (HTTP {exc.code}).'),
+                    )
                 return self.status()
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             with self.lock:
-                self._update_hot_state(phase='error', error=f'无法连接素材库更新源：{exc}')
+                self._update_hot_state(
+                    phase='error',
+                    error=tr(f'无法连接素材库更新源：{exc}', f'Unable to reach library update mirror: {exc}'),
+                )
                 return self.status()
 
     def start_hot_update(self) -> dict:
@@ -572,9 +584,9 @@ class ModelPack:
             if self.hot_state['phase'] in ('downloading', 'verifying', 'applying'):
                 return self.status()
             if not library_ready(self.catalog):
-                raise ValueError('本地素材库尚未就绪，请先完成基础素材库安装。')
+                raise ValueError(tr('本地素材库尚未就绪，请先完成基础素材库安装。', 'Base model library is not installed yet.'))
             if not self._hot_plan or not self._hot_plan.get('hasUpdate'):
-                raise ValueError('当前没有可应用的素材库热更新。')
+                raise ValueError(tr('当前没有可应用的素材库热更新。', 'No library hot-update is currently available.'))
             plan = json.loads(json.dumps(self._hot_plan))
             self._update_hot_state(
                 phase='downloading',
@@ -583,8 +595,13 @@ class ModelPack:
                 error='',
                 currentItem='patch' if plan.get('pendingPatches') else 'catalog',
             )
-            threading.Thread(target=self.apply_hot_update, args=(plan,), daemon=True).start()
+            lang = current_lang()
+            threading.Thread(target=self._apply_hot_update_lang, args=(plan, lang), daemon=True).start()
             return self.status()
+
+    def _apply_hot_update_lang(self, plan: dict, lang: str):
+        with lang_context(lang):
+            self.apply_hot_update(plan)
 
     def _download_hot_file(self, url: str, target_path: Path, expected_size: int, base_done: int, grand_total: int, item_label: str) -> Path:
         if expected_size and target_path.is_file() and target_path.stat().st_size == expected_size:
@@ -607,7 +624,7 @@ class ModelPack:
             if resp.status == 200:
                 offset = 0
             elif resp.status != 206:
-                raise ValueError(f'素材热更新下载失败（HTTP {resp.status}）。')
+                raise ValueError(tr(f'素材热更新下载失败（HTTP {resp.status}）。', f'Library patch download failed (HTTP {resp.status}).'))
             content_len = resp.headers.get('Content-Length')
             item_total = expected_size or ((offset + int(content_len)) if content_len and content_len.isdigit() else 0)
             eff_total = max(grand_total, base_done + item_total)
@@ -617,7 +634,7 @@ class ModelPack:
                     out.write(block)
                     offset += len(block)
                     if expected_size and offset > expected_size:
-                        raise ValueError('素材热更新文件大小超出预期。')
+                        raise ValueError(tr('素材热更新文件大小超出预期。', 'Library patch file exceeded expected size.'))
                     self._update_hot_state(
                         phase='downloading',
                         done=base_done + offset,
@@ -625,7 +642,7 @@ class ModelPack:
                         currentItem=item_label,
                     )
         if expected_size and offset != expected_size:
-            raise ValueError('素材热更新下载中断，点击重试将从断点继续。')
+            raise ValueError(tr('素材热更新下载中断，点击重试将从断点继续。', 'Library patch download interrupted. Retry to resume.'))
         os.replace(part_path, target_path)
         return target_path
 
@@ -639,7 +656,10 @@ class ModelPack:
                 sha.update(block)
         if sha.hexdigest() != expected_sha256:
             file_path.unlink(missing_ok=True)
-            raise ValueError(f'素材热更新校验失败（{item_label} SHA-256 不匹配），未修改本地素材库。')
+            raise ValueError(tr(
+                f'素材热更新校验失败（{item_label} SHA-256 不匹配），未修改本地素材库。',
+                f'Library patch verification failed ({item_label} SHA-256 mismatch); local library untouched.',
+            ))
 
     def _stage_patch_archive(self, archive_path: Path, stage: Path):
         """Merge patches in order, keeping the last version of each entry."""
@@ -786,17 +806,17 @@ class ModelPack:
             if response.status == 200:
                 offset = 0
             elif response.status != 206 or response.headers.get('Content-Range') != f'bytes {offset}-{size-1}/{size}':
-                raise ValueError('下载服务返回了错误的文件范围，请重试。')
+                raise ValueError(tr('下载服务返回了错误的文件范围，请重试。', 'Download server returned an invalid byte range. Please retry.'))
             with cache_path.open('ab' if offset else 'wb') as output:
                 self.report('download', offset, size, current_item=item_name)
                 while block := response.read(CHUNK):
                     if offset + len(block) > size:
-                        raise ValueError('下载文件大小与资源包不符。')
+                        raise ValueError(tr('下载文件大小与资源包不符。', 'Downloaded file size does not match package size.'))
                     output.write(block)
                     offset += len(block)
                     self.report('download', offset, size, current_item=item_name)
         if offset != size:
-            raise ValueError('下载中断，重试将从已下载的位置继续。')
+            raise ValueError(tr('下载中断，重试将从已下载的位置继续。', 'Download interrupted. Retry to resume from saved progress.'))
 
     def _verify_archive(self, cache_path: Path, size: int, expected_digest: str, item_name: str):
         digest = hashlib.sha256()
@@ -806,7 +826,7 @@ class ModelPack:
                 self.report('verify', stream.tell(), size, current_item=item_name)
         if digest.hexdigest() != expected_digest:
             cache_path.unlink(missing_ok=True)
-            raise ValueError('资源包校验失败，请重新下载。')
+            raise ValueError(tr('资源包校验失败，请重新下载。', 'Resource pack checksum failed. Please re-download.'))
 
     def _stage_archive(self, stage: Path, cache_path: Path, size: int, item_name: str):
         self.report('extract', 0, size, current_item=item_name)

@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from .naming import export_label
 from .static_gia import ENTITY_DOMAIN, build_static_gia, check_static_gia, _container
+from .i18n import tr
 from .vfx_library import effect_id, normalize_vfx_item
 from .workspace import bundle_root
 
@@ -70,8 +71,14 @@ def gia_vfx_status(data_dir: Path) -> dict:
     return {
         'calibrated': False,
         'mode': 'anchor_manifest',
-        'hint': ('原有校准数据无效，请重新选择单特效 .gia 样本。' if _calibration_path(data_dir).exists()
-                 else '当前仅导出静态锚点和特效清单。请选择单特效 .gia 样本校准原生特效组件。'),
+        'hint': (
+            tr('原有校准数据无效，请重新选择单特效 .gia 样本。', 'Existing calibration data is invalid. Select a single-effect .gia sample again.')
+            if _calibration_path(data_dir).exists()
+            else tr(
+                '当前仅导出静态锚点和特效清单。请选择单特效 .gia 样本校准原生特效组件。',
+                'Currently exporting static anchors and a VFX manifest. Select a single-effect .gia sample to calibrate native VFX components.',
+            )
+        ),
     }
 
 
@@ -102,7 +109,7 @@ def _effect_paths(field, fields, effect_id):
 def _replace_varint_at_path(fields, path, new_val: int):
     fnum, idx = path[0]
     if idx >= len(fields) or fields[idx].number != fnum:
-        raise ValueError('GIA 校准路径不匹配')
+        raise ValueError(tr('GIA 校准路径不匹配', 'GIA calibration path mismatch'))
     if len(path) == 1:
         fields[idx] = w.varint_field(fnum, new_val)
         return
@@ -118,7 +125,7 @@ def calibrate_vfx_template(data_dir: Path, gia_bytes: bytes, known_effect_id: in
     collection = w.parse_fields(gia_bytes[20:-4])
     assets = [w.parse_fields(f.value) for f in collection if f.number == 1 and f.wire_type == 2]
     if not assets:
-        raise ValueError('样本 .gia 中未找到实体资产')
+        raise ValueError(tr('样本 .gia 中未找到实体资产', 'No entity asset found in sample .gia'))
 
     candidates = []
     for asset in assets:
@@ -136,11 +143,14 @@ def calibrate_vfx_template(data_dir: Path, gia_bytes: bytes, known_effect_id: in
             comp_sub = w.parse_fields(comp_field.value)
             for path in _effect_paths(comp_field.number, comp_sub, known_effect_id):
                 if candidates:
-                    raise ValueError('样本中有多个匹配字段，无法确定特效 ID。请换用仅挂接一个特效的样本。')
+                    raise ValueError(tr('样本中有多个匹配字段，无法确定特效 ID。请换用仅挂接一个特效的样本。', 'Multiple matching fields found in sample; use a sample with only one effect attached.'))
                 candidates.append((comp_field, w.first_varint(comp_sub, 1), path))
 
     if not candidates:
-        raise ValueError(f'在样本 .gia 的实体组件中未找到特效 ID {known_effect_id}，请确认该实体已挂接该特效后再导出。')
+        raise ValueError(tr(
+            f'在样本 .gia 的实体组件中未找到特效 ID {known_effect_id}，请确认该实体已挂接该特效后再导出。',
+            f'Effect ID {known_effect_id} was not found in any entity component in the sample .gia.',
+        ))
     field, kind, path = candidates[0]
     cal = {
         'schema': 'genshin-vfx-gia-cal/1',

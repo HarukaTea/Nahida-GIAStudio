@@ -2,22 +2,23 @@
 import StudioIcon from '../components/StudioIcon.vue'
 import { vMenu } from './menu'
 import { placeAsset } from './useEditorStore'
+import { t } from '../i18n'
 const parts = [
-  [1, '长方体', 'part'],
-  [2, '球体', 'sphere'],
-  [3, '平面', 'plane'],
-  [8, '圆柱', 'cylinder'],
-  [9, '圆锥', 'cone'],
-  [4, '三棱柱', 'prism'],
-  [5, '五棱柱', 'prism'],
-  [6, '三棱锥', 'pyramid'],
-  [7, '五棱锥', 'pyramid'],
-  [10, '线框长方体', 'wirebox'],
-  [11, '线框圆柱', 'wirecylinder'],
+  [1, t('长方体', 'Box'), 'part'],
+  [2, t('球体', 'Sphere'), 'sphere'],
+  [3, t('平面', 'Plane'), 'plane'],
+  [8, t('圆柱', 'Cylinder'), 'cylinder'],
+  [9, t('圆锥', 'Cone'), 'cone'],
+  [4, t('三棱柱', 'Triangular Prism'), 'prism'],
+  [5, t('五棱柱', 'Pentagonal Prism'), 'prism'],
+  [6, t('三棱锥', 'Triangular Pyramid'), 'pyramid'],
+  [7, t('五棱锥', 'Pentagonal Pyramid'), 'pyramid'],
+  [10, t('线框长方体', 'Wireframe Box'), 'wirebox'],
+  [11, t('线框圆柱', 'Wireframe Cylinder'), 'wirecylinder'],
 ] as const
 </script>
 <template>
-  <div id="part-menu" class="studio-menu" v-menu popover role="menu" aria-label="部件形状">
+  <div id="part-menu" class="studio-menu" v-menu popover role="menu" :aria-label="t('部件形状', 'Primitive Shapes')">
     <button
       v-for="[n, name, symbol] in parts"
       :key="n"

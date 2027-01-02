@@ -5,6 +5,7 @@ import { ui, project, assets, catalog, select, showInspector } from './useEditor
 import type { BootPayload, ExportBlockedItem, GiaExportPayload, SceneNode } from '../types'
 import StudioIcon from '../components/StudioIcon.vue'
 import { useDialog } from './useDialog'
+import { t } from '../i18n'
 const result = shallowRef<GiaExportPayload>(),
   optimized = shallowRef<GiaExportPayload>(),
   antiZFight = ref(false),
@@ -28,14 +29,17 @@ const counts = computed(() => {
   const r = result.value?.report
   if (!r) return []
   return [
-    [r.visibleObjects, '可见场景物件'],
+    [r.visibleObjects, t('可见场景物件', 'Visible Objects')],
     [
       isStatic.value ? (r.staticEntities ?? r.checks.entities ?? r.expandedComponents) : r.expandedComponents,
-      isStatic.value ? '独立静态单位' : '原生装饰组件',
+      isStatic.value ? t('独立静态单位', 'Static Entities') : t('原生装饰组件', 'Native Decorations'),
     ],
     isStatic.value && r.decorationComponents
-      ? [r.decorationComponents, '挂接装饰物']
-      : [isStatic.value ? r.dynamicEntities : r.checks.parents, isStatic.value ? '动态父实体' : '场景分组'],
+      ? [r.decorationComponents, t('挂接装饰物', 'Attached Decorations')]
+      : [
+          isStatic.value ? r.dynamicEntities : r.checks.parents,
+          isStatic.value ? t('动态父实体', 'Dynamic Parents') : t('场景分组', 'Scene Groups'),
+        ],
   ]
 })
 async function run() {
@@ -70,7 +74,10 @@ async function run() {
       const items = missing.filter((n) => !assets.get(n.assetId)?.exportable)
       if (items.length)
         throw new ApiError(422, {
-          error: '可见物件缺少游戏内模板编号，请先在属性中保存编号绑定。',
+          error: t(
+            '可见物件缺少游戏内模板编号，请先在属性中保存编号绑定。',
+            'Visible objects are missing in-game template IDs. Bind their template IDs in Properties first.',
+          ),
           blocked: items,
         })
     }
@@ -88,7 +95,8 @@ async function optimize() {
   error.value = ''
   try {
     const payload = await api<GiaExportPayload>('/api/export', { project: snapshot, antiZFight: true })
-    if (!payload.report.antiZFight) throw new Error('当前服务不支持拼模防闪烁，请重启新版编辑器。')
+    if (!payload.report.antiZFight)
+      throw new Error(t('当前服务不支持拼模防闪烁，请重启新版编辑器。', 'The running server does not support anti-Z-fighting. Restart with the updated studio.'))
     optimized.value = payload
   } catch (e) {
     antiZFight.value = false
@@ -113,9 +121,9 @@ function inspect() {
     @close="closed"
   >
     <form method="dialog">
-      <button class="close" aria-label="关闭" data-icon="close"><StudioIcon name="close" /></button>
+      <button class="close" :aria-label="t('关闭', 'Close')" data-icon="close"><StudioIcon name="close" /></button>
     </form>
-    <h2 id="export-title">导出 GIA</h2>
+    <h2 id="export-title">{{ t('导出 GIA', 'Export GIA') }}</h2>
     <div id="export-content" :aria-busy="ui.exportingGia">
       <template v-if="result">
         <dl class="export-counts">
@@ -126,34 +134,45 @@ function inspect() {
         </dl>
         <label class="export-option">
           <span>
-            <b>拼模防闪烁</b>
+            <b>{{ t('拼模防闪烁', 'Anti Z-Fighting') }}</b>
             <small aria-live="polite">
-              <template v-if="ui.exportingGia">正在生成防闪烁版...</template>
-              <template v-else-if="risk?.adjusted === 0">未调整组件，检测到 {{ risk.after }} 对共面。</template>
-              <template v-else-if="risk">
-                已调整 {{ risk.adjusted }} 个组件，共面数由 {{ risk.before }} 变为 {{ risk.after }} 对。
-              </template>
-              <template v-else>微调共面且外观不同的基元，仅影响导出文件。</template>
+              <template v-if="ui.exportingGia">{{ t('正在生成防闪烁版...', 'Generating anti-Z-fighting build...') }}</template>
+              <template v-else-if="risk?.adjusted === 0">{{
+                t(`未调整组件，检测到 ${risk.after} 对共面。`, `No components adjusted; ${risk.after} coplanar pair(s) detected.`)
+              }}</template>
+              <template v-else-if="risk">{{
+                t(
+                  `已调整 ${risk.adjusted} 个组件，共面数由 ${risk.before} 变为 ${risk.after} 对。`,
+                  `Adjusted ${risk.adjusted} component(s); coplanar pairs reduced from ${risk.before} to ${risk.after}.`,
+                )
+              }}</template>
+              <template v-else>{{
+                t('微调共面且外观不同的基元，仅影响导出文件。', 'Subtly offsets coplanar primitives with differing appearances (export only).')
+              }}</template>
             </small>
           </span>
           <input
             v-model="antiZFight"
             type="checkbox"
             role="switch"
-            aria-label="拼模防闪烁"
+            :aria-label="t('拼模防闪烁', 'Anti Z-Fighting')"
             :disabled="ui.exportingGia"
             @change="optimize"
           />
         </label>
-        <p v-if="error" class="export-warning" role="alert">防闪烁版生成失败，已切回普通版。{{ error }}</p>
-        <p v-if="terrain" class="export-warning">GIA 不包含地形。要保留地形，请另存工程。</p>
+        <p v-if="error" class="export-warning" role="alert">
+          {{ t('防闪烁版生成失败，已切回普通版。', 'Anti-Z-fighting build failed; reverted to standard export. ') }}{{ error }}
+        </p>
+        <p v-if="terrain" class="export-warning">
+          {{ t('GIA 不包含地形。要保留地形，请另存工程。', 'GIA does not include terrain. Save the project file to keep terrain data.') }}
+        </p>
         <div class="export-file">
           <span data-icon="meshpart"><StudioIcon name="meshpart" /></span>
-          <span class="export-name">{{ giaFile?.name || '正在生成文件...' }}</span>
+          <span class="export-name">{{ giaFile?.name || t('正在生成文件...', 'Generating file...') }}</span>
           <a v-if="giaFile" class="download-button" :href="giaFile.href" :download="giaFile.name" data-icon="download">
-            <StudioIcon name="download" />保存 GIA
+            <StudioIcon name="download" />{{ t('保存 GIA', 'Save GIA') }}
           </a>
-          <button v-else class="primary" disabled>生成中...</button>
+          <button v-else class="primary" disabled>{{ t('生成中...', 'Generating...') }}</button>
         </div>
       </template>
       <template v-else-if="error">
@@ -163,11 +182,11 @@ function inspect() {
             <div v-for="(b, i) in blocked.slice(0, 60)" :key="i">{{ b.name }} - {{ b.assetId }}</div>
           </div>
           <div class="modal-actions">
-            <button class="primary" @click="inspect">在场景中选择待绑定物件</button>
+            <button class="primary" @click="inspect">{{ t('在场景中选择待绑定物件', 'Select Unbound Objects') }}</button>
           </div>
         </template>
       </template>
-      <p v-else role="status">正在生成 GIA...</p>
+      <p v-else role="status">{{ t('正在生成 GIA...', 'Generating GIA...') }}</p>
     </div>
   </dialog>
 </template>

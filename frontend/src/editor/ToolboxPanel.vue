@@ -15,6 +15,14 @@ import {
 } from './useEditorStore'
 import { thumbnailRenderer } from '../three/thumbnails'
 import { messageOf } from '../api/client'
+import {
+  displayCategory,
+  displayStyle,
+  displayTag,
+  englishSearchKeywords,
+  isZh,
+  t,
+} from '../i18n'
 import type { CatalogAsset } from '../types'
 
 const FAVORITES_KEY = 'nahidagia.toolbox.favorites.v1'
@@ -51,14 +59,14 @@ const OFFICIAL_CATEGORIES = [
 ] as const
 
 const FUNCTION_GROUPS: { key: string; label: string; pattern: RegExp }[] = [
-  { key: 'house', label: '房屋建筑', pattern: /房屋|木屋|建筑|塔楼|门楼|亭|阁|酒馆|商铺|城墙|屋顶|风车|民居|商铺/ },
-  { key: 'rock', label: '岩石平台', pattern: /岩|石|崖|平台|山柱|山壁|巨石|石柱|台阶/ },
-  { key: 'plant', label: '树木植被', pattern: /树|草|花|灌木|藤|林|竹|苔|菇|荷|莲|树干/ },
-  { key: 'road', label: '道路桥梁', pattern: /路|桥|梯|阶|栏杆|栈道|地砖|地板|步道|围墙|栅栏/ },
-  { key: 'furniture', label: '家具摆设', pattern: /桌|椅|凳|床|柜|架|箱|桶|罐|帘|毯|屏风|牌|旗|摊/ },
-  { key: 'light', label: '灯具光源', pattern: /灯|烛|火把|篝火|路灯|发光|吊灯/ },
-  { key: 'mech', label: '机关玩法', pattern: /机关|开关|触发|跳|障碍|陷阱|传送|得分|铃铛|目标|试炼/ },
-  { key: 'water', label: '水体冰雪', pattern: /水|瀑|泉|池|冰|雪/ },
+  { key: 'house', label: t('房屋建筑', 'Buildings'), pattern: /房屋|木屋|建筑|塔楼|门楼|亭|阁|酒馆|商铺|城墙|屋顶|风车|民居|商铺/ },
+  { key: 'rock', label: t('岩石平台', 'Rocks & Cliffs'), pattern: /岩|石|崖|平台|山柱|山壁|巨石|石柱|台阶/ },
+  { key: 'plant', label: t('树木植被', 'Trees & Foliage'), pattern: /树|草|花|灌木|藤|林|竹|苔|菇|荷|莲|树干/ },
+  { key: 'road', label: t('道路桥梁', 'Roads & Bridges'), pattern: /路|桥|梯|阶|栏杆|栈道|地砖|地板|步道|围墙|栅栏/ },
+  { key: 'furniture', label: t('家具摆设', 'Furniture & Props'), pattern: /桌|椅|凳|床|柜|架|箱|桶|罐|帘|毯|屏风|牌|旗|摊/ },
+  { key: 'light', label: t('灯具光源', 'Lights & Lamps'), pattern: /灯|烛|火把|篝火|路灯|发光|吊灯/ },
+  { key: 'mech', label: t('机关玩法', 'Gadgets & Mechanics'), pattern: /机关|开关|触发|跳|障碍|陷阱|传送|得分|铃铛|目标|试炼/ },
+  { key: 'water', label: t('水体冰雪', 'Water & Ice'), pattern: /水|瀑|泉|池|冰|雪/ },
 ]
 
 const STYLE_FILTERS = [
@@ -170,8 +178,11 @@ const hasAnyFilter = computed(
 )
 const catalogTooltip = computed(() =>
   catalogStatus.value
-    ? `本机模型 ${catalogStatus.value.total.toLocaleString()} | 已绑定 ${catalogStatus.value.ready.toLocaleString()} | 双击或拖入场景`
-    : '双击或拖入场景',
+    ? t(
+        `本机模型 ${catalogStatus.value.total.toLocaleString()} | 已绑定 ${catalogStatus.value.ready.toLocaleString()} | 双击或拖入场景`,
+        `Local models ${catalogStatus.value.total.toLocaleString()} | Bound ${catalogStatus.value.ready.toLocaleString()} | Double-click or drag to place`,
+      )
+    : t('双击或拖入场景', 'Double-click or drag into scene'),
 )
 
 function toggleFavorite(id: string) {
@@ -288,6 +299,7 @@ const catalogIndex = computed<IndexedAsset[]>(() =>
     const aliasIds = a.aliases.map((x) => x.id.toLowerCase())
     const idLower = a.id.toLowerCase()
     const templateLower = a.templateId ? String(a.templateId) : ''
+    const enExtra = englishSearchKeywords(a.category, a.tags, a.name)
     return {
       raw: a,
       nameLower,
@@ -298,7 +310,7 @@ const catalogIndex = computed<IndexedAsset[]>(() =>
       aliasIds,
       idLower,
       templateLower,
-      searchBlob: [idLower, templateLower, ...aliasIds, nameLower, descLower, tagsLower, catLower, internalLower, aliasesLower].join(' '),
+      searchBlob: [idLower, templateLower, ...aliasIds, nameLower, descLower, tagsLower, catLower, internalLower, aliasesLower, enExtra].join(' '),
       maxDim: Math.max(dims[0] || 0, dims[1] || 0, dims[2] || 0),
       volume: Math.max(0, (dims[0] || 0) * (dims[1] || 0) * (dims[2] || 0)),
       fns,
@@ -411,9 +423,9 @@ const rows = computed<ToolboxRow[]>(() => {
       .map(([id, a]) => ({
         id,
         name: a.name,
-        description: a.description || '场景资产组合',
+        description: a.description || t('场景资产组合', 'Scene Asset Group'),
         internalName: id,
-        identifier: a.components.length + ' 组件',
+        identifier: t(a.components.length + ' 组件', `${a.components.length} parts`),
         category: '我的组合',
         tags: ['组合'],
         dimensions: null,
@@ -432,14 +444,15 @@ const rows = computed<ToolboxRow[]>(() => {
     scored.push({ item, score: s })
   }
 
+  const collatorLocale = isZh ? 'zh-Hans-CN' : 'en-US'
   if (sortBy.value === 'size-desc') {
     scored.sort((a, b) => b.item.maxDim - a.item.maxDim || b.item.volume - a.item.volume)
   } else if (sortBy.value === 'size-asc') {
     scored.sort((a, b) => a.item.maxDim - b.item.maxDim || a.item.volume - b.item.volume)
   } else if (sortBy.value === 'name') {
-    scored.sort((a, b) => a.item.raw.name.localeCompare(b.item.raw.name, 'zh-Hans-CN'))
+    scored.sort((a, b) => a.item.raw.name.localeCompare(b.item.raw.name, collatorLocale))
   } else if (tokens.length) {
-    scored.sort((a, b) => b.score - a.score || a.item.raw.name.localeCompare(b.item.raw.name, 'zh-Hans-CN'))
+    scored.sort((a, b) => b.score - a.score || a.item.raw.name.localeCompare(b.item.raw.name, collatorLocale))
   } else if (category.value === 'featured') {
     scored.sort((a, b) => FEATURED_IDS.indexOf(a.item.raw.id) - FEATURED_IDS.indexOf(b.item.raw.id))
   } else if (category.value === 'recent') {
@@ -498,9 +511,9 @@ const selectedRow = computed<ToolboxRow | null>(() => {
         return {
           id: selectedId.value,
           name: custom.name,
-          description: custom.description || '场景资产组合',
+          description: custom.description || t('场景资产组合', 'Scene Asset Group'),
           internalName: selectedId.value,
-          identifier: custom.components.length + ' 组件',
+          identifier: t(custom.components.length + ' 组件', `${custom.components.length} parts`),
           category: '我的组合',
           tags: ['组合'],
           dimensions: null,
@@ -622,7 +635,7 @@ watch(
             () => current && card.isConnected,
             (src) => images.set(id, src),
             (e) => {
-              card.title += '\n预览失败：' + messageOf(e)
+              card.title += t('\n预览失败：', '\nPreview failed: ') + messageOf(e)
             },
           )
         }
@@ -656,31 +669,31 @@ function drag(e: DragEvent, id: string) {
 }
 
 const currentCategoryLabel = computed(() => {
-  if (category.value === 'all') return '全部模型'
-  if (category.value === 'featured') return '精选常用'
-  if (category.value === 'recent') return '最近使用'
-  if (category.value === 'favorites') return '我的收藏'
-  if (category.value.startsWith('cat:')) return category.value.slice(4)
+  if (category.value === 'all') return t('全部模型', 'All Models')
+  if (category.value === 'featured') return t('精选常用', 'Featured')
+  if (category.value === 'recent') return t('最近使用', 'Recent')
+  if (category.value === 'favorites') return t('我的收藏', 'Favorites')
+  if (category.value.startsWith('cat:')) return displayCategory(category.value.slice(4))
   if (category.value.startsWith('fn:')) {
-    return FUNCTION_GROUPS.find((x) => x.key === category.value.slice(3))?.label || '用途'
+    return FUNCTION_GROUPS.find((x) => x.key === category.value.slice(3))?.label || t('用途', 'Usage')
   }
-  return '全部模型'
+  return t('全部模型', 'All Models')
 })
 </script>
 
 <template>
-  <aside class="library panel tb-compact" id="toolbox-panel" :hidden="!docks.toolbox" aria-label="工具箱">
+  <aside class="library panel tb-compact" id="toolbox-panel" :hidden="!docks.toolbox" :aria-label="t('工具箱', 'Toolbox')">
     <!-- Single unified slim bar -->
     <header class="dock-title tb-bar">
       <span data-icon="toolbox" :title="catalogTooltip"><StudioIcon name="toolbox" /></span>
-      <h2 :title="catalogTooltip">工具箱</h2>
+      <h2 :title="catalogTooltip">{{ t('工具箱', 'Toolbox') }}</h2>
 
       <div class="library-tabs tb-tabs">
         <button data-library="native" :class="{ active: tab === 'native' }" @click="tab = 'native'">
-          模型
+          {{ t('模型', 'Models') }}
         </button>
         <button data-library="custom" :class="{ active: tab === 'custom' }" @click="tab = 'custom'">
-          组合<span v-if="customCount" id="custom-count" class="tb-badge">{{ customCount }}</span>
+          {{ t('组合', 'Groups') }}<span v-if="customCount" id="custom-count" class="tb-badge">{{ customCount }}</span>
         </button>
       </div>
 
@@ -688,21 +701,21 @@ const currentCategoryLabel = computed(() => {
         v-if="tab === 'native'"
         class="tb-cat-select"
         :value="category"
-        aria-label="选择分类"
+        :aria-label="t('选择分类', 'Select category')"
         @change="selectCategory(($event.target as HTMLSelectElement).value)"
       >
-        <option value="all">全部</option>
-        <option value="featured">精选 ({{ categoryCounts.featured }})</option>
-        <option value="recent">最近 ({{ categoryCounts.recent }})</option>
-        <option value="favorites">收藏 ({{ categoryCounts.favorites }})</option>
-        <optgroup label="用途">
+        <option value="all">{{ t('全部', 'All') }}</option>
+        <option value="featured">{{ t('精选', 'Featured') }} ({{ categoryCounts.featured }})</option>
+        <option value="recent">{{ t('最近', 'Recent') }} ({{ categoryCounts.recent }})</option>
+        <option value="favorites">{{ t('收藏', 'Favorites') }} ({{ categoryCounts.favorites }})</option>
+        <optgroup :label="t('用途', 'Usage')">
           <option v-for="fg in FUNCTION_GROUPS" :key="fg.key" :value="'fn:' + fg.key">
             {{ fg.label }} ({{ categoryCounts['fn:' + fg.key] }})
           </option>
         </optgroup>
-        <optgroup label="官方分类">
+        <optgroup :label="t('官方分类', 'Official Categories')">
           <option v-for="c in OFFICIAL_CATEGORIES" :key="c" :value="'cat:' + c">
-            {{ c }} ({{
+            {{ displayCategory(c) }} ({{
               ready && categoryCounts['cat:' + c] === 0 && totalByOfficialCategory[c] > 0
                 ? totalByOfficialCategory[c] + '*'
                 : categoryCounts['cat:' + c]
@@ -715,20 +728,20 @@ const currentCategoryLabel = computed(() => {
         v-if="tab === 'native' && styleFilter"
         type="button"
         class="tb-pill"
-        title="点击清除风格筛选"
+        :title="t('点击清除风格筛选', 'Click to clear style filter')"
         @click="styleFilter = ''"
       >
-        {{ styleFilter }} <StudioIcon name="close" />
+        {{ displayStyle(styleFilter) }} <StudioIcon name="close" />
       </button>
 
       <button
         v-if="tab === 'native' && globalSearchCount > rows.length"
         type="button"
         class="tb-pill tb-pill-accent"
-        title="切换到全部模型查看所有匹配"
+        :title="t('切换到全部模型查看所有匹配', 'Switch to All Models to view every match')"
         @click="category = 'all'; styleFilter = ''"
       >
-        全库 {{ globalSearchCount }}
+        {{ t('全库', 'All') }} {{ globalSearchCount }}
       </button>
 
       <div class="tb-right">
@@ -737,17 +750,17 @@ const currentCategoryLabel = computed(() => {
           <input
             id="asset-search"
             v-model="search"
-            placeholder="搜索..."
+            :placeholder="t('搜索...', 'Search...')"
             autocomplete="off"
-            aria-label="搜索资产"
+            :aria-label="t('搜索资产', 'Search assets')"
             @keydown="onSearchKeydown"
           />
           <button
             v-if="search"
             type="button"
             class="search-clear"
-            aria-label="清空搜索"
-            title="清空搜索 (Esc)"
+            :aria-label="t('清空搜索', 'Clear search')"
+            :title="t('清空搜索 (Esc)', 'Clear search (Esc)')"
             @click="search = ''"
           >
             <StudioIcon name="close" />
@@ -760,8 +773,8 @@ const currentCategoryLabel = computed(() => {
           type="button"
           class="tb-icon-btn"
           :aria-pressed="category === 'favorites'"
-          :title="category === 'favorites' ? '返回上一分类' : '查看我的收藏'"
-          aria-label="我的收藏"
+          :title="category === 'favorites' ? t('返回上一分类', 'Back to previous category') : t('查看我的收藏', 'Show Favorites')"
+          :aria-label="t('我的收藏', 'Favorites')"
           @click="toggleFavoritesView"
         >
           <StudioIcon :name="category === 'favorites' ? 'starFilled' : 'star'" />
@@ -775,22 +788,22 @@ const currentCategoryLabel = computed(() => {
           :class="{ 'has-dot': hasExtraFilters }"
           popovertarget="toolbox-filter-menu"
           aria-haspopup="true"
-          title="风格、排序与导出筛选"
-          aria-label="筛选与排序"
+          :title="t('风格、排序与导出筛选', 'Style, sort, and exportable filters')"
+          :aria-label="t('筛选与排序', 'Filter and sort')"
         >
           <StudioIcon name="sliders" />
         </button>
 
         <span id="result-count" class="tb-count" :title="catalogTooltip">{{ rows.length.toLocaleString() }}</span>
 
-        <div class="library-view-switch" role="group" aria-label="资产显示方式">
+        <div class="library-view-switch" role="group" :aria-label="t('资产显示方式', 'Asset view mode')">
           <button
             data-library-view="grid"
             :aria-pressed="layout === 'grid'"
             @click="layout = 'grid'"
             data-icon="grid"
-            aria-label="网格视图"
-            title="网格视图"
+            :aria-label="t('网格视图', 'Grid view')"
+            :title="t('网格视图', 'Grid view')"
             aria-controls="asset-list"
           >
             <StudioIcon name="grid" />
@@ -800,8 +813,8 @@ const currentCategoryLabel = computed(() => {
             :aria-pressed="layout === 'list'"
             @click="layout = 'list'"
             data-icon="list"
-            aria-label="列表视图"
-            title="列表视图"
+            :aria-label="t('列表视图', 'List view')"
+            :title="t('列表视图', 'List view')"
             aria-controls="asset-list"
           >
             <StudioIcon name="list" />
@@ -809,16 +822,16 @@ const currentCategoryLabel = computed(() => {
           <button
             :aria-pressed="showDetail"
             @click="showDetail = !showDetail"
-            aria-label="切换详情预览栏"
-            title="切换详情预览"
+            :aria-label="t('切换详情预览栏', 'Toggle detail preview')"
+            :title="t('切换详情预览', 'Toggle detail preview')"
           >
             <StudioIcon name="sidebarRight" />
           </button>
           <button
             :aria-pressed="expanded"
             @click="toggleExpanded"
-            :aria-label="expanded ? '还原高度' : '展开工具箱'"
-            :title="expanded ? '还原高度' : '展开工具箱'"
+            :aria-label="expanded ? t('还原高度', 'Restore height') : t('展开工具箱', 'Expand toolbox')"
+            :title="expanded ? t('还原高度', 'Restore height') : t('展开工具箱', 'Expand toolbox')"
           >
             <StudioIcon :name="expanded ? 'shrink' : 'expand'" />
           </button>
@@ -829,7 +842,7 @@ const currentCategoryLabel = computed(() => {
           data-close="toolbox"
           @click="toggleDock('toolbox', false)"
           data-icon="close"
-          aria-label="关闭工具箱"
+          :aria-label="t('关闭工具箱', 'Close Toolbox')"
         >
           <StudioIcon name="close" />
         </button>
@@ -842,14 +855,14 @@ const currentCategoryLabel = computed(() => {
       ref="filterPopover"
       class="studio-menu tb-filter-popover"
       popover
-      aria-label="筛选与排序"
+      :aria-label="t('筛选与排序', 'Filter and sort')"
       @beforetoggle="positionFilterPopover"
     >
       <div class="tb-pop-section" v-if="styleCounts.length">
-        <div class="tb-pop-title">风格</div>
+        <div class="tb-pop-title">{{ t('风格', 'Style / Region') }}</div>
         <div class="tb-pop-chips">
           <button type="button" class="tb-chip" :class="{ active: !styleFilter }" @click="styleFilter = ''">
-            全部
+            {{ t('全部', 'All') }}
           </button>
           <button
             v-for="st in styleCounts"
@@ -859,34 +872,34 @@ const currentCategoryLabel = computed(() => {
             :class="{ active: styleFilter === st.name }"
             @click="styleFilter = styleFilter === st.name ? '' : st.name"
           >
-            {{ st.name }}<small>{{ st.count }}</small>
+            {{ displayStyle(st.name) }}<small>{{ st.count }}</small>
           </button>
         </div>
       </div>
 
       <div class="tb-pop-section">
-        <div class="tb-pop-title">排序</div>
+        <div class="tb-pop-title">{{ t('排序', 'Sort') }}</div>
         <div class="tb-pop-sort">
           <button type="button" :class="{ active: sortBy === 'default' }" @click="sortBy = 'default'">
-            {{ queryTokens.length ? '相关' : '默认' }}
+            {{ queryTokens.length ? t('相关', 'Relevant') : t('默认', 'Default') }}
           </button>
           <button type="button" :class="{ active: sortBy === 'size-desc' }" @click="sortBy = 'size-desc'">
-            大→小
+            {{ t('大→小', 'Large→Small') }}
           </button>
           <button type="button" :class="{ active: sortBy === 'size-asc' }" @click="sortBy = 'size-asc'">
-            小→大
+            {{ t('小→大', 'Small→Large') }}
           </button>
           <button type="button" :class="{ active: sortBy === 'name' }" @click="sortBy = 'name'">
-            名称
+            {{ t('名称', 'Name') }}
           </button>
         </div>
       </div>
 
       <div class="tb-pop-footer">
-        <label class="tb-pop-check" title="仅显示已绑定游戏模板编号且可直接导出到 GIA 的模型">
-          <input id="ready-only" v-model="ready" type="checkbox" />仅可导出
+        <label class="tb-pop-check" :title="t('仅显示已绑定游戏模板编号且可直接导出到 GIA 的模型', 'Show only models bound to verified in-game template IDs')">
+          <input id="ready-only" v-model="ready" type="checkbox" />{{ t('仅可导出', 'Exportable Only') }}
         </label>
-        <button v-if="hasAnyFilter" type="button" class="tb-pop-reset" @click="clearFilters">重置</button>
+        <button v-if="hasAnyFilter" type="button" class="tb-pop-reset" @click="clearFilters">{{ t('重置', 'Reset') }}</button>
       </div>
     </div>
 
@@ -897,7 +910,7 @@ const currentCategoryLabel = computed(() => {
         ref="list"
         class="tb-viewport"
         :data-layout="layout"
-        aria-label="可用模型"
+        :aria-label="t('可用模型', 'Available models')"
         @scroll.passive="onScroll"
       >
         <div v-if="rows.length" class="asset-spacer" :style="{ height: totalHeight + 'px' }">
@@ -911,7 +924,7 @@ const currentCategoryLabel = computed(() => {
               :data-has-thumb="a.thumbUrl ? '1' : undefined"
               draggable="true"
               tabindex="0"
-              :title="[a.name, a.description, formatDims(a.dimensions), a.identifier, assetSource(a.id), '双击或拖入场景'].filter(Boolean).join('\n')"
+              :title="[a.name, a.description, formatDims(a.dimensions), a.identifier, assetSource(a.id), t('双击或拖入场景', 'Double-click or drag into scene')].filter(Boolean).join('\n')"
               @click="selectedId = a.id"
               @dblclick="handlePlace(a.id)"
               @keydown.enter.prevent="handlePlace(a.id)"
@@ -929,7 +942,7 @@ const currentCategoryLabel = computed(() => {
                 <StudioIcon v-else :name="classFor(a.id)[1]" />
               </div>
 
-              <span v-if="a.unbound" class="tb-unbound-dot" title="待绑定，暂不可直接导出" />
+              <span v-if="a.unbound" class="tb-unbound-dot" :title="t('待绑定，暂不可直接导出', 'Unbound — not directly exportable')" />
 
               <!-- Grid mode: ultra-minimal bottom name overlay -->
               <div v-if="layout === 'grid'" class="tb-caption">
@@ -952,8 +965,8 @@ const currentCategoryLabel = computed(() => {
                   type="button"
                   class="card-act-btn"
                   :class="{ favorited: favoriteSet.has(a.id) }"
-                  :title="favoriteSet.has(a.id) ? '取消收藏' : '收藏'"
-                  :aria-label="favoriteSet.has(a.id) ? '取消收藏' : '收藏'"
+                  :title="favoriteSet.has(a.id) ? t('取消收藏', 'Unfavorite') : t('收藏', 'Favorite')"
+                  :aria-label="favoriteSet.has(a.id) ? t('取消收藏', 'Unfavorite') : t('收藏', 'Favorite')"
                   @click="toggleFavorite(a.id)"
                 >
                   <StudioIcon :name="favoriteSet.has(a.id) ? 'starFilled' : 'star'" />
@@ -961,8 +974,8 @@ const currentCategoryLabel = computed(() => {
                 <button
                   type="button"
                   class="card-act-btn add-btn"
-                  title="放入场景"
-                  aria-label="放入场景"
+                  :title="t('放入场景', 'Place in scene')"
+                  :aria-label="t('放入场景', 'Place in scene')"
                   @click="handlePlace(a.id)"
                 >
                   <StudioIcon name="plus" />
@@ -976,32 +989,32 @@ const currentCategoryLabel = computed(() => {
           <p>
             {{
               tab === 'custom'
-                ? '暂无自定义组合'
+                ? t('暂无自定义组合', 'No custom groups yet')
                 : category === 'favorites'
-                  ? '暂无收藏模型'
+                  ? t('暂无收藏模型', 'No favorite models yet')
                   : category === 'recent'
-                    ? '暂无最近使用'
-                    : `在「${currentCategoryLabel}」下无匹配模型`
+                    ? t('暂无最近使用', 'No recent models yet')
+                    : t(`在「${currentCategoryLabel}」下无匹配模型`, `No matching models in "${currentCategoryLabel}"`)
             }}
           </p>
           <div class="empty-actions">
             <button v-if="globalSearchCount > 0" class="primary" @click="category = 'all'; styleFilter = ''">
-              全库查看 ({{ globalSearchCount }})
+              {{ t(`全库查看 (${globalSearchCount})`, `View All (${globalSearchCount})`) }}
             </button>
             <button
               v-if="tab === 'native' && ready && (category === 'cat:地块' || category === 'cat:生物模型')"
               class="primary"
               @click="ready = false"
             >
-              显示待绑定
+              {{ t('显示待绑定', 'Show Unbound') }}
             </button>
-            <button v-if="hasAnyFilter" @click="clearFilters">重置筛选</button>
+            <button v-if="hasAnyFilter" @click="clearFilters">{{ t('重置筛选', 'Reset Filters') }}</button>
           </div>
         </div>
       </div>
 
       <!-- Optional right detail preview (OFF by default) -->
-      <aside v-if="showDetail && selectedRow" class="tb-detail" aria-label="选中模型详情">
+      <aside v-if="showDetail && selectedRow" class="tb-detail" :aria-label="t('选中模型详情', 'Selected model details')">
         <div class="tb-detail-top">
           <div class="tb-detail-preview">
             <img
@@ -1011,7 +1024,7 @@ const currentCategoryLabel = computed(() => {
               :alt="selectedRow.name"
             />
             <StudioIcon v-else :name="classFor(selectedRow.id)[1]" />
-            <span v-if="selectedRow.unbound" class="tb-unbound-dot" title="待绑定" />
+            <span v-if="selectedRow.unbound" class="tb-unbound-dot" :title="t('待绑定', 'Unbound')" />
           </div>
 
           <div class="tb-detail-info">
@@ -1022,7 +1035,7 @@ const currentCategoryLabel = computed(() => {
                 type="button"
                 class="tb-detail-fav"
                 :class="{ favorited: favoriteSet.has(selectedRow.id) }"
-                :title="favoriteSet.has(selectedRow.id) ? '取消收藏' : '收藏'"
+                :title="favoriteSet.has(selectedRow.id) ? t('取消收藏', 'Unfavorite') : t('收藏', 'Favorite')"
                 @click="toggleFavorite(selectedRow.id)"
               >
                 <StudioIcon :name="favoriteSet.has(selectedRow.id) ? 'starFilled' : 'star'" />
@@ -1031,10 +1044,10 @@ const currentCategoryLabel = computed(() => {
             <div class="tb-detail-meta">
               <span v-if="selectedRow.dimensions">{{ formatDims(selectedRow.dimensions) }}</span>
               <span>{{ selectedRow.identifier }}</span>
-              <span v-if="selectedRow.triangles">{{ selectedRow.triangles.toLocaleString() }} 面</span>
+              <span v-if="selectedRow.triangles">{{ selectedRow.triangles.toLocaleString() }} {{ t('面', 'tris') }}</span>
             </div>
             <button type="button" class="primary tb-detail-place" @click="handlePlace(selectedRow.id)">
-              <StudioIcon name="plus" />放入场景
+              <StudioIcon name="plus" />{{ t('放入场景', 'Place in Scene') }}
             </button>
           </div>
         </div>
@@ -1043,14 +1056,14 @@ const currentCategoryLabel = computed(() => {
 
         <div v-if="selectedRow.tags.length" class="detail-tags tb-detail-tags">
           <button
-            v-for="t in selectedRow.tags.slice(0, 6)"
-            :key="t"
+            v-for="tag in selectedRow.tags.slice(0, 6)"
+            :key="tag"
             type="button"
             class="detail-tag"
-            title="点击按此标签筛选"
-            @click="applyTagShortcut(t)"
+            :title="t('点击按此标签筛选', 'Click to filter by this tag')"
+            @click="applyTagShortcut(tag)"
           >
-            {{ t }}
+            {{ displayTag(tag) }}
           </button>
         </div>
       </aside>

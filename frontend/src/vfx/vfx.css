@@ -862,6 +862,9 @@
   gap: 6px;
   padding: 2px 0;
 }
+:lang(en) .vfx-vec-row {
+  grid-template-columns: 56px minmax(0, 1fr);
+}
 .vfx-vec-label {
   font-size: 11px;
   color: var(--studio-muted);
